@@ -1,5 +1,5 @@
 /**
- * 卡③「别人怎么说」—— 网易云评论区里的一条热评。
+ * 卡④「别人怎么说」—— 网易云评论区里的一条热评。
  *
  * 关键发现：评论和搜索**都不需要 cookie、不需要 CDP**，就是普通公开 HTTP。
  * 实测：`POST /api/cloudsearch/pc` 搜歌 200；`GET /api/v1/resource/comments/R_SO_4_<id>`
@@ -17,6 +17,8 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { cachePath, songKey, readJson, writeJson } from './store.js';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+// 0.1.39：卡④ 跟当前音源走 —— 酷狗客户端/MPV·酷狗时读酷狗评论区，网易云时仍走本文件。
+import { peekKgComment, peekKgCommentFail, isKgCommentPending, generateKgComment } from './kugoucomment.js';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const FILE = cachePath('comments.json');
@@ -45,7 +47,8 @@ function writeCache(obj) {
 }
 
 /** 同步读结果。没有（或过期）返回 null。 */
-export function peekComment(title, artist, gen = null) {
+export function peekComment(title, artist, gen = null, source = 'netease', withPic = false) {
+  if (source === 'kugou') return peekKgComment(title, artist, gen, withPic);
   const c = readCache()[key(title, artist)];
   if (!c || !c.text) return null;
   if (Date.now() - (c.at || 0) > TTL_MS) return null;
@@ -55,14 +58,16 @@ export function peekComment(title, artist, gen = null) {
 }
 
 /** 同步读失败记录。返回 reason 字符串或 null。 */
-export function peekCommentFail(title, artist) {
+export function peekCommentFail(title, artist, source = 'netease', withPic = false) {
+  if (source === 'kugou') return peekKgCommentFail(title, artist, withPic);
   const c = readCache()[key(title, artist)];
   if (!c || c.text) return null;
   if (Date.now() - (c.at || 0) > FAIL_TTL_MS) return null;
   return String(c.reason || 'fail');
 }
 
-export function isCommentPending(title, artist) {
+export function isCommentPending(title, artist, source = 'netease', withPic = false) {
+  if (source === 'kugou') return isKgCommentPending(title, artist, withPic);
   return inflight.has(key(title, artist));
 }
 
@@ -221,7 +226,8 @@ async function run({ title, artist }) {
 }
 
 /** 读一首歌的一条热评。同一首歌并发调用会合并成一次。 */
-export function generateComment({ title, artist, gen = null }) {
+export function generateComment({ title, artist, gen = null, source = 'netease', withPic = false }) {
+  if (source === 'kugou') return generateKgComment({ title, artist, gen, withPic });
   const k = key(title, artist);
   const running = inflight.get(k);
   if (running) return running;

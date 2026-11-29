@@ -26,7 +26,7 @@ const toEvent = (decl) => ({
 
 export default {
   id: 'netease-play',
-  label: '网易云陪听',
+  label: '陪听',
   defaults: () => ({
     enabled: false,
     // 全部键的默认值都来自 settings.schema.js（唯一来源，目前 51 项）。

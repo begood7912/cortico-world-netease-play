@@ -23,6 +23,11 @@ import { idleSecs } from './listening.js';
 import { currentTrack } from './track.js';
 import { clearQuiet } from './quiet.js';
 import { cdpAlive, ensureClient } from './client.js';
+// 0.1.38（用户口径）：AI 点的歌也必须走**当前选的播放器**，不能一律塞网易云。
+import { playOnBackend } from './playerplay.js';
+import { playerNeeds, playerMeta } from './playerpanel.js';
+// 0.1.39（测试3）：酷狗客户端只弹第一首，其余进插件小队列，按「下一首」依次放
+import { clearKugouQueue, setKugouQueue, kugouQueueLen } from './kgqueue.js';
 // 0.17.60（A 方案）：接受她的提议时，歌单按「此刻页」那套算（可能换成 AI 推荐歌单）
 import { pickTargetPlaylist } from './recoPick.js';
 
@@ -48,6 +53,13 @@ export function isOfferAccept(songs, offer) {
 const CUA_RULE = '放歌、搜歌、切歌、看推荐一律走工具；默认不要用 pet_cua_* / 鼠标 / 键盘 / 截图或任何控制桌面的工具去操作网易云。'
   + '唯一例外：对方明确要求你亲自去操作界面（例如「你去点那个按钮」「你帮我点开歌单」）时，只做他点名的那一件事，做完回到工具路线；没有明确要求时一律不许。';
 
+/* 0.1.45（用户口径）：这段必须**追加**在自定义文案后面。
+   设置里存的是旧版默认文案（aiPlayPrompt），如果只改 PLAY_DECL.description，
+   实际发给 AI 的还是旧文案，插件就又会在同名歌里猜。 */
+const NAME_RULE = '【点歌定名】点歌前你必须先确认「正式歌名 + 原唱」再传，不要把这个判断交给插件。'
+  + '插件只按你给的字符串搜，不会同音纠错、也不会在同名歌里替你挑；'
+  + '如果返回「候选」，必须按候选里的正式歌名/歌手/id 重调，或直接问对方确认，不准自己挑一首同名的硬放。';
+
 export const PLAY_DECL = {
   name: 'netease_play',
   description:
@@ -56,7 +68,10 @@ export const PLAY_DECL = {
     + '他说"放几首"但没给歌名时，你自己先挑好再调，并传 auto=true（歌是你选的，不记账）。'
     + '你自己主动挑的歌也必须传 auto=true。'
     + '一次可以给一到多首，会按给的顺序连续播放。'
-    + '他说出来的歌名经常是错的（同音字、只记得大意、语音听错）：先自己认准「正式歌名 + 原唱歌手」再传，名字拿不准就把两三种写法放进 alt。'
+    + '他说出来的歌名经常是错的（同音字、只记得大意、语音听错）：**你必须先自己认准「正式歌名 + 原唱歌手」再传**'
+    + '（先用你手头的 DeepSeek/模型把名字定准，不要把这个判断交给插件）。名字拿不准就把两三种**你确认过的正式写法**放进 alt。'
+    + '插件只按你给的字符串搜，不会自己纠错、也不会在同名歌里替你挑；'
+    + '如果返回「候选」，必须按候选里的正式歌名/歌手/id 重新调，或直接问对方确认，**不准自己挑一首同名的硬放**。'
     + '放好以后按**实际放出来的歌手**回话：真放到了原唱就一句「现在为你播放{歌手}的《{歌名}》」；'
     + '不是原唱（翻唱、别人的版本、搬运号）必须当场说清「没找到{原唱}的原唱，现在放的是{实际歌手}的版本《{歌名}》」，不要用原唱的名字冒充。'
     + '判断依据是工具返回里写的「实际歌手」，不要自己猜哪个是原唱。'
@@ -71,11 +86,11 @@ export const PLAY_DECL = {
           type: 'object',
           properties: {
             name: { type: 'string', description: '歌名' },
-            artist: { type: 'string', description: '原唱歌手（不是翻唱的人），知道就填，能提高搜准率' },
+            artist: { type: 'string', description: '原唱歌手（不是翻唱的人）；先由你确认正式原唱再填，不要留空' },
             alt: {
               type: 'array',
               items: { type: 'string' },
-              description: '备选叫法（同音字、简写、带歌手的写法都行），最多 3 个',
+              description: '备选正式写法（同音字里你确认过的那个、常见简写），最多 3 个；不要放没确认的猜测',
             },
           },
           required: ['name'],
@@ -148,6 +163,25 @@ function fmtReco(items, source) {
   const tag = source === 'weather' ? '（按天气）' : '（按听歌历史）';
   if (!items || !items.length) return `现在还没有推荐结果${tag}。`;
   return [`推荐${tag}（前五）：`, ...items.slice(0, 5).map((x, i) => `${i + 1}. ${x.name}${x.artist ? ` / ${x.artist}` : ''}`)].join('\n');
+}
+
+/** 0.1.45：搜不到完全匹配时，把候选原样交给 AI；插件不替它挑。 */
+function fmtCandidates(bad) {
+  const seen = new Set();
+  const lines = [];
+  for (const b of bad) {
+    for (const c of (b.candidates || [])) {
+      const key = `${c.id || ''}|${c.name || ''}|${c.artist || ''}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const id = c.id ? `，id=${c.id}` : '';
+      const hash = c.hash ? `，hash=${c.hash}` : '';
+      lines.push(`${lines.length + 1}. ${c.name || '?'} / ${c.artist || '?'}${id}${hash}`);
+      if (lines.length >= 5) break;
+    }
+    if (lines.length >= 5) break;
+  }
+  return lines.length ? `\n候选（请按这里的正式歌名/歌手/ID 重调，或问对方确认）：\n${lines.join('\n')}` : '';
 }
 
 function fmtPlay(r) {
@@ -253,7 +287,7 @@ export function makeTools(world) {
   const playDesc = () => {
     const v = String(cfg().aiPlayPrompt || '').trim();
     /* 0.17.44：自定义文案只替换"怎么说"，**安全约束始终追加**，不能被改没。 */
-    return v ? `${v}\n${CUA_RULE}` : PLAY_DECL.description;
+    return v ? `${v}\n${CUA_RULE}\n${NAME_RULE}` : `${PLAY_DECL.description}\n${NAME_RULE}`;
   };
   return [
     {
@@ -277,6 +311,8 @@ export function makeTools(world) {
           }
         }
         if (!songs.length) return '没给歌名。';
+        // 0.1.38：当前播放器 —— 后面所有「要不要拉网易云」的判断都看它
+        const backend = playerNeeds(c).id;
         /* 0.17.65：先认「这一次是不是接受她刚才的安静提议」。
            判据两样：这条提议还没作答、而且这次要放的就是她提议的那一首（单曲、歌名归一化比）。
            时间锚点两选一（见 recentIdleOffer）：他点了「放《X》」就按**点击时刻**算 30 秒（0.17.65 主路径，
@@ -305,7 +341,7 @@ export function makeTools(world) {
         const auto = args.auto === true || randomTakeover || acceptOffer;
         // 0.0.1.6.39：走到这一步就是「确定要放歌」了 —— 客户端没开就这时候拉起来，
         // 别在开口询问的时候拉（用户口径：只有确定放歌才拉起）。
-        if (!(await cdpAlive(c.cdpPort))) {
+        if (backend === 'netease-client' && !(await cdpAlive(c.cdpPort))) {
           const up = await ensureClient(c, { timeoutMs: 25000 });
           if (!up.ok) {
             return up.reason === 'no-exe'
@@ -329,6 +365,87 @@ export function makeTools(world) {
             const f = songs[0] || {};
             markOrigin('her-offer', { name: f.name || f.title || '', artist: f.artist || '' });
           } catch { /* 标记失败不影响这次点歌，末尾那次还会再标一次 */ }
+        }
+        // 0.1.38（用户口径）：AI 发来的歌名也按**当前选的客户端**确定 ——
+        // 非网易云客户端不再碰 CDP / 100% 走 playOnBackend；网易云客户端那条一行不改。
+        if (backend !== 'netease-client') {
+          if (!randomTakeover && !acceptOffer) {
+            try { stopSpeaking(); } catch { /* 没在播就无所谓 */ }
+            try { beginUserTakeover(); } catch { /* 同上 */ }
+          }
+          if (acceptOffer) {
+            try {
+              const f = songs[0] || {};
+              markOrigin('her-offer', { name: f.name || f.title || '', artist: f.artist || '' });
+            } catch { /* 不影响这次点歌 */ }
+          }
+          const okd = [];
+          const bad = [];
+          const by = (randomTakeover || acceptOffer) ? 'her' : 'user';
+          // 新点歌一律清掉上一批没放完的队列（换后端、换歌都不该被旧队列插队）
+          clearKugouQueue();
+          /* 0.1.39（测试3，用户口径）：酷狗客户端只弹第一首，其余排队。
+             酷狗没有批量入队接口，每发一次 kugou://play 就抢一次前台；
+             剩下的进插件小队列，按控制条「下一首」时优先消耗。 */
+          const onlyFirst = backend === 'kugou-client' && songs.length > 1;
+          const playList = onlyFirst ? songs.slice(0, 1) : songs;
+          for (let i = 0; i < playList.length; i += 1) {
+            const one = typeof playList[i] === 'string' ? { name: playList[i] } : (playList[i] || {});
+            const nm = String(one.name || one.title || '').trim();
+            if (!nm) continue;
+            /* 0.1.40（用户实测）：AI 会把拿不准的写法放进 alt（「浮游志」「蜉蝣志」）。
+               以前只拿 name 搜，错名在酷狗一条都搜不到；现在按 name → alt 依次试，
+               第一个放成了就停，避免多弹一次窗。 */
+            const names = [nm];
+            const rawAlt = Array.isArray(one.alt) ? one.alt : (one.alt ? [one.alt] : []);
+            for (const a of rawAlt) {
+              let cand = String(a || '').trim();
+              const ar = String(one.artist || '').trim();
+              // alt 里可能写成「蜉蝣志 石岩」，把尾巴上的歌手去掉，别拼成两个歌手
+              if (cand && ar && cand.toLowerCase().endsWith(ar.toLowerCase())) {
+                cand = cand.slice(0, cand.length - ar.length).trim();
+              }
+              if (cand && !names.includes(cand)) names.push(cand);
+            }
+            let r = null;
+            for (const cand of names) {
+              r = await playOnBackend(c, {
+                name: cand,
+                artist: String(one.artist || ''),
+                id: String(one.id || one.songId || ''),
+                hash: String(one.hash || ''),
+                albumId: String(one.albumId || ''),
+                mixSongId: String(one.mixSongId || ''),
+              }, by, backend);
+              if (r.ok) break;
+            }
+            if (r && r.ok) okd.push(r); else bad.push({
+              name: nm,
+              why: String((r && (r.message || r.reason)) || '没放成'),
+              candidates: (r && Array.isArray(r.candidates)) ? r.candidates : [],
+            });
+            // 一次只让一家客户端接一首；交给酷狗客户端会弹窗，留点时间别打架
+            if (i < playList.length - 1) await new Promise((res) => setTimeout(res, 1200));
+          }
+          // 第一首真放起来了才排队；第一首就没放成，排了也没人接
+          const queued = (onlyFirst && okd.length) ? setKugouQueue(songs.slice(1), by) : 0;
+          try {
+            const first = songs.find((x) => x && (x.name || x.title)) || songs[0] || null;
+            if (okd.length) markOrigin((randomTakeover || acceptOffer) ? 'her-offer' : 'user-ask', first
+              ? { name: first.name || first.title || '', artist: first.artist || '' }
+              : null);
+          } catch { /* 标记失败不影响这次点歌 */ }
+          if (!okd.length) {
+            const why = bad.map((b) => `${b.name}（${b.why}）`).join('；');
+            return `没点成：${why || '当前播放器放不了'}${fmtCandidates(bad)}`;
+          }
+          const label = playerMeta(c).label;
+          const lines = [`已在${label}播放：${okd.map((x) => `《${x.title}》`).join('、')}`];
+          if (randomTakeover) lines.push('（随机接管：接力点歌已开启。）');
+          if (acceptOffer) lines.push('（这是他接受了她刚才的提议。）');
+          if (queued) lines.push(`其余 ${queued} 首已排队；按控制条「下一首」会依次放（不自动抢下一首）。`);
+          if (bad.length) lines.push(`没放成：${bad.map((b) => `${b.name}（${b.why}）`).join('；')}${fmtCandidates(bad)}`);
+          return lines.join('\n');
         }
         const r = await playSongs({
           playlist: playlist || c.playlist || '',

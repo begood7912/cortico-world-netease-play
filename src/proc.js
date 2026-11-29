@@ -144,6 +144,18 @@ export const PROFILES = {
     marker: 'last', timeout: 15000, onTimeout: 'empty',
     msg: { spawn: '', timeout: '读播放状态超时', parse: '播放探针没输出 JSON' },
   },
+  /* 0.1.37：此刻页头部控制条要能控播放器 —— 网易云那条走客户端自带的 ncm.py（CDP 点播条）。 */
+  'netease.ncm': {
+    kind: 'py', script: 'ncm.py', cwd: 'py', env: 'port',
+    marker: 'last', timeout: 12000, onTimeout: 'error',
+    msg: { spawn: '起不来客户端控制脚本', timeout: '控客户端超时', parse: '客户端控制没输出 JSON' },
+  },
+  /* 0.1.37：酷狗客户端 —— SMTC 控播 + 混音器音量，都只能在 Windows PowerShell 5.1 里做。 */
+  'kugou.ctl': {
+    kind: 'ps', script: 'kugouctl.ps1', cwd: null, env: 'utf8',
+    marker: 'last', timeout: 15000, onTimeout: 'error',
+    msg: { spawn: '起不来酷狗控制脚本', timeout: '控酷狗超时', parse: '酷狗控制没输出 JSON' },
+  },
 };
 
 /** 取一个 profile；允许写简写（'chart' → 'netease.chart'）。 */

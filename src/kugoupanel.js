@@ -1,0 +1,546 @@
+/**
+ * 「酷狗」页签的后端（0.1.32）。
+ *
+ * 这一页只做一件事：**从本机浏览器的登录态里把 userid / token 取出来存好**。
+ *
+ * 为什么不能自己算：酷狗网页的每个播放请求都带 `userid` + `token` 两个账号级参数，
+ * token 由服务端签发、长期有效（实测退登、重登都不吊销，只会另发一个新的）。
+ * 换到播放链上还要再算一个 `signature = md5(secret + 排列后的参数串 + secret)`，
+ * 这一步是纯本地计算，密钥从前端 infSign.min.js 里能拿到 —— 所以只要拿到 token，
+ * 后面取直链、交给 mpv 播放全都不需要浏览器了。
+ *
+ * 取 token 的办法：用**独立 profile** 启动 Edge/Chrome，带 `--remote-debugging-port`，
+ * 打开酷狗歌曲页，再从页面自己的 `performance` 资源列表里读它发出的
+ * `play/songinfo` 请求 URL，正则抠出 userid/token/mid/dfid。
+ * 不读 cookie、不读 localStorage —— 只读页面自己公开发出去的请求地址。
+ */
+import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { existsSync, statSync, rmSync, copyFileSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { DATA_DIR, ensureDir } from './store.js';
+
+export const KUGOU_DEBUG_PORT = 9223;
+/* profile 放 %LOCALAPPDATA%，不放 data\ —— 那是要打包备份的目录，浏览器缓存动辄一百多 MB。 */
+export const KUGOU_PROFILE = join(
+  process.env.LOCALAPPDATA || DATA_DIR,
+  'netease-play',
+  'kugou-profile',
+);
+const HOME_URL = 'https://www.kugou.com/';
+/** 取 token 时打开的歌曲页：这页会自己发 play/songinfo，且 hash 正好是验活用的那条。 */
+const SONG_URL = 'https://www.kugou.com/mixsong/14qm6jcf.html';
+/** 拿这条歌（晴天 Live）验 token 是否真能用：能拿到 play_url 就算通。 */
+const PROBE = { hash: 'EB2CD30DD7258994F008E6DBDCE79024', album: '2996504' };
+const SIGN_SECRET = 'NVPh5oo715z5DIWAeQlhMDsWXXQV4hwt';
+
+const BROWSERS = [
+  'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
+  'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe',
+  'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
+  'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe',
+];
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+function md5(s) {
+  return createHash('md5').update(String(s), 'utf8').digest('hex');
+}
+
+function findBrowser() {
+  for (const p of BROWSERS) if (existsSync(p)) return p;
+  return '';
+}
+
+/** 跟 cloudpanel.js 同一套：宿主有 ctx.persist 就用它写回 config，没有就退回改对象。 */
+function persist(ctx, cfg, patch) {
+  const p = ctx && typeof ctx.persist === 'function' ? ctx.persist : null;
+  if (p) { p(patch); return true; }
+  Object.assign(cfg || {}, patch);
+  return false;
+}
+
+const str = (v) => String(v == null ? '' : v).trim();
+
+export function kugouToken(cfg) {
+  return str(cfg && cfg.kugouToken);
+}
+
+export function kugouUserid(cfg) {
+  return str(cfg && cfg.kugouUserid);
+}
+
+/** 页面第一屏要的全部信息。token 只回尾号，不把明文送到前端去。 */
+export function kugouSnapshot(cfg) {
+  const c = cfg || {};
+  const token = kugouToken(c);
+  return {
+    ok: true,
+    ready: Boolean(token && kugouUserid(c)),
+    userid: kugouUserid(c),
+    tokenSet: Boolean(token),
+    tokenTail: token ? token.slice(-6) : '',
+    mid: str(c.kugouMid),
+    dfid: str(c.kugouDfid),
+    at: Number(c.kugouTokenAt) || 0,
+    port: KUGOU_DEBUG_PORT,
+    profile: KUGOU_PROFILE,
+    browser: findBrowser(),
+    mpv: Boolean(existsSync('D:\\Dev\\mpvx\\mpv.exe')),
+  };
+}
+
+/** 拼酷狗签名：参数按键名升序、`k=v` 直接空串连接，再前后各加一次密钥。 */
+export function kugouSign(params) {
+  const raw = Object.keys(params)
+    .sort()
+    .map((k) => `${k}=${params[k]}`)
+    .join('');
+  return md5(`${SIGN_SECRET}${raw}${SIGN_SECRET}`);
+}
+
+/**
+ * 用当前 token 真打一次 songinfo，确认这枚 token 还能用。
+ * 返回 { ok, errCode, bitrate }。失败不抛。
+ */
+export async function kugouProbeToken(cfg, timeoutMs = 8000) {
+  const userId = kugouUserid(cfg);
+  const token = kugouToken(cfg);
+  if (!userId || !token) return { ok: false, reason: 'no-token' };
+  const p = {
+    srcappid: '2919',
+    clientver: '20000',
+    clienttime: String(Date.now()),
+    mid: str(cfg && cfg.kugouMid),
+    uuid: str(cfg && cfg.kugouMid),
+    dfid: str(cfg && cfg.kugouDfid),
+    appid: '1014',
+    platid: '4',
+    hash: PROBE.hash,
+    album_id: PROBE.album,
+    token,
+    userid: userId,
+  };
+  p.signature = kugouSign(p);
+  const qs = Object.keys(p)
+    .map((k) => `${k}=${encodeURIComponent(p[k])}`)
+    .join('&');
+  try {
+    const r = await fetch(`https://wwwapi.kugou.com/play/songinfo?${qs}`, {
+      headers: { 'User-Agent': 'Mozilla/5.0', Referer: 'https://www.kugou.com/' },
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    const j = await r.json();
+    const d = (j && j.data) || {};
+    return {
+      ok: j.err_code === 0 && Boolean(d.play_url),
+      errCode: j.err_code,
+      bitrate: d.bitrate,
+      isFreePart: d.is_free_part,
+    };
+  } catch (e) {
+    return { ok: false, reason: 'net', error: String((e && e.message) || e) };
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* 浏览器侧：CDP 读页面自己发出的请求                                    */
+/* ------------------------------------------------------------------ */
+
+async function debugUp(port) {
+  try {
+    const r = await fetch(`http://127.0.0.1:${port}/json/version`, { signal: AbortSignal.timeout(1200) });
+    return r.ok;
+  } catch { return false; }
+}
+
+async function listTargets(port) {
+  try {
+    const r = await fetch(`http://127.0.0.1:${port}/json/list`, { signal: AbortSignal.timeout(1500) });
+    const j = await r.json();
+    return Array.isArray(j) ? j : [];
+  } catch { return []; }
+}
+
+/** 最小 CDP 客户端：连上 target，按 id 收发一条 Runtime.evaluate。 */
+function evalInPage(wsUrl, expression, timeoutMs = 8000) {
+  return new Promise((resolve) => {
+    let done = false;
+    const finish = (v) => { if (!done) { done = true; try { ws.close(); } catch { /* 已经断了 */ } resolve(v); } };
+    let ws;
+    try { ws = new WebSocket(wsUrl); } catch (e) { return finish({ ok: false, error: String(e) }); }
+    const timer = setTimeout(() => finish({ ok: false, error: 'timeout' }), timeoutMs);
+    ws.addEventListener('open', () => {
+      try {
+        ws.send(JSON.stringify({ id: 1, method: 'Runtime.evaluate', params: { expression, returnByValue: true, awaitPromise: true } }));
+      } catch (e) { clearTimeout(timer); finish({ ok: false, error: String(e) }); }
+    });
+    ws.addEventListener('message', (ev) => {
+      let msg;
+      try { msg = JSON.parse(String(ev.data)); } catch { return; }
+      if (msg.id !== 1) return;
+      clearTimeout(timer);
+      const res = msg.result && msg.result.result;
+      finish({ ok: true, value: res ? res.value : undefined, raw: msg });
+    });
+    ws.addEventListener('error', () => { clearTimeout(timer); finish({ ok: false, error: 'ws-error' }); });
+    ws.addEventListener('close', () => { clearTimeout(timer); finish({ ok: false, error: 'ws-close' }); });
+  });
+}
+
+/** 在页面里读它自己发过的 songinfo 请求地址（只读 performance 资源表）。 */
+const READ_RESOURCES = `(() => {
+  try {
+    const list = performance.getEntriesByType('resource') || [];
+    return JSON.stringify(list.map((e) => e.name).filter((n) => n.indexOf('play/songinfo') >= 0).slice(-6));
+  } catch (e) { return JSON.stringify([]); }
+})()`;
+
+function parseAuth(urls) {
+  const out = { userid: '', token: '', mid: '', dfid: '', songinfo: '' };
+  for (const u of urls || []) {
+    if (!/play\/songinfo/.test(u)) continue;
+    const pick = (k) => {
+      const m = new RegExp(`${k}=([^&]*)`).exec(u);
+      return m ? decodeURIComponent(m[1]) : '';
+    };
+    const uid = pick('userid');
+    const tok = pick('token');
+    if (!tok || !uid) continue;
+    out.userid = uid;
+    out.token = tok;
+    out.mid = pick('mid');
+    out.dfid = pick('dfid');
+    out.songinfo = u;
+    break;
+  }
+  return out;
+}
+
+/**
+ * 启动（或复用）带调试端口的浏览器。
+ * 失败返回 { ok:false, error }，成功返回 { ok:true, launched }。
+ */
+export async function kugouOpenBrowser(url = HOME_URL) {
+  if (await debugUp(KUGOU_DEBUG_PORT)) {
+    if (url) {
+      const t = await listTargets(KUGOU_DEBUG_PORT);
+      const pg = t.find((x) => x.type === 'page' && /kugou\.com/.test(String(x.url || ''))) || t.find((x) => x.type === 'page');
+      if (pg && pg.webSocketDebuggerUrl) {
+        await evalInPage(pg.webSocketDebuggerUrl, `location.href=${JSON.stringify(url)}; "nav"`, 5000);
+      }
+    }
+    return { ok: true, launched: false };
+  }
+  const exe = findBrowser();
+  if (!exe) return { ok: false, error: '没找到 Edge 或 Chrome' };
+  ensureDir(KUGOU_PROFILE);
+  try {
+    const child = spawn(
+      exe,
+      [
+        `--remote-debugging-port=${KUGOU_DEBUG_PORT}`,
+        `--user-data-dir=${KUGOU_PROFILE}`,
+        '--no-first-run',
+        '--no-default-browser-check',
+        '--disable-features=Translate',
+        url || HOME_URL,
+      ],
+      { detached: true, stdio: 'ignore' },
+    );
+    child.unref();
+  } catch (e) {
+    return { ok: false, error: String((e && e.message) || e) };
+  }
+  for (let i = 0; i < 20; i += 1) {
+    await sleep(400);
+    if (await debugUp(KUGOU_DEBUG_PORT)) return { ok: true, launched: true, exe };
+  }
+  return { ok: false, error: '浏览器起来了但调试口没通（可能被别的进程占用）' };
+}
+
+/** 打开酷狗首页并把登录弹窗点出来（首页右上角那个「登录」）。 */
+export async function kugouOpenLogin() {
+  const open = await kugouOpenBrowser(HOME_URL);
+  if (!open.ok) return { ok: false, error: open.error };
+  await sleep(2500);
+  const t = await listTargets(KUGOU_DEBUG_PORT);
+  const pg = t.find((x) => x.type === 'page' && /kugou\.com/.test(String(x.url || ''))) || t.find((x) => x.type === 'page');
+  if (!pg || !pg.webSocketDebuggerUrl) return { ok: true, clicked: false, note: '窗口开好了，请在窗口里自己点右上角「登录」' };
+  const click = `(() => {
+    const txt = (e) => String((e.innerText || e.textContent || '')).trim();
+    const cands = Array.from(document.querySelectorAll('a,button,span,div')).filter((e) => txt(e) === '登录');
+    const hit = cands[cands.length - 1];
+    if (!hit) return 'no-button';
+    hit.click();
+    return 'clicked';
+  })()`;
+  const r = await evalInPage(pg.webSocketDebuggerUrl, click, 6000);
+  const clicked = Boolean(r && r.ok && String(r.value) === 'clicked');
+  return {
+    ok: true,
+    clicked,
+    note: clicked ? '登录窗口已弹出，请扫码或手机号登录' : '窗口开好了，请在窗口里自己点右上角「登录」',
+  };
+}
+
+/**
+ * 一次取 token 尝试：确保浏览器在、刷新页面、等它发出 songinfo、抠参数。
+ *
+ * 不阻塞太久（默认 ~14 秒）：抓不到就返回 needLogin，让用户在**那个窗口里**登录，
+ * 再点一次「重新获取」——第二次通常 3 秒内就能拿到。
+ */
+export async function kugouFetchToken(ctx, cfg, opts = {}) {
+  const waitMs = Math.min(Math.max(Number(opts.waitMs) || 14000, 3000), 30000);
+  const open = await kugouOpenBrowser(SONG_URL);
+  if (!open.ok) return { ok: false, error: open.error, ...kugouSnapshot(cfg) };
+
+  const targets = await listTargets(KUGOU_DEBUG_PORT);
+  const page = targets.find((t) => t.type === 'page' && /kugou\.com/.test(String(t.url || ''))) ||
+    targets.find((t) => t.type === 'page');
+  if (!page || !page.webSocketDebuggerUrl) {
+    return { ok: false, error: '浏览器里没找到酷狗页面', ...kugouSnapshot(cfg) };
+  }
+
+  // 强制走一次歌曲页，保证 play/songinfo 是「现在」发的（复用的窗口可能停在首页）
+  await evalInPage(page.webSocketDebuggerUrl, `location.href=${JSON.stringify(SONG_URL)}; "nav"`, 6000);
+  await sleep(1500);
+
+  const deadline = Date.now() + waitMs;
+  let auth = { userid: '', token: '' };
+  let urls = [];
+  while (Date.now() < deadline) {
+    await sleep(1200);
+    const r = await evalInPage(page.webSocketDebuggerUrl, READ_RESOURCES, 6000);
+    if (!r.ok) continue;
+    try { urls = JSON.parse(String(r.value || '[]')); } catch { urls = []; }
+    auth = parseAuth(urls);
+    if (auth.token) break;
+  }
+
+  if (!auth.token) {
+    return {
+      ok: false,
+      needLogin: true,
+      sawRequests: urls.length,
+      hint: '没抓到登录态。请在刚打开的浏览器窗口里登录酷狗（扫码或手机号），登录后点「重新获取」。',
+      ...kugouSnapshot(cfg),
+    };
+  }
+
+  const patch = {
+    kugouUserid: auth.userid,
+    kugouToken: auth.token,
+    kugouMid: auth.mid || str(cfg && cfg.kugouMid),
+    kugouDfid: auth.dfid || str(cfg && cfg.kugouDfid),
+    kugouTokenAt: Date.now(),
+  };
+  persist(ctx, cfg, patch);
+  Object.assign(cfg || {}, patch);
+
+  const probe = await kugouProbeToken(cfg);
+  return {
+    ok: Boolean(probe.ok),
+    saved: true,
+    probe,
+    error: probe.ok ? '' : `token 取到了，但验证没过（err_code=${probe.errCode || probe.reason}）`,
+    ...kugouSnapshot(cfg),
+  };
+}
+
+/** 忘掉本地存的 token（浏览器 profile 里的登录态不动）。 */
+export function kugouClear(ctx, cfg) {
+  const patch = { kugouUserid: '', kugouToken: '', kugouMid: '', kugouDfid: '', kugouTokenAt: 0 };
+  persist(ctx, cfg, patch);
+  Object.assign(cfg || {}, patch);
+  return { ok: true, cleared: true, ...kugouSnapshot(cfg) };
+}
+
+/* ============================================================================
+ * 0.1.35：两件事 —— (一) 一键下载 mpv（带进度）(二) 后台搜歌（不弹任何窗口）
+ * ========================================================================== */
+
+/** mpv 的固定落地位置：插件所在的 D 盘，用户不可改。 */
+export const MPV_HOME = 'D:\\Dev\\mpvx';
+export const MPV_EXE = join(MPV_HOME, 'mpv.exe');
+/** 官方 Windows 64 位构建（shinchiro / mpv.io 指向的那个源）。 */
+const MPV_RSS = 'https://sourceforge.net/projects/mpv-player-windows/rss?path=/64bit';
+const NET_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)';
+const SEARCH_API = 'https://songsearch.kugou.com/song_search_v2';
+
+let mpvRunning = false;
+let mpvJob = { state: 'idle', got: 0, total: 0, pct: 0, file: '', note: '', error: '', at: 0, url: '' };
+
+function mpvSize(exe) {
+  try { return existsSync(exe) ? statSync(exe).size : 0; } catch { return 0; }
+}
+
+/** 卡上那行「MPV」读这里：本机有没有、多大、现在后台在干什么。 */
+export function kugouMpvStatus() {
+  const size = mpvSize(MPV_EXE);
+  return {
+    ok: true,
+    home: MPV_HOME,
+    path: MPV_EXE,
+    exists: size > 0,
+    size,
+    busy: mpvRunning,
+    job: { ...mpvJob },
+  };
+}
+
+/** 起一个后台下载（立刻返回，进度靠 kugouMpvStatus 轮询）。 */
+export function kugouMpvDownload(opts = {}) {
+  /* opts.dir / opts.force 只给自测用，前端不会传。 */
+  const dir = String(opts.dir || MPV_HOME);
+  if (mpvRunning) return { ok: true, started: false, note: '已经在下载了', ...kugouMpvStatus() };
+  const exe = join(dir, 'mpv.exe');
+  if (existsSync(exe) && !opts.force) {
+    mpvJob = { state: 'done', got: 0, total: 0, pct: 100, file: '', note: '本机已经有 mpv，没重复下载', error: '', at: Date.now(), url: '' };
+    return { ok: true, started: false, note: '本机已经有 mpv', ...kugouMpvStatus() };
+  }
+  mpvRunning = true;
+  mpvJob = { state: 'resolving', got: 0, total: 0, pct: 0, file: '', note: '正在找最新版', error: '', at: Date.now(), url: '' };
+  void runMpvDownload(dir)
+    .then(() => { mpvJob = { ...mpvJob, state: 'done', pct: 100, note: '下载并安装完成', at: Date.now() }; })
+    .catch((e) => { mpvJob = { ...mpvJob, state: 'error', error: String((e && e.message) || e), note: '下载失败', at: Date.now() }; })
+    .finally(() => { mpvRunning = false; });
+  return { ok: true, started: true, ...kugouMpvStatus() };
+}
+
+function runCmd(cmd, args) {
+  return new Promise((resolve) => {
+    try {
+      const p = spawn(cmd, args, { stdio: 'ignore' });
+      p.on('error', () => resolve(-1));
+      p.on('exit', (code) => resolve(code));
+    } catch { resolve(-1); }
+  });
+}
+
+/** 在解压目录里找 mpv.exe（官方 7z 里套了一层 mpv-x86_64-xxxx/）。 */
+function findMpvExe(dir, depth = 0) {
+  if (depth > 3) return '';
+  let names = [];
+  try { names = readdirSync(dir, { withFileTypes: true }); } catch { return ''; }
+  for (const d of names) {
+    const p = join(dir, d.name);
+    if (d.isFile() && /^mpv\.exe$/i.test(d.name)) return p;
+    if (d.isDirectory()) {
+      const hit = findMpvExe(p, depth + 1);
+      if (hit) return hit;
+    }
+  }
+  return '';
+}
+
+async function runMpvDownload(dir) {
+  ensureDir(dir);
+  const rss = await (await fetch(MPV_RSS, { headers: { 'User-Agent': NET_UA } })).text();
+  const links = [...rss.matchAll(/<link>(https:\/\/sourceforge\.net[^<]*?\.7z\/download)<\/link>/g)].map((m) => m[1]);
+  if (!links.length) throw new Error('RSS 里没找到 64 位 7z 包');
+  const url = links[0];
+  const parts = url.split('?')[0].split('/').filter(Boolean);
+  if (parts[parts.length - 1] === 'download') parts.pop();
+  const file = decodeURIComponent(parts[parts.length - 1]);
+  const archive = join(dir, file);
+
+  /* SourceForge 会按 UA / 跳转链给 Node 的 fetch 返回一页 HTML 拦截页，curl 却能直接拿到 7z。
+     所以下载交给系统自带的 curl.exe，进度就用临时文件的体积算（每 400ms stat 一次）。 */
+  const total = await curlSize(url);
+  mpvJob = { ...mpvJob, state: 'downloading', file, url, total, note: '正在下载' };
+
+  const child = spawn('curl.exe', ['-L', '--fail', '--silent', '--show-error', '-o', archive, url], { stdio: 'ignore' });
+  const poll = setInterval(() => {
+    let got = 0;
+    try { got = statSync(archive).size; } catch { got = 0; }
+    mpvJob = {
+      ...mpvJob,
+      got,
+      pct: total ? Math.min(99, Math.round((got * 100) / total)) : 0,
+    };
+  }, 400);
+  try {
+    await new Promise((resolve, reject) => {
+      child.on('error', (e) => reject(new Error(`起不来 curl：${(e && e.message) || e}`)));
+      child.on('exit', (code) => (code === 0 ? resolve() : reject(new Error(`curl 退出码 ${code}`))));
+    });
+  } finally {
+    clearInterval(poll);
+  }
+
+  const got = mpvSize(archive);
+  if (!total && got < 1024 * 1024) throw new Error(`下回来的东西只有 ${got} 字节，不是压缩包`);
+  if (total && Math.abs(got - total) > 1024) throw new Error(`下载不完整：${got}/${total} 字节`);
+
+  mpvJob = { ...mpvJob, state: 'extracting', got, pct: 99, note: '正在解压' };
+  const exDir = join(dir, '_extract');
+  rmSync(exDir, { recursive: true, force: true });
+  ensureDir(exDir);
+  const code = await runCmd('tar', ['-xf', archive, '-C', exDir]);
+  if (code !== 0) throw new Error(`解压失败（tar 退出码 ${code}）`);
+  const found = findMpvExe(exDir);
+  if (!found) throw new Error('解压完没找到 mpv.exe');
+  copyFileSync(found, join(dir, 'mpv.exe'));
+
+  rmSync(exDir, { recursive: true, force: true });
+  rmSync(archive, { force: true });
+  mpvJob = { ...mpvJob, got: total || got, pct: 100, note: '已装好' };
+}
+
+/** 用 curl -IL 读最后一个 content-length（SourceForge 的镜像头会带真实体积）。 */
+function curlSize(url) {
+  return new Promise((resolve) => {
+    let buf = '';
+    const p = spawn('curl.exe', ['-sIL', url], { stdio: ['ignore', 'pipe', 'ignore'] });
+    p.stdout.on('data', (d) => { buf += String(d); });
+    p.on('error', () => resolve(0));
+    p.on('exit', () => {
+      const m = [...buf.matchAll(/content-length:\s*(\d+)/gi)];
+      resolve(m.length ? Number(m[m.length - 1][1]) : 0);
+    });
+  });
+}
+
+/**
+ * 后台搜歌：只发一个 song_search_v2 请求，不弹窗口、不需要登录。
+ * 返回每首的四个关键字段：歌名 / 歌手 / album_id / 三档 hash（128k、无损、hash_high=母带或320k）。
+ */
+export async function kugouSearch(keyword, opts = {}) {
+  const kw = String(keyword || '').trim().slice(0, 60);
+  if (!kw) return { ok: false, error: '先填歌名再搜' };
+  const page = Math.max(1, Number(opts.page) || 1);
+  const pagesize = Math.min(Math.max(Number(opts.pagesize) || 10, 1), 20);
+  const q = `keyword=${encodeURIComponent(kw)}&page=${page}&pagesize=${pagesize}`
+    + '&platform=WebFilter&tag=em&filter=2&iscorrection=1&privilege_filter=0';
+  let j = null;
+  try {
+    const res = await fetch(`${SEARCH_API}?${q}`, {
+      headers: { 'User-Agent': NET_UA, Referer: 'https://www.kugou.com/' },
+    });
+    if (!res.ok) return { ok: false, error: `搜索接口 HTTP ${res.status}` };
+    j = await res.json();
+  } catch (e) {
+    return { ok: false, error: String((e && e.message) || e) };
+  }
+  const d = (j && j.data) || {};
+  const strip = (s) => String(s || '').replace(/<[^>]+>/g, '').trim();
+  const list = (d.lists || []).map((x) => ({
+    name: strip(x.SongName),
+    singer: (x.Singers || []).map((s) => strip(s.name)).filter(Boolean).join(' / '),
+    album: strip(x.AlbumName),
+    albumId: String(x.AlbumID || ''),
+    duration: Number(x.Duration) || 0,
+    hash: String(x.FileHash || ''),
+    sqHash: String(x.SQFileHash || ''),
+    highHash: String(x.HQFileHash || ''),
+    size: Number(x.FileSize) || 0,
+    sqSize: Number(x.SQFileSize) || 0,
+    bitrate: Number(x.Bitrate) || 0,
+    mixSongId: String(x.MixSongID || ''),
+    mvHash: String(x.MvHash || ''),
+    fee: Number(x.PayType != null ? x.PayType : x.Fee) || 0,
+  }));
+  return { ok: true, keyword: kw, page, total: Number(d.total) || 0, list };
+}
+

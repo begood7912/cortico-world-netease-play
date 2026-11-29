@@ -56,12 +56,12 @@ export async function fastPlay({
  * 故意不 await、也不报错——记账慢一点不能让播放等它，
  * 失败顶多是这条没记上，下次点还会补。
  */
-export function recordPick({ songId, name, artist } = {}) {
+export function recordPick({ songId, name, artist, client } = {}) {
   if (!name) return;
   try {
     const child = spawn(
       PYTHON,
-      [RECORD_SCRIPT, JSON.stringify({ songId: songId || '', name, artist: artist || '' })],
+      [RECORD_SCRIPT, JSON.stringify({ songId: songId || '', name, artist: artist || '', client: client || '' })],
       {
         cwd: PY_DIR,
         windowsHide: true,

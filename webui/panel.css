@@ -70,6 +70,79 @@
   word-break: break-word;
 }
 
+/* ---------------------------------------------------------------
+ * 0.1.37（用户口径）：此刻页头部控制条 —— 就贴在「此刻在陪听 / 没在放」下面一行。
+ * 最左边是「哪个播放器在控这首」的徽标，然后 上一首 / 播放·暂停 / 下一首，
+ * 再往右是音量、进度（只有 MPV 有进度）。
+ * ------------------------------------------------------------- */
+.np-ctl {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin: 4px 0 2px;
+}
+/* 没在放的时候整行压暗，但**位置留着**，免得版面跳上跳下（用户待定项，先按灰记） */
+.np-ctl.np-ctl-idle { opacity: 0.5; }
+.np-ctl-src {
+  font-size: 11px;
+  line-height: 1;
+  padding: 4px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--line, #e5e7eb);
+  background: rgba(107, 114, 128, 0.06);
+  color: var(--ink-soft, #6b7280);
+  white-space: nowrap;
+}
+/* 识别源（0.1.37 用户口径：这首是从哪个识别源认出来的要标出来） */
+.np-ctl-via {
+  font-size: 11px;
+  line-height: 1.2;
+  color: var(--ink-dim, #9ca3af);
+  max-width: 220px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.np-ctl-btn {
+  font: inherit;
+  font-size: 12px;
+  line-height: 1;
+  padding: 5px 9px;
+  border-radius: 7px;
+  border: 1px solid var(--line, #e5e7eb);
+  background: #fff;
+  color: var(--ink, #111827);
+  cursor: pointer;
+}
+.np-ctl-btn:hover:not(:disabled) { border-color: var(--ink-dim, #9ca3af); }
+.np-ctl-btn:disabled { opacity: 0.45; cursor: default; }
+.np-ctl-main { min-width: 52px; font-weight: 600; }
+.np-ctl-main.np-ctl-busy { opacity: 0.6; }
+.np-ctl-vol { display: flex; align-items: center; gap: 6px; }
+.np-ctl-k { font-size: 11.5px; color: var(--ink-dim, #9ca3af); }
+.np-ctl-v { font-size: 11.5px; color: var(--ink-soft, #6b7280); min-width: 34px; font-variant-numeric: tabular-nums; }
+.np-ctl-range {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 96px;
+  height: 3px;
+  border-radius: 2px;
+  background: linear-gradient(to right, var(--accent, #c2601f) var(--np-pct, 0%), var(--line, #e5e7eb) var(--np-pct, 0%));
+  outline: none;
+  cursor: pointer;
+}
+.np-ctl-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: #fff;
+  border: 1px solid var(--accent, #c2601f);
+}
+.np-ctl-prog .np-ctl-range { width: 140px; }
+
 .np-cols { display: flex; flex-wrap: wrap; gap: 10px; }
 .np-card {
   flex: 1 1 210px;
@@ -766,4 +839,50 @@
   overflow: visible;
   text-overflow: clip;
   color: var(--ink-dim, #9ca3af);
+}
+
+/* 0.1.34：酷狗账号卡（从独立页签挪进「模型」页）—— 五行只读的 label/value */
+.np-kg-rows { margin: 4px 0 10px; }
+.np-kg-row { display: flex; gap: 10px; padding: 2px 0; font-size: 12px; line-height: 1.6; }
+.np-kg-k { flex: 0 0 76px; color: #8a8f98; }
+.np-kg-v { flex: 1; min-width: 0; word-break: break-all; }
+
+/* 0.1.35：酷狗卡里的 MPV 一行、进度条、搜歌结果 */
+.np-kg-label { margin: 14px 0 4px; font-size: 12px; color: #8a8f98; }
+.np-kg-mpv { display: flex; align-items: center; gap: 10px; }
+.np-kg-mpv .np-kg-v { flex: 1; font-size: 12px; }
+.np-kg-bar { height: 6px; margin: 6px 0 2px; border-radius: 3px; background: rgba(255,255,255,.08); overflow: hidden; }
+.np-kg-bar-i { display: block; height: 100%; width: 0; background: #4c9aef; transition: width .25s linear; }
+.np-kg-note { margin: 2px 0 0; font-size: 11px; word-break: break-all; }
+.np-kg-search { display: flex; gap: 8px; }
+.np-kg-search > *:first-child { flex: 1; min-width: 0; }
+.np-kg-results { margin: 6px 0 0; }
+/* 0.1.50：酷狗搜索结果整行可点，点了直接播 */
+.np-kg-hit {
+  padding: 4px 6px;
+  border-bottom: 1px solid rgba(255,255,255,.06);
+  cursor: pointer;
+  border-radius: 5px;
+  transition: background .12s ease;
+}
+.np-kg-hit:hover { background: rgba(255,255,255,.06); }
+.np-kg-hit:focus-visible { outline: 1px solid rgba(255,255,255,.45); outline-offset: 1px; }
+.np-kg-hit-main { font-size: 12px; line-height: 1.5; }
+.np-kg-hit-sub { font-size: 11px; color: #8a8f98; }
+
+/* ---------------- 0.1.36：播放器卡 + 变灰 ----------------
+ * 「模型」页最上面多了「播放器」卡（四选一）。选定后跟它无关的卡整块变灰：
+ * 压暗 + 灰度 + 不吃点击；hover 用 title 说明一句为什么。
+ * 不用 hidden —— 用户要的是「看得见但现在不能改」，隐藏会让人以为功能没了。
+ */
+.np-dim {
+  opacity: 0.45;
+  filter: grayscale(1);
+  pointer-events: none;
+  user-select: none;
+}
+.np-dim .np-btn,
+.np-dim input,
+.np-dim select {
+  cursor: not-allowed;
 }

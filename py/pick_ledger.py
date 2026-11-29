@@ -34,9 +34,42 @@ PICKLOG = os.path.join(WORK, "notes", "点歌记录.md")
 # 给人翻的汇总看板：整份重写，永远是最新的（文件小，重写安全）
 BOARD = os.path.join(WORK, "notes", "点歌计数.md")
 FAV_PID = 10685056
+# 0.1.39（测试8，用户口径）：老账本里的纯数字 id 都是网易云点的，
+# 统一迁成 `netease-client:<id>`，跟新的「client:sid」键对齐，避免同一首歌记成两条。
+CLIENT_DEFAULT = "netease-client"
 
 
 # ---------- 账本读写 ----------
+
+def _migrate(d):
+    """把老的纯数字键迁成 netease-client:<id>；返回是否有改动。"""
+    songs = d.get("songs")
+    if not isinstance(songs, dict):
+        return False
+    changed = False
+    for key in list(songs.keys()):
+        k = str(key)
+        if not k.isdigit():
+            continue
+        nk = "%s:%s" % (CLIENT_DEFAULT, k)
+        rec = songs.pop(key) or {}
+        old = songs.get(nk)
+        if isinstance(old, dict):
+            # 两边都有：次数相加，最后时间取新的，歌名/歌手保留已有的
+            old["count"] = int(old.get("count", 0) or 0) + int(rec.get("count", 0) or 0)
+            if str(rec.get("last", "")) > str(old.get("last", "")):
+                old["last"] = rec.get("last", "")
+            old["name"] = old.get("name") or rec.get("name", "")
+            old["artist"] = old.get("artist") or rec.get("artist", "")
+            old.setdefault("client", CLIENT_DEFAULT)
+            songs[nk] = old
+        else:
+            rec["client"] = CLIENT_DEFAULT
+            songs[nk] = rec
+        changed = True
+    d["songs"] = songs
+    return changed
+
 
 def _load():
     try:
@@ -46,6 +79,11 @@ def _load():
         d = {}
     if not isinstance(d.get("songs"), dict):
         d["songs"] = {}
+    if _migrate(d):
+        try:
+            _save(d)
+        except Exception:
+            pass
     return d
 
 
@@ -176,7 +214,7 @@ def record(s, csrf, entries, fav_at=2, auto_fav=True):
     bumped = []
 
     for sid, name, artist in entries:
-        key = str(sid)
+        key = "%s:%s" % (CLIENT_DEFAULT, str(sid))
         rec = led["songs"].get(key) or {"name": name, "artist": artist, "count": 0}
         rec["count"] = int(rec.get("count", 0)) + 1
         rec["name"] = name or rec.get("name", "")

@@ -35,7 +35,7 @@ if (!Object.keys(cfg).length) {
 mkdirSync(outDir, { recursive: true });
 const file = join(outDir, `config-${stamp}.json`);
 const doc = {
-  note: '网易云陪听 · 本机私有配置导出。发布包不含本文件，也不含 data/ 目录。',
+  note: '陪听 · 本机私有配置导出。发布包不含本文件，也不含 data/ 目录。',
   exportedAt: new Date().toISOString(),
   hostConfig: HOST,
   worldId: WORLD,

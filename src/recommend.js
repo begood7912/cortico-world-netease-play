@@ -19,25 +19,29 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { readListens } from './listening.js';
 import { readLedger } from './python.js';
 import { embedTexts, cosine } from './embed.js';
-import { ensureChart, chartSongs } from './chart.js';
-import { joinChartIds } from './charts.js';
-import { runProc, payloadOf, parseLastJson, logParseFail, msgOf } from './proc.js';
+import { chartIdsOf } from './chart.js';
+// 0.1.38：候选池连同「每日推荐 30 必进 / 270 按榜均分 / 榜单跟客户端」一起搬到 songpool，
+// 天气卡复用同一份，两处规则不许再各写一遍。
+import { buildPool, peekDaily } from './songpool.js';
+import { playerNeeds } from './playerpanel.js';
 // 0.17.39：来源开关的唯一直译。只有「听歌历史」是当前来源时，这条链路才允许计算。
 import { isHistoryActive } from './source.js';
 
-const DAILY_FILE = cachePath('daily.json');
-const REC_FILE = cachePath('recommend.json');
+export { peekDaily };
 
-/** 每日推荐一天才换一次，但没必要每小时都去取一次 cookie，3 小时够新。 */
-const DAILY_TTL_MS = 3 * 60 * 60 * 1000;
+const REC_FILE = cachePath('recommend.json');
+/** 0.1.40：换播放器/音源时强制作废当前缓存，下一次快照必须重新算，不沿用旧一批。 */
+let invalidAt = 0;
 /** 第 148 节（用户口径 11-24）：「没有调整选择的歌单就留 1 小时再刷新，动了选择立即刷新」。
  * 30 分钟 → **60 分钟**。选择有没有动由 sourceSig() 比对，见 peekRecommend()。 */
 export const REC_TTL_MS = 60 * 60 * 1000;
 
 /** 第 148 节：把「用户选了什么歌单/榜」压成一个可比的字符串，存进 recommend.json 的 src。
- * 现在候选池唯一的可选项就是勾的榜（chainCharts）；以后加了新的来源开关，往这里加一段就行。*/
+ * 0.1.38：**音源也算在内** —— 选酷狗用酷狗榜，改客户端必须让缓存失效重算。 */
 export function sourceSig(cfg) {
-  return 'charts:' + joinChartIds(cfg && cfg.chainCharts);
+  const src = playerNeeds(cfg).source;
+  const ids = chartIdsOf(cfg);
+  return `player:${src}|charts:${ids.join(',')}`;
 }
 /** 失败（读不到每日推荐 / 没向量模型）退避 20 分钟，别每次刷新都 spawn 一次子进程。 */
 const FAIL_TTL_MS = 20 * 60 * 1000;
@@ -54,7 +58,8 @@ const PLAY_WEIGHT = 8;
 
 const key = songKey;
 
-let inflight = null;
+// 0.1.40：并发合并按「音源签名」分开 —— 切源时旧那一路还在算，也不能把结果塞给新的
+const inflightBySrc = new Map();
 
 function readJson(file) {
   try {
@@ -62,49 +67,6 @@ function readJson(file) {
   } catch {
     return null;
   }
-}
-
-/** 子进程取每日推荐。外壳（20 秒 / 末行 JSON / 失败留现场）在 proc.js 的 `netease.daily`。 */
-async function runDaily(cdpPort) {
-  const payload = payloadOf({ cdpPort: Number(cdpPort) || 9229 });
-  const msg = msgOf('daily');
-  const r = await runProc('daily', { payload, cdpPort });
-  if (r.spawnError) return { ok: false, error: `${msg.spawn}：${r.spawnError}` };
-  if (r.timedOut) return { ok: false, error: msg.timeout };
-  const j = parseLastJson(r.out);
-  if (!j) logParseFail('netease.daily', r);
-  return j || { ok: false, error: msg.parse };
-}
-
-/** 同步读缓存的每日推荐（面板用，不能等）。 */
-export function peekDaily() {
-  const c = readJson(DAILY_FILE);
-  if (!c) return null;
-  if (Date.now() - (c.at || 0) > DAILY_TTL_MS) return null;
-  return c;
-}
-
-async function ensureDaily(cfg) {
-  const hit = peekDaily();
-  if (hit && hit.ok) return hit;
-  const r = await runDaily(cfg && cfg.cdpPort);
-  // 0.0.1.6.35：取不到就用旧的那份（客户端没开时唯一还能算歌的办法）
-  if (!r.ok) {
-    const old = readJson(DAILY_FILE);
-    if (old && old.ok && Array.isArray(old.songs) && old.songs.length) {
-      return { ...old, stale: true, staleMs: Date.now() - (old.at || 0), error: String(r.error || '') };
-    }
-  }
-  const rec = {
-    at: Date.now(),
-    ok: !!r.ok,
-    songs: Array.isArray(r.songs) ? r.songs : [],
-    error: String(r.error || ''),
-  };
-  try {
-    writeFileSync(DAILY_FILE, JSON.stringify(rec), 'utf8');
-  } catch { /* 写不了不影响本次 */ }
-  return rec;
 }
 
 /**
@@ -144,6 +106,8 @@ export function peekRecommend(cfg) {
   const c = readJson(REC_FILE);
   if (!c || !Array.isArray(c.items) || !c.items.length) return null;
   if (Date.now() - (c.at || 0) > REC_TTL_MS) return null;
+  // 0.1.40：刚切过播放器/音源 → 旧那一批即使 sourceSig 碰巧一样也不认，必须重读
+  if (invalidAt && Number(c.at || 0) <= invalidAt) return null;
   const want = String((cfg && cfg.embedModel) || '').trim();
   if (want && c.model && c.model !== want) return null;
   // 第 148 节：选择动过 → 这一批立刻作废（不等那 1 小时）。
@@ -172,7 +136,7 @@ export function peekRecommendStale() {
 }
 
 export function isRecommendPending() {
-  return !!inflight;
+  return inflightBySrc.size > 0;
 }
 
 /**
@@ -181,6 +145,7 @@ export function isRecommendPending() {
  * 那时候他会以为「设了没反应」—— 这种最难查。
  */
 export function invalidateRecommend() {
+  invalidAt = Date.now();
   // 第 148 节：不再删文件 —— 删了面板上的「刷新时间」也跟着没了，用户要看那行判断新旧。
   // 把 src 抹成空串即可：peekRecommend() 一定认它不匹配，下一轮就重算，旧内容还能先垫着显示。
   const c = readJson(REC_FILE);
@@ -220,9 +185,6 @@ function pushSkips(keys) {
   }
   try { writeFileSync(SKIP_FILE, JSON.stringify(all.slice(-SKIP_MAX)), 'utf8'); } catch { /* 写不了只影响换不换得动 */ }
 }
-
-/** 每日推荐取前多少首进候选池（用户口径：加 30 首）。 */
-const DAILY_TAKE = 30;
 
 /**
  * 0.17.9：换满 5 批之后，把候选池（后台选的那几个榜 + 每日推荐，约 300 首）打乱，
@@ -269,10 +231,14 @@ function shuffleTake(list, take) {
  * 不会第 5 批抽完、第 6 批又跳回全池最高分。
  */
 const POOL_FILE = state('reco-pool.json');
+// #33：100 首抽样缓存也按音源分文件，切客户端再切回来旧抽样还在
+const poolFileOf = (cfg) => (playerNeeds(cfg).source === 'kugou'
+  ? state('reco-pool-kg.json')
+  : POOL_FILE);
 
-function readPool100() {
+function readPool100(cfg) {
   try {
-    const j = JSON.parse(readFileSync(POOL_FILE, 'utf8'));
+    const j = JSON.parse(readFileSync(poolFileOf(cfg), 'utf8'));
     const songs = Array.isArray(j && j.songs) ? j.songs : [];
     return songs.filter((s) => s && s.name);
   } catch {
@@ -280,31 +246,28 @@ function readPool100() {
   }
 }
 
-function writePool100(songs) {
+function writePool100(songs, cfg) {
   try {
-    writeFileSync(POOL_FILE, JSON.stringify({ at: Date.now(), songs }), 'utf8');
+    writeFileSync(poolFileOf(cfg), JSON.stringify({ at: Date.now(), songs }), 'utf8');
   } catch { /* 写不了就每次退回全池 */ }
 }
 
 async function compute(cfg) {
-  // 0.0.1.6.30：候选不再只有每日推荐那 50 首 —— 那个池子筛掉听过的常常只剩十来首，
-  // 打分再准也没得挑。现在三处合并：热歌榜 200 + 飙升榜 100 + 每日推荐 30。
-  const chart = await ensureChart(cfg).catch(() => ({ ok: false, error: '读榜单异常' }));
-  const pool = chartSongs(chart);
-  const daily = await ensureDaily(cfg);
-  const dailySongs = (daily && daily.ok && Array.isArray(daily.songs))
-    ? daily.songs.slice(0, DAILY_TAKE)
-    : [];
+  /* 0.1.38（用户口径）：候选池换成 songpool 的统一规则 ——
+     每日推荐 30 首全进 + 270 按榜均分；榜单跟**当前选的客户端**走（选酷狗就是酷狗榜）。 */
+  const poolRes = await buildPool(cfg, { cap: 300 }).catch((e) => ({ ok: false, songs: [], error: String((e && e.message) || e) }));
+  const pool = (poolRes && poolRes.songs) || [];
+  const dailySongs = pool.filter((s) => s.from === 'daily');
 
   // 这一批是第几批（满 5 批时对候选池重新打乱抽样，见下面 base 之后那段）
   const batchNo = readBatch() + 1;
   writeBatch(batchNo);
 
-  if (!pool.length && !dailySongs.length) {
+  if (!pool.length) {
     return {
       ok: false,
-      reason: pool.length ? 'no-daily' : 'no-chart',
-      error: (chart && chart.error) || (daily && daily.error) || '',
+      reason: 'no-chart',
+      error: String((poolRes && poolRes.error) || '榜单没取到'),
     };
   }
 
@@ -317,13 +280,10 @@ async function compute(cfg) {
   // 已经听过的版本不再推 —— 推荐要给的是没听过的
   const known = new Set(hist.map((h) => key(h.title, h.artist)));
 
-  // 三处合并后按「歌名|歌手」+ id 去重（热歌榜和每日推荐常常撞同一首）
+  // 池子里已经去过重（songpool 里做了一次），这里再按「已听过」剔一遍
   const seen = new Set();
   const base = [];
-  for (const s of [
-    ...dailySongs.map((x) => ({ ...x, from: 'daily' })),
-    ...pool,
-  ]) {
+  for (const s of pool) {
     if (!s || !s.name) continue;
     const k = key(s.name, s.artist);
     const idk = s.id ? `id:${s.id}` : '';
@@ -336,10 +296,10 @@ async function compute(cfg) {
   if (!cands.length) return { ok: false, reason: 'no-candidate' };
   // 0.17.9：满 5 批 → 从这 ~300 首里打乱重抽 100 首，接下来 4 批都用这份
   let sampleInfo = null;
-  const sampled = readPool100();
+  const sampled = readPool100(cfg);
   if (batchNo >= BATCH_REFRESH) {
     cands = shuffleTake(base, SAMPLE_TAKE);
-    writePool100(cands);
+    writePool100(cands, cfg);
     writeBatch(0);
     sampleInfo = { batch: batchNo, pool: base.length, take: cands.length, fresh: true };
     console.log(`[推荐] 第 ${batchNo} 批：候选池 ${base.length} 首打乱后重抽 ${cands.length} 首`);
@@ -347,7 +307,7 @@ async function compute(cfg) {
     // 用上一轮抽出来的那 100 首；期间新听过的版本剔掉
     cands = sampled.filter((s) => !known.has(key(s.name, s.artist)));
     sampleInfo = { batch: batchNo, pool: base.length, take: cands.length, fresh: false };
-    if (cands.length < OUT_TOP) { cands = shuffleTake(base, SAMPLE_TAKE); writePool100(cands); }
+    if (cands.length < OUT_TOP) { cands = shuffleTake(base, SAMPLE_TAKE); writePool100(cands, cfg); }
   }
   // 刚推过的那批让开；候选不够 5 首就别硬排，宁可重复也不能推不出来
   const skips = new Set(readSkips());
@@ -392,8 +352,8 @@ async function compute(cfg) {
     at: Date.now(),
     // 0.17.6：这批候选是从哪个时刻的数据里挑的（榜单缓存 / 每日推荐缓存各自的拉取时间）。
     // 面板那句「歌单已于 X 刷新」显示的是它，不是 at —— at 会在打开页面、改勾、递歌后重算而变化。
-    poolAt: Number(chart && chart.at) || 0,
-    dailyAt: Number(daily && daily.at) || 0,
+    poolAt: Number(poolRes && poolRes.at) || Date.now(),
+    dailyAt: Number(poolRes && poolRes.dailyAt) || 0,
   // 第 148 节：这批是照哪套选择算的 —— 下次 peekRecommend() 拿它比对，选择一动就重算
   src: sourceSig(cfg),
     ok: true,
@@ -409,8 +369,8 @@ async function compute(cfg) {
       daily: dailySongs.length,
       // 0.17.9：这一批有没有做「打乱重抽」、抽了多少
       sample: sampleInfo,
-      ids: (chart && Array.isArray(chart.ids)) ? chart.ids : [],
-      charts: (chart && Array.isArray(chart.charts) ? chart.charts : [])
+      ids: (poolRes && Array.isArray(poolRes.chartIds)) ? poolRes.chartIds : [],
+      charts: (poolRes && Array.isArray(poolRes.charts) ? poolRes.charts : [])
         .map((c) => ({ name: String(c.name || c.id || ''), count: (c.songs || []).length })),
     },
   };
@@ -433,8 +393,10 @@ export function generateRecommend(cfg) {
    * 直接返回而不是抛错：调用点全是 `.catch(()=>{})` 的后台调用，不需要异常。
    */
   if (!isHistoryActive(cfg)) return Promise.resolve({ ok: false, reason: 'inactive' });
-  if (inflight) return inflight;
-  inflight = compute(cfg)
+  const sig = sourceSig(cfg);
+  const running = inflightBySrc.get(sig);
+  if (running) return running;
+  const p = compute(cfg)
     .catch((e) => ({ ok: false, reason: 'error', error: String((e && e.message) || e) }))
     .then((r) => {
       // 失败也落盘：面板下一轮就知道别急着再算一遍
@@ -451,6 +413,9 @@ export function generateRecommend(cfg) {
       }
       return r;
     })
-    .finally(() => { inflight = null; });
-  return inflight;
+    .finally(() => {
+      if (inflightBySrc.get(sig) === p) inflightBySrc.delete(sig);
+    });
+  inflightBySrc.set(sig, p);
+  return p;
 }

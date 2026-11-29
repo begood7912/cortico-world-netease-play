@@ -19,7 +19,7 @@ const doc = {
   prompts: [
     {
       key: 'worlds.netease-play.envPrompt',
-      title: '网易云陪听 · 用法',
+      title: '陪听 · 用法',
       role: 'envPrompt',
       content: env,
     },

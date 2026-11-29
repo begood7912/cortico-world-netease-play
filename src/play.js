@@ -14,6 +14,8 @@ import { nameById } from './playlists.js';
 import { markIdleAnswered } from './idle.js';
 import { cdpAlive, ensureClient } from './client.js';
 import { clearQuiet } from './quiet.js';
+import { playerNeeds } from './playerpanel.js';
+import { playOnBackend } from './playerplay.js';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 
@@ -43,6 +45,13 @@ export async function playSong(c, a, by = 'user') {
   if (!title) return { ok: false, message: '没给歌名' };
   const artist = String((a && a.artist) || '').trim();
   const id = String((a && (a.songId || a.id)) || '').trim();
+
+  /* 0.1.37（用户口径）：点歌按**当前选的播放器**触发 ——
+     只有「网易云客户端」这一档继续走下面那套 CDP 链路，其余三种交给 playerplay。 */
+  const needs = playerNeeds(c);
+  if (needs.id !== 'netease-client') {
+    return playOnBackend(c, { ...a, title, artist, id }, by, needs.id);
+  }
 
   // 0.0.1.6.34：客户端没开就别往里冲了 —— 原来会先跑 5 秒快路径超时、再起 python 抓一次 cookie，
   // 最后报表成「CDP 执行异常」这种谁也看不懂的话。

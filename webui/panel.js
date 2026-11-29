@@ -1,5 +1,5 @@
 /**
- * 网易云陪听 · 面板前端（两个页签）。
+ * 陪听 · 面板前端（两个页签）。
  *
  * 契约：默认导出 { panels: { <id>: { mount(ctx) } } }。
  *   ctx.root    唯一挂载点
@@ -195,6 +195,17 @@ export default {
           }
         };
 
+        // #34：每条记录标出音源（同一首在两个客户端听过就并排写）
+        const CLIENT_TAG = {
+          'netease-client': zh ? '网易云' : 'NetEase',
+          'kugou-client': zh ? '酷狗' : 'Kugou',
+          'mpv-netease': 'MPV·网易云',
+          'mpv-kugou': 'MPV·酷狗',
+        };
+        const tagOf = (t) => [...new Set(t && t.clients || [])]
+          .map((c) => CLIENT_TAG[c] || c).filter(Boolean).join(' + ');
+        const artistCell = (t) => `${t.artist || '-'}${tagOf(t) ? ` · ${tagOf(t)}` : ''}`;
+
         const podium = (items, nameOf, descOf, countOf, unit) => {
           podiumHost.replaceChildren();
           if (!items.length) {
@@ -271,12 +282,12 @@ export default {
             podium(
               items,
               (t) => t.title,
-              (t) => `${t.artist || '-'} · ${date(metric === 'request' ? t.lastAt : (t.lastListenAt || t.lastAt))}`,
+              (t) => `${t.artist || '-'}${tagOf(t) ? ` · ${tagOf(t)}` : ''} · ${date(metric === 'request' ? t.lastAt : (t.lastListenAt || t.lastAt))}`,
               (t) => (metric === 'request' ? t.count : t.listens),
               zh ? '次' : '',
             );
-            fill(tSongReq, s.tracks || [], (t) => [playBtn(t), t.artist || '-', t.count, date(t.lastAt)]);
-            fill(tSongListen, (s.tracksByListen || []), (t) => [playBtn(t), t.artist || '-', t.listens, dur(t.listenSec)]);
+            fill(tSongReq, s.tracks || [], (t) => [playBtn(t), artistCell(t), t.count, date(t.lastAt)]);
+            fill(tSongListen, (s.tracksByListen || []), (t) => [playBtn(t), artistCell(t), t.listens, dur(t.listenSec)]);
           } else {
             podium(
               items,
@@ -323,6 +334,8 @@ export default {
         // 类名用 np- 前缀，不跟一起听歌的 mu- 撞。
         const doc = ctx.root.ownerDocument ?? document;
         const zh = String(ctx.language ?? 'zh').toLowerCase().startsWith('zh');
+        /* 0.1.37：头部控制条要用 ui；顺手把一直没声明就被下面 9 处引用的 `ui` 补上。 */
+        const ui = ctx.ui;
 
         const el = (tag, cls, text) => {
           const node = doc.createElement(tag);
@@ -499,7 +512,37 @@ export default {
         const sub = el('span', 'np-sub', '');
         const line = el('div', 'np-line');
         line.append(title, sub);
-        head.append(eyebrow, line);
+
+        /* ---------------- 头部控制条（0.1.37，用户口径） ----------------
+           位置：就贴在「此刻在陪听 / 没在放」这一块下面，不塞进任何卡片、不浮在底部。
+           逻辑：按钮按**当前选的播放器**触发（网易云客户端 / 酷狗客户端 / MPV）；
+                「哪个播放器在控这首」直接标在最左边的徽标上；
+                能画进度条的只有 MPV（客户端两档拿不到进度，硬画就是假的）。 */
+        const ctl = el('div', 'np-ctl');
+        const ctlSrc = el('span', 'np-ctl-src', '');
+        /* 用户口径：「这首歌是从哪个识别源识别出来的，要标识出来」——
+           徽标只写播放器名，识别源单独一行小字跟在后面（MPV 管道 / SMTC / CDP 9229）。 */
+        const ctlVia = el('span', 'np-ctl-via', '');
+        const btnPrev = el('button', 'np-ctl-btn', zh ? '上一首' : 'Prev');
+        const btnToggle = el('button', 'np-ctl-btn np-ctl-main', zh ? '播放' : 'Play');
+        const btnNext = el('button', 'np-ctl-btn', zh ? '下一首' : 'Next');
+        const volWrap = el('div', 'np-ctl-vol');
+        const volLabel = el('span', 'np-ctl-k', zh ? '音量' : 'Vol');
+        const vol = doc.createElement('input');
+        vol.type = 'range'; vol.min = '0'; vol.max = '100'; vol.step = '1';
+        vol.className = 'np-ctl-range np-ctl-volrange';
+        const volVal = el('span', 'np-ctl-v', '—');
+        volWrap.append(volLabel, vol, volVal);
+        const progWrap = el('div', 'np-ctl-vol np-ctl-prog');
+        const progLabel = el('span', 'np-ctl-k', zh ? '进度' : 'Pos');
+        const prog = doc.createElement('input');
+        prog.type = 'range'; prog.min = '0'; prog.max = '1000'; prog.step = '1';
+        prog.className = 'np-ctl-range np-ctl-progrange';
+        const progVal = el('span', 'np-ctl-v', '—');
+        progWrap.append(progLabel, prog, progVal);
+        ctl.append(ctlSrc, ctlVia, btnPrev, btnToggle, btnNext, volWrap, progWrap);
+
+        head.append(eyebrow, line, ctl);
 
         /* ---------------- 三块卡 ---------------- */
         const hearCard = el('section', 'np-card');
@@ -514,7 +557,7 @@ export default {
            歌从哪来：实时天气压成一句话 → 向量比相似度 → 取第一名（用户口径：只选第一首）。 */
         const wxCard = el('section', 'np-card np-card-wide');
 
-        // 卡③「别人怎么说」：一条热评 + 谁说的 + 多少赞。不需要输入行 ——
+        // 卡④「别人怎么说」：一条热评 + 谁说的 + 多少赞。不需要输入行 ——
         // 3 秒重绘会整块重画，这里没有要保留输入状态的东西。
 
         const foot = el('footer', 'np-foot', '');
@@ -530,10 +573,8 @@ export default {
         let pendingPlay = null;
         /**
          * 0.17.39：这一页一直没声明 `ui` —— 下面 9 处 `ui.toast` 全是 ReferenceError。
-         * 后果：点歌成功后先抛错，`if (r.ok) { tick(); … }` 再也走不到 →
-         * 没有提示、不立即刷新，天气卡点歌后那句重算也从来没执行过。
+         * 0.1.37 起 `ui` 已经在页面顶部统一声明，这里不再重复。
          */
-        const ui = ctx.ui;
 
         let sentKey = '';
         const playOne = async (item, target, source) => {
@@ -686,6 +727,102 @@ export default {
           }
         };
 
+        /* ---------------- 控制条的三个动作 + 两个滑杆 ----------------
+           一律 ctx.invoke('ctl', [...]) —— 后端按当前播放器分发，前端不判断"该找谁"。 */
+        let ctlBusy = false;
+        let progHold = false;
+        let lastDur = 0;
+        /* 控制条动作回包时还要用「实际在出声」那一行；st 是 draw() 里的局部变量，
+           这里必须自己留一份最近快照，否则会抛 st is not defined。 */
+        let lastActual = [];
+        const ctlPaint = (pcIn, actualIn) => {
+          const pc = pcIn || {};
+          const caps = pc.caps || {};
+          const label = String(pc.label || '');
+          const playing = pc.playing === true;
+          const idle = !pc.ok || (!playing && !String(pc.title || '').trim());
+          const actual = Array.isArray(actualIn) ? actualIn : [];
+          const others = actual.filter((a) => a && a.label && a.label !== label);
+          ctlSrc.textContent = label || (zh ? '播放器' : 'Player');
+          const viaText = String((zh ? pc.via : pc.viaEn) || pc.via || '');
+          let line = viaText ? `${zh ? '识别' : 'via'} · ${viaText}` : '';
+          if (others.length) {
+            line += `${line ? ' · ' : ''}${zh ? '实际在出声' : 'actually playing'} · ${others.map((a) => a.label).join(' / ')}`;
+          }
+          ctlVia.textContent = line;
+          ctlVia.title = pc.detected ? `detected: ${pc.detected}` : '';
+          ctlSrc.title = pc.detected ? `识别：${pc.detected}` : '';
+          // 没在放也留着位置，只压暗（用户待定项，按"灰"记的）
+          ctl.classList.toggle('np-ctl-idle', idle);
+          btnPrev.disabled = !caps.prev;
+          btnNext.disabled = !caps.next;
+          btnToggle.disabled = !caps.playpause;
+          btnToggle.textContent = playing ? (zh ? '暂停' : 'Pause') : (zh ? '播放' : 'Play');
+          volWrap.style.display = caps.volume ? '' : 'none';
+          if (pc.volume != null) {
+            vol.value = String(Math.round(Number(pc.volume) || 0));
+            volVal.textContent = `${Math.round(Number(pc.volume) || 0)}%`;
+            vol.style.setProperty('--np-pct', `${vol.value}%`);
+          } else {
+            volVal.textContent = '—';
+          }
+          vol.disabled = !caps.volume;
+          // 进度条只有 MPV 能给（客户端两档拿不到）
+          lastDur = Number(pc.durSec) || 0;
+          progWrap.style.display = caps.progress && pc.durSec ? '' : 'none';
+          if (caps.progress && pc.durSec) {
+            const ratio = Math.max(0, Math.min(1, (Number(pc.posSec) || 0) / Number(pc.durSec)));
+            if (!progHold) {
+              prog.value = String(Math.round(ratio * 1000));
+              prog.style.setProperty('--np-pct', `${Math.round(ratio * 100)}%`);
+            }
+            progVal.textContent = `${fmtClock(pc.posSec)} / ${fmtClock(pc.durSec)}`;
+          }
+        };
+        const fmtClock = (sec) => {
+          const s = Math.max(0, Math.round(Number(sec) || 0));
+          return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+        };
+        const ctlSend = async (action, extra) => {
+          if (ctlBusy) return;
+          ctlBusy = true;
+          btnToggle.classList.add('np-ctl-busy');
+          try {
+            const r = await ctx.invoke('ctl', [{ action, ...(extra || {}) }]);
+            if (r && r.ctl) ctlPaint(r.ctl, lastActual);
+            if (r && r.ok === false && r.error) ui.toast(String(r.error), 'bad');
+            // 动作成功后再拉一次整页快照，标题跟着换（不等 3 秒那一轮）
+            if (r && r.ok) setTimeout(() => void tick(), 220);
+          } catch (e) {
+            ui.toast(e instanceof Error ? e.message : String(e), 'bad');
+          } finally {
+            ctlBusy = false;
+            btnToggle.classList.remove('np-ctl-busy');
+          }
+        };
+        btnPrev.addEventListener('click', () => { if (!btnPrev.disabled) void ctlSend('prev'); });
+        btnNext.addEventListener('click', () => { if (!btnNext.disabled) void ctlSend('next'); });
+        btnToggle.addEventListener('click', () => { if (!btnToggle.disabled) void ctlSend('toggle'); });
+        /* 音量：松开才发（拖动过程发几十次会把 PowerShell 打满） */
+        vol.addEventListener('input', () => {
+          volVal.textContent = `${vol.value}%`;
+          vol.style.setProperty('--np-pct', `${vol.value}%`);
+        });
+        vol.addEventListener('change', () => void ctlSend('volume', { volume: Number(vol.value) }));
+        /* 进度：拖的时候先不回弹，松手才 seek */
+        prog.addEventListener('pointerdown', () => { progHold = true; });
+        prog.addEventListener('pointerup', () => { progHold = false; });
+        prog.addEventListener('input', () => {
+          const sec = (Number(prog.value) / 1000) * (Number(lastDur) || 0);
+          progVal.textContent = `${fmtClock(sec)} / ${fmtClock(lastDur)}`;
+          prog.style.setProperty('--np-pct', `${Math.round((Number(prog.value) / 1000) * 100)}%`);
+        });
+        prog.addEventListener('change', () => {
+          progHold = false;
+          const sec = (Number(prog.value) / 1000) * (Number(lastDur) || 0);
+          void ctlSend('seek', { sec });
+        });
+
         const draw = (s) => {
           /* 头部 */
           const st = s || {};
@@ -715,6 +852,9 @@ export default {
             sub.textContent = '';
           }
           // 网易云不给播放进度，条已经去掉（见 RUN-REQUIREMENTS 第九节）
+          /* 0.1.37：头部控制条 —— 谁在控这首、能不能暂停/切歌/调音量/拖进度 */
+          lastActual = Array.isArray(st.playerActual) ? st.playerActual : [];
+          ctlPaint(st.playerCtl, st.playerActual);
 
           /* 她听这首歌时 —— 生成要几秒，先是「她在听…」，下一轮刷新就有话说了 */
           hearCard.innerHTML = '';
@@ -1205,7 +1345,7 @@ export default {
             modelPh: 'deepseek-flash',
             pickList: '读到的：',
             localTitle: '本机 Ollama',
-            localHint: '地址、向量模型、显存模式、小模型都在宿主的设置页里（网易云陪听 · 本机 · 那几项）。这一页只管开关和云端。',
+            localHint: '地址、向量模型、显存模式、小模型都在宿主的设置页里（陪听 · 本机 · 那几项）。这一页只管开关和云端。',
             nowLocal: (m) => `现在生效：本机 · ${m}`,
             nowNone: '现在没有可用的模型，三张卡都不会出话',
             nowCloud: (m) => `现在生效：云端 · ${m}`,
@@ -1295,7 +1435,7 @@ export default {
         const localInfo = el('p', 'np-muted');
         localBox.append(el('h3', null, t.localTitle), localInfo, el('p', 'np-muted', t.localHint));
 
-        /* 0.17.67（用户口径）：「模型页面最下面 网易云陪听那个框，当时是弄错了弄上去的，把它删掉。」
+        /* 0.17.67（用户口径）：「模型页面最下面 陪听那个框，当时是弄错了弄上去的，把它删掉。」
            那张只读「扩展信息」卡（包名@版本 / 简介 / 作者 / 安装位置）已整块移除 ——
            快照里的 `about` 仍由后端提供，只是这一页不再画。 */
 
@@ -1308,7 +1448,10 @@ export default {
 
         function buildQweatherCard() {
           const opts = {
-            title: zh ? '配置' : 'Config',
+            /* 0.1.37（用户口径）：这张卡叫「天气」，不叫「配置」。
+               收起状态（不点「+」）时，标题行右侧直接显示**当时**那份实况，
+               未来两天不往摘要上拼 —— 那些还在卡里，但不用点进来也能看到今天什么样。 */
+            title: zh ? '天气' : 'Weather',
             en: 'QWeather',
             desc: '',
             defaultOpen: true,
@@ -1513,6 +1656,17 @@ export default {
 
           /* 首屏填一次；用户改过之后 reload 不再覆盖。 */
           function paintWeather() {
+            /* 0.1.37：标题行右侧那句摘要 —— 收起状态也能看到「当时」的天气。
+               只取实况那一条（后端 weatherLive 已经只挑了 now 那一份），未来两天不往这拼。
+               每轮快照都刷，不跟 filled 绑定（那是输入框的"别覆盖用户输入"）。 */
+            const live = (snap && snap.weatherLive) || null;
+            const liveText = String((live && live.text) || '');
+            const liveTime = String((live && live.time) || '');
+            if (liveText && liveText !== '还没查过') {
+              c.note.textContent = liveTime ? `${liveText} · ${liveTime}` : liveText;
+            } else {
+              c.note.textContent = zh ? '还没查过' : 'Not queried yet';
+            }
             if (filled) return;
             const w = (snap && snap.weather) || {};
             hostIn.value = w.host || '';
@@ -1606,9 +1760,634 @@ export default {
           return c;
         }
 
-        const modelCard = buildModelCard();
+        /* ---------- 0.1.34（用户口径）：酷狗从独立页签挪进「模型」页，做成一张卡 ----------
+           只干一件事：从本机浏览器的登录态里把酷狗的 userid / token 取出来存进本机配置。
+           方法是后端起一个独立 profile 的 Edge（带调试口），从那个窗口自己发出的
+           play/songinfo 请求地址里抠参数 —— 不碰 cookie、不碰 localStorage。
+           两个按钮：先「登录」（自动把登录弹窗点出来），再「确认登录并获取 ID」。 */
+        function buildKugouCard() {
+          const k = zh
+            ? {
+              title: '酷狗账号',
+              en: 'Kugou',
+              id: '酷狗 ID',
+              tok: 'token',
+              mid: '机器标识',
+              at: '上次获取',
+              brow: '浏览器',
+              noId: '未配置',
+              noTok: '未配置',
+              tokTail: '已保存 · 尾号 ',
+              login: '登录',
+              loggingIn: '正在打开登录窗口…',
+              confirm: '确认登录并获取 ID',
+              fetching: '正在取…（最多等十几秒）',
+              guide: '第一步点「登录」：会弹出一个独立窗口的酷狗页面，在那里扫码或手机号登录。登录完回到这里点「确认登录并获取 ID」。',
+              ok: '拿到了，并且已经验证可用',
+              okTail: ' · 该窗口下次还能复用，不用每次登录',
+              fail: '没取到',
+              loading: '正在读配置…',
+              mpvTitle: 'MPV 播放器',
+              dlMpv: '下载 MPV',
+              dlAgain: '重新下载',
+              mpvFound: '已找到',
+              mpvMissing: '未找到',
+              mpvLoading: '正在查本机有没有 mpv…',
+              searchTitle: '搜歌（后台直接搜，不弹窗口）',
+              searchPh: '歌名或歌手',
+              search: '搜一下',
+              searching: '正在搜…',
+              needKw: '先填个歌名',
+              searchFail: '搜失败了',
+              searchEmpty: '没搜到',
+              searchOk: (n, total) => `共 ${total} 首，先看前 ${n} 首`,
+              foot: 'token 只存本机配置；浏览器登录态在 %LOCALAPPDATA%\\netease-play\\kugou-profile，删掉那个目录等于退出登录。mpv 固定装在 D:\\Dev\\mpvx，不给改。',
+            }
+            : {
+              title: 'Kugou account',
+              en: 'Kugou',
+              id: 'Kugou ID',
+              tok: 'token',
+              mid: 'Machine ids',
+              at: 'Last grab',
+              brow: 'Browser',
+              noId: 'not set',
+              noTok: 'not set',
+              tokTail: 'saved · tail ',
+              login: 'Sign in',
+              loggingIn: 'Opening the sign-in window…',
+              confirm: 'Confirm & fetch ID',
+              fetching: 'Fetching… (up to ~15s)',
+              guide: 'First hit "Sign in": a separate kugou window pops up — sign in there (QR or phone). Then come back and hit "Confirm & fetch ID".',
+              ok: 'Got it, and it verified',
+              okTail: ' · that window can be reused next time',
+              fail: 'Not found',
+              loading: 'Reading config…',
+              mpvTitle: 'MPV player',
+              dlMpv: 'Download MPV',
+              dlAgain: 'Download again',
+              mpvFound: 'found',
+              mpvMissing: 'not found',
+              mpvLoading: 'Checking for mpv…',
+              searchTitle: 'Search (server-side, no window)',
+              searchPh: 'song or artist',
+              search: 'Search',
+              searching: 'Searching…',
+              needKw: 'Type a keyword first',
+              searchFail: 'Search failed',
+              searchEmpty: 'Nothing found',
+              searchOk: (n, total) => `${total} hits, showing ${n}`,
+              foot: 'The token lives in the local config only; the login state lives in %LOCALAPPDATA%\\netease-play\\kugou-profile. mpv is pinned to D:\\Dev\\mpvx.',
+            };
 
-        root.append(qweatherCard.el, modelCard.el, foot);
+          const opts = { title: k.title, en: k.en, desc: '', defaultOpen: true };
+          const c = typeof ui.foldSheet === 'function'
+            ? ui.foldSheet.call(ui, 'set-kugou', opts)
+            : ui.sheet(opts);
+
+          const rows = el('div', 'np-kg-rows');
+          const kgActs = el('div', 'np-model-acts');
+          const guide = el('p', 'np-muted', k.guide);
+          const kgStatus = el('p', 'np-model-status');
+          const kgFoot = el('p', 'np-muted np-model-foot', k.foot);
+
+          let kgSnap = null;
+          let kgNote = null;
+          let kgBusy = false;
+          let kw = '';
+          let mpvSt = null;
+          let searchBusy = false;
+          let kgPlayBusy = false;
+
+          const loginBtn = ui.button(k.login, { size: 'sm', onClick: () => void kgLogin() });
+          const confirmBtn = ui.button(k.confirm, { size: 'sm', variant: 'primary', onClick: () => void kgFetch() });
+          kgActs.append(loginBtn, confirmBtn);
+          guide.hidden = true;
+
+          /* ---------- 0.1.35：MPV 一行 + 进度条（下载在后台跑，前端轮询） ---------- */
+          const mpvTitle = el('div', 'np-kg-label', k.mpvTitle);
+          const mpvRow = el('div', 'np-kg-mpv');
+          const mpvText = el('span', 'np-kg-v', '');
+          const mpvBtn = ui.button(k.dlMpv, { size: 'sm', onClick: () => void kgDlMpv() });
+          mpvRow.append(mpvText, mpvBtn);
+          const barWrap = el('div', 'np-kg-bar');
+          const barFill = el('i', 'np-kg-bar-i');
+          barWrap.append(barFill);
+          barWrap.hidden = true;
+          const mpvNote = el('p', 'np-muted np-kg-note', '');
+
+          /* ---------- 0.1.35：搜歌（后台接口，不弹窗、不用登录） ---------- */
+          const searchLabel = el('div', 'np-kg-label', k.searchTitle);
+          const kwIn = ui.input({ placeholder: k.searchPh, onInput: (v) => { kw = v; } });
+          const kwRow = el('div', 'np-kg-search');
+          const searchBtn = ui.button(k.search, { size: 'sm', variant: 'plain', onClick: () => void kgSearch() });
+          kwRow.append(kwIn, searchBtn);
+          const results = el('div', 'np-kg-results');
+          const searchNote = el('p', 'np-muted np-kg-note', '');
+
+          c.body.append(
+            rows, kgActs, guide, kgStatus,
+            mpvTitle, mpvRow, barWrap, mpvNote,
+            searchLabel, kwRow, results, searchNote,
+            kgFoot,
+          );
+
+          function kgPaintNote() {
+            kgStatus.textContent = kgNote ? kgNote.text : '';
+            kgStatus.className = 'np-model-status' + (kgNote && kgNote.bad ? ' bad' : '');
+          }
+
+          function kgAddRow(label, value) {
+            const row = el('div', 'np-kg-row');
+            row.append(el('span', 'np-kg-k', label), el('span', 'np-kg-v', value));
+            rows.append(row);
+          }
+
+          function paintKugou() {
+            rows.replaceChildren();
+            if (!kgSnap) { kgAddRow(k.id, k.loading); return; }
+            kgAddRow(k.id, kgSnap.userid || k.noId);
+            kgAddRow(k.tok, kgSnap.tokenSet ? `${k.tokTail}${kgSnap.tokenTail}` : k.noTok);
+            kgAddRow(k.mid, kgSnap.mid ? `${kgSnap.mid} · ${kgSnap.dfid}` : k.noId);
+            kgAddRow(k.at, kgSnap.at ? new Date(kgSnap.at).toLocaleString() : k.noId);
+            kgAddRow(k.brow, kgSnap.browser || 'Edge / Chrome 都没找到');
+            kgPaintNote();
+          }
+
+          /* ---------- 0.1.35：mpv 状态 / 进度 ---------- */
+          const fmtMB = (n) => `${((Number(n) || 0) / 1048576).toFixed(1)} MB`;
+
+          function paintMpv() {
+            if (!mpvSt) { mpvText.textContent = k.mpvLoading; return; }
+            const j = mpvSt.job || {};
+            const running = j.state === 'resolving' || j.state === 'downloading' || j.state === 'extracting';
+            if (running) {
+              mpvText.textContent = `${j.note || '正在下载'} ${Number(j.pct) || 0}%`;
+              barWrap.hidden = false;
+              barFill.style.width = `${Math.max(2, Number(j.pct) || 2)}%`;
+              mpvNote.textContent = j.total ? `${fmtMB(j.got)} / ${fmtMB(j.total)}` : (j.file || '');
+              mpvBtn.disabled = true;
+              return;
+            }
+            barWrap.hidden = true;
+            mpvBtn.disabled = false;
+            if (mpvSt.exists) {
+              mpvText.textContent = `${k.mpvFound} · ${fmtMB(mpvSt.size)}`;
+              mpvBtn.textContent = k.dlAgain;
+              mpvNote.textContent = mpvSt.path;
+            } else {
+              mpvText.textContent = k.mpvMissing;
+              mpvBtn.textContent = k.dlMpv;
+              mpvNote.textContent = j.state === 'error' ? `失败：${j.error}` : (mpvSt.path || '');
+            }
+          }
+
+          async function kgMpvTick() {
+            try {
+              mpvSt = await call('kugouMpvStatus');
+              paintMpv();
+            } catch { /* 读不到就先不动 */ }
+          }
+
+          async function kgDlMpv() {
+            mpvBtn.disabled = true;
+            try {
+              const r = await call('kugouMpvDownload');
+              if (r && r.job) { mpvSt = {...mpvSt, ...r}; paintMpv(); }
+              if (r && r.note) mpvNote.textContent = r.note;
+            } catch (e) {
+              mpvNote.textContent = e instanceof Error ? e.message : String(e);
+            } finally {
+              mpvBtn.disabled = false;
+            }
+          }
+
+          /* ---------- 0.1.35：搜歌 ---------- */
+          const mmss = (n) => {
+            const s = Number(n) || 0;
+            return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+          };
+
+          async function kgSearch() {
+            if (searchBusy) return;
+            const q = String(kw || '').trim();
+            if (!q) { searchNote.textContent = k.needKw; kwIn.focus?.(); return; }
+            searchBusy = true;
+            searchBtn.disabled = true;
+            searchNote.textContent = k.searching;
+            try {
+              const r = await call('kugouSearch', { keyword: q, pagesize: 10 });
+              results.replaceChildren();
+              if (!r || !r.ok) { searchNote.textContent = (r && r.error) || k.searchFail; return; }
+              if (!r.list || !r.list.length) { searchNote.textContent = k.searchEmpty; return; }
+              searchNote.textContent = k.searchOk(r.list.length, r.total);
+              for (const s of r.list) {
+                const row = el('div', 'np-kg-hit');
+                const main = el('div', 'np-kg-hit-main', s.name || '-');
+                main.append(el('span', 'np-play-hint', zh ? '▷ 播放' : '▷ play'));
+                row.append(
+                  main,
+                  el('div', 'np-kg-hit-sub', `${s.singer || '-'}　·　${mmss(s.duration)}　·　${s.sqHash ? '无损可播' : (s.highHash ? '高品可播' : '只有 128k')}`),
+                );
+                row.title = zh ? `点击播放《${s.name || '-'}》` : `Play ${s.name || '-'}`;
+                row.tabIndex = 0;
+                row.setAttribute('role', 'button');
+                row.addEventListener('click', () => void kgPlayHit(row, s));
+                row.addEventListener('keydown', (e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    void kgPlayHit(row, s);
+                  }
+                });
+                results.append(row);
+              }
+            } catch (e) {
+              searchNote.textContent = e instanceof Error ? e.message : String(e);
+            } finally {
+              searchBusy = false;
+              searchBtn.disabled = false;
+            }
+          }
+
+          async function kgPlayHit(row, s) {
+            if (kgPlayBusy) return;
+            kgPlayBusy = true;
+            row.classList.add('np-busy');
+            const hint = row.querySelector('.np-play-hint');
+            const hintText = hint ? hint.textContent : '';
+            if (hint) hint.textContent = zh ? '▷ 起播中…' : '▷ starting…';
+            try {
+              const r = await call('kugouPlay', {
+                title: s.name,
+                artist: s.singer,
+                // 酷狗的专用 id 是 MixSongID；没有就退 hash，绝不把 hash 当网易云数字 id
+                songId: s.mixSongId || s.hash,
+                mixSongId: s.mixSongId,
+                hash: s.hash,
+                highHash: s.highHash,
+                sqHash: s.sqHash,
+                albumId: s.albumId,
+                source: 'kugou-search',
+              });
+              ui.toast(
+                (r && r.message) || (r && r.ok ? (zh ? '已开始播放' : 'Playing') : (r && r.error) || (zh ? '播放失败' : 'Failed')),
+                r && r.ok ? 'ok' : 'bad',
+              );
+            } catch (e) {
+              ui.toast(e instanceof Error ? e.message : String(e), 'bad');
+            } finally {
+              kgPlayBusy = false;
+              row.classList.remove('np-busy');
+              if (hint) hint.textContent = hintText;
+            }
+          }
+
+          async function kgReload() {
+            try {
+              kgSnap = await call('kugouSnapshot');
+              paintKugou();
+            } catch (e) {
+              kgNote = { text: e instanceof Error ? e.message : String(e), bad: true };
+              kgPaintNote();
+            }
+          }
+
+          async function kgFetch() {
+            if (kgBusy) return;
+            kgBusy = true;
+            confirmBtn.disabled = true;
+            kgNote = { text: k.fetching };
+            kgPaintNote();
+            try {
+              const r = await call('kugouFetchToken');
+              if (r && r.ready) {
+                kgSnap = r;
+                kgNote = { text: k.ok + k.okTail };
+              } else if (r && r.needLogin) {
+                kgSnap = r;
+                kgNote = { text: (r.hint || k.guide), bad: true };
+                guide.hidden = false;
+              } else {
+                kgSnap = (r && r.ok !== undefined) ? r : await call('kugouSnapshot');
+                kgNote = { text: (r && r.error) || k.fail, bad: true };
+              }
+              paintKugou();
+            } catch (e) {
+              kgNote = { text: e instanceof Error ? e.message : String(e), bad: true };
+              kgPaintNote();
+            } finally {
+              kgBusy = false;
+              confirmBtn.disabled = false;
+            }
+          }
+
+          async function kgLogin() {
+            kgNote = { text: k.loggingIn };
+            kgPaintNote();
+            try {
+              const r = await call('kugouLogin');
+              if (!r || !r.ok) kgNote = { text: (r && r.error) || '打不开浏览器', bad: true };
+              else kgNote = { text: r.note || k.loggingIn };
+              guide.hidden = false;
+              kgPaintNote();
+            } catch (e) {
+              kgNote = { text: e instanceof Error ? e.message : String(e), bad: true };
+              kgPaintNote();
+            }
+          }
+
+          cardPainters.push(paintKugou);
+          void kgReload();
+          void kgMpvTick();
+          /* 下载在后台跑，这里每 0.9 秒读一次进度（只是 stat 一下文件，很轻）。 */
+          ctx.interval(() => void kgMpvTick(), 900);
+          return c;
+        }
+
+        /* ---------- 0.1.36（用户口径）：播放器卡 ----------
+           放在「模型来源」下面、「酷狗账号」上面。两件事拼一张卡：
+             · 挑播放器 —— 歌从哪来（网易云 / 酷狗）× 谁来放（客户端 / MPV），四选一；
+             · 挑榜单  —— 「从哪几个榜里挑歌」从设置页的接力点歌卡整块搬过来，
+                          读写同一个 chainCharts，两处不会各存一份。
+           选定播放器后，跟它无关的卡整块变灰（.np-dim：压暗 + 不吃点击），
+           规则由后端 playerSnapshot().dim 给，前端不自己猜。 */
+        let kugouCardRef = null;
+
+        function buildPlayerCard() {
+          const p = zh
+            ? {
+              title: '播放器',
+              en: 'player & charts',
+              pick: '用哪一条链路播',
+              chartsTitle: '从哪几个榜里挑歌',
+              chartsDesc: '接力递出的下一首、以及「今天听什么」里的候选，都从勾的这几个榜里挑。点右边按钮展开：七组一共 65 个榜，可以勾多个，最多 8 个；一个都不勾按默认两个榜算。',
+              none: '一个都没勾（按默认两个榜） ›',
+              picked: (n, head, more) => `已选 ${n} 个 · ${head}${more ? ' 等' : ''} ›`,
+              saving: '正在保存…',
+              saved: '已保存，立刻生效',
+              max: (n) => `最多勾 ${n} 个榜，再多算推荐就慢得没法用了。`,
+              keep: '至少要留一个榜 —— 全不勾就按默认两个榜算。',
+              dimKugou: '当前选的不是酷狗，下面那张「酷狗账号」用不到，已变灰。',
+              tierTitle: '音质（只对 MPV·酷狗有效）',
+              tierNote: '选中即保存，下一次取链就按这一档；拿不到就自动降一档。酷狗客户端那条不处理音质。',
+              loading: '正在读配置…',
+            }
+            : {
+              title: 'Player',
+              en: 'player & charts',
+              pick: 'Which chain to use',
+              chartsTitle: 'Charts to pick from',
+              chartsDesc: 'The next song chained over and the candidates in the daily card are picked from the charts you tick here. 65 charts in seven groups, up to 8.',
+              none: 'none (defaults) ›',
+              picked: (n, head, more) => `${n} selected · ${head}${more ? ' …' : ''} ›`,
+              saving: 'Saving…',
+              saved: 'Saved, takes effect now',
+              max: (n) => `Up to ${n} charts.`,
+              keep: 'Keep at least one chart.',
+              dimKugou: 'Not using Kugou, so the Kugou card below is dimmed.',
+              tierTitle: 'Quality (MPV · Kugou only)',
+              tierNote: 'Saved as soon as you pick; the next link uses this tier, falling back one step if unavailable.',
+              loading: 'Reading config…',
+            };
+
+          const c = typeof ui.foldSheet === 'function'
+            ? ui.foldSheet.call(ui, 'set-player', { title: p.title, en: p.en, desc: '', defaultOpen: true })
+            : ui.sheet({ title: p.title, en: p.en, desc: '', defaultOpen: true });
+
+          const selLabel = el('div', 'np-kg-label', p.pick);
+          /* 下拉要等快照回来才知道有哪几项，所以先放个空壳，第一次画的时候才真建 ——
+             这样也不用假设宿主 ui.select 返回的是 <select> 还是包了一层。 */
+          const selHost = el('div', 'np-pl-sel');
+          let sel = null;
+          const descLine = el('p', 'np-muted np-kg-note', '');
+          /* #38：音质下拉只对 MPV·酷狗 露出来 —— 其他后端整行不显示（不是灰掉） */
+          const tierLabel = el('div', 'np-kg-label', p.tierTitle);
+          const tierHost = el('div', 'np-pl-sel');
+          const tierNote = el('p', 'np-muted np-kg-note', p.tierNote);
+          tierLabel.hidden = true;
+          tierHost.hidden = true;
+          tierNote.hidden = true;
+          const chartLabel = el('div', 'np-kg-label', p.chartsTitle);
+          const chartNote = el('p', 'np-muted np-kg-note', p.chartsDesc);
+          const chartWrap = el('div', 'np-multi');
+          const chartBtn = el('button', 'np-btn np-multi-btn');
+          chartBtn.type = 'button';
+          chartBtn.textContent = p.none;
+          const chartPanel = el('div', 'np-multi-panel');
+          chartPanel.hidden = true;
+          const plNote = el('p', 'np-model-status');
+          chartWrap.append(chartBtn);
+          c.body.append(selLabel, selHost, descLine, tierLabel, tierHost, tierNote, chartLabel, chartWrap, chartPanel, chartNote, plNote);
+
+          let pData = null;
+          let chartGroups = [];
+          let chartMax = 8;
+          let boxes = [];
+          let groupsBuilt = false;
+          let groupsSource = '';
+          let plBusy = false;
+
+          const readIds = () => (pData && Array.isArray(pData.charts.ids) ? pData.charts.ids.slice() : []);
+          const labelOf = (id) => {
+            for (const g of chartGroups) {
+              const hit = (g.items || []).find((x) => x.value === id);
+              if (hit) return hit.label;
+            }
+            return '';
+          };
+          const setChartBtn = (ids) => {
+            if (!ids.length) { chartBtn.textContent = p.none; return; }
+            const names = ids.map(labelOf).filter(Boolean);
+            chartBtn.textContent = p.picked(ids.length, names.slice(0, 2).join('、'), names.length > 2);
+          };
+          const syncBoxes = (ids) => { for (const b of boxes) b.setChecked(ids.includes(b.value)); };
+          const paintPlNote = () => {
+            plNote.textContent = plNote.dimText || '';
+            plNote.className = 'np-model-status' + (plNote.bad ? ' bad' : '');
+          };
+          const setNote = (text, bad) => { plNote.dimText = text || ''; plNote.bad = bad === true; paintPlNote(); };
+
+          function buildGroups() {
+            if (groupsBuilt) return;
+            groupsBuilt = true;
+            for (const g of chartGroups) {
+              chartPanel.append(el('div', 'np-multi-g', g.label));
+              for (const one of g.items || []) {
+                const box = ui.checkbox(one.label, { checked: false, onChange: (on) => void toggleChart(one.value, on, box) });
+                const row = el('div', 'np-multi-item');
+                row.append(box.el);
+                chartPanel.append(row);
+                boxes.push({ value: one.value, setChecked: (v) => box.setChecked(v) });
+              }
+            }
+          }
+
+          async function toggleChart(id, on, box) {
+            const ids = readIds();
+            let next;
+            if (on) {
+              if (ids.includes(id)) return;
+              if (ids.length >= chartMax) { setNote(p.max(chartMax), true); box.setChecked(false); return; }
+              next = [...ids, id];
+            } else {
+              next = ids.filter((x) => x !== id);
+              if (!next.length) { setNote(p.keep, true); box.setChecked(true); return; }
+            }
+            if (plBusy) return;
+            plBusy = true;
+            setNote(p.saving);
+            try {
+              pData = toPlayer(await call('playerCharts', { ids: next }));
+              paintPlayer();
+              setNote(p.saved);
+            } catch (e) {
+              setNote(e instanceof Error ? e.message : String(e), true);
+              paintPlayer();
+            } finally {
+              plBusy = false;
+            }
+          }
+
+          async function pickPlayer(v) {
+            if (plBusy || !v || (pData && pData.backend === v)) return;
+            plBusy = true;
+            setNote(p.saving);
+            try {
+              pData = toPlayer(await call('playerSet', { backend: v }));
+              paintPlayer();
+              setNote(p.saved);
+            } catch (e) {
+              setNote(e instanceof Error ? e.message : String(e), true);
+            } finally {
+              plBusy = false;
+            }
+          }
+
+          async function pickTier(v) {
+            if (plBusy || !v) return;
+            plBusy = true;
+            setNote(p.saving);
+            try {
+              pData = toPlayer(await call('playerSet', { tier: v }));
+              paintPlayer();
+              setNote(p.saved);
+            } catch (e) {
+              setNote(e instanceof Error ? e.message : String(e), true);
+            } finally {
+              plBusy = false;
+            }
+          }
+
+          let tierSel = null;
+          function paintTier() {
+            if (!pData) return;
+            const show = pData.backend === 'mpv-kugou';
+            tierLabel.hidden = !show;
+            tierHost.hidden = !show;
+            tierNote.hidden = !show;
+            if (!show) return;
+            const opts = pData.tiers || [];
+            if (!tierSel && opts.length) {
+              tierSel = ui.select({
+                cls: 'np-sel',
+                options: opts.map((one) => ({ value: one.id, label: zh ? one.label : (one.labelEn || one.label) })),
+                value: pData.tier || '320',
+                onChange: (v) => void pickTier(v),
+              });
+              tierHost.append(tierSel);
+            }
+            if (tierSel) tierSel.value = pData.tier || '320';
+          }
+
+          function paintPlayer() {
+            if (!pData) return;
+            const list = pData.players || [];
+            if (!sel && list.length) {
+              sel = ui.select({
+                cls: 'np-sel',
+                options: list.map((one) => ({ value: one.id, label: zh ? one.label : (one.labelEn || one.label) })),
+                value: pData.backend,
+                onChange: (v) => void pickPlayer(v),
+              });
+              selHost.append(sel);
+            }
+            if (sel && list.length) sel.value = pData.backend;
+            paintTier();
+            const meta = list.find((x) => x.id === pData.backend) || null;
+            descLine.textContent = meta ? (zh ? meta.desc : (meta.descEn || meta.desc)) : '';
+
+            chartGroups = (pData.charts && pData.charts.groups) || [];
+            chartMax = Number(pData.charts && pData.charts.max) || 8;
+            /* 0.1.37（用户口径）：切音源，榜单目录整块换（网易云 65 个 / 酷狗 56 个），
+               两组 id 各存各的。目录变了就把旧的勾选框全拆掉重铺，不能留着网易云的框去勾酷狗的榜。 */
+            const srcNow = String((pData.charts && pData.charts.source) || 'netease');
+            const chartCount = chartGroups.reduce((n, g) => n + ((g.items || []).length), 0);
+            chartNote.textContent = zh
+              ? `从下面这几张榜里挑歌：接力的下一首、以及「今天听什么」的候选，都从勾了的榜里来。共 ${chartCount} 个榜、分 ${chartGroups.length} 组，最多勾 ${chartMax} 个。`
+              : `The next song and today's candidates come from the charts you tick here — ${chartCount} charts in ${chartGroups.length} groups, up to ${chartMax}.`;
+            if (groupsBuilt && srcNow !== groupsSource) {
+              chartPanel.innerHTML = '';
+              boxes = [];
+              groupsBuilt = false;
+              groupsSource = srcNow;
+              chartLabel.textContent = (pData.charts && pData.charts.title) || p.chartsTitle;
+              chartPanel.hidden = true;
+              chartWrap.classList.remove('open');
+            }
+            if (!groupsSource) groupsSource = srcNow;
+            buildGroups();
+            if (pData.charts && pData.charts.title) chartLabel.textContent = pData.charts.title;
+            const ids = readIds();
+            setChartBtn(ids);
+            syncBoxes(ids);
+
+            /* 变灰规则：只用后端给的 dim，前端不重复判断 */
+            const dim = (pData.dim) || {};
+            if (kugouCardRef) {
+              kugouCardRef.el.classList.toggle('np-dim', dim.kugouCard === true);
+              kugouCardRef.el.title = dim.kugouCard === true ? p.dimKugou : '';
+            }
+            paintPlNote();
+          }
+
+          chartBtn.addEventListener('click', (e) => {
+            if (e && e.preventDefault) e.preventDefault();
+            chartPanel.hidden = !chartPanel.hidden;
+            chartWrap.classList.toggle('open', !chartPanel.hidden);
+          });
+
+          cardPainters.push(paintPlayer);
+          /* render() 拿到新快照后从这里灌进来，再由 cardPainters 统一重画。 */
+          c.__setPlayer = (pd) => { pData = toPlayer(pd); };
+          return c;
+        }
+
+        /** 后端 playerSet / playerCharts 返回的是 {ok,...,backend,needs,players,charts,dim,ready}，
+            拼成快照里 player 那一块同样的形状，后面统一走 paintPlayer。 */
+        function toPlayer(r) {
+          if (!r) return null;
+          if (r.player) return r.player;
+          return {
+            ok: r.ok !== false,
+            backend: r.backend,
+            needs: r.needs || {},
+            players: r.players || [],
+            charts: r.charts || { groups: [], ids: [], max: 8 },
+            dim: r.dim || {},
+            ready: r.ready || {},
+            tier: r.tier || '320',
+            tiers: r.tiers || [],
+          };
+        }
+
+        const modelCard = buildModelCard();
+        const playerCard = buildPlayerCard();
+        const kugouCard = buildKugouCard();
+        kugouCardRef = kugouCard;
+
+        /* 0.1.37（用户口径）：位置调整 —— 「模型来源」卡挪到这一页最下面。
+           新顺序：天气 / 播放器 / 酷狗账号 / 模型来源 / 页脚。 */
+        root.append(qweatherCard.el, playerCard.el, kugouCard.el, modelCard.el, foot);
 
         function paintNote() {
           statusLine.textContent = note ? note.text : '';
@@ -1664,6 +2443,7 @@ export default {
 
           paintChips();
           paintNote();
+          if (typeof playerCard.__setPlayer === 'function') playerCard.__setPlayer(snap && snap.player);
           for (const f of cardPainters) f();
         }
 
@@ -1795,6 +2575,7 @@ export default {
               { key: 'sayBodyFirst', kind: 'bool', group: 'hear' },
               { key: 'cardFeel', kind: 'bool', group: 'feel', groupLabel: zh ? '卡③ 她听完什么感觉 · 下面只管这张卡' : 'Card ③ only' },
               { key: 'cardComment', kind: 'bool', group: 'comment', groupLabel: zh ? '卡④ 别人怎么说 · 下面只管这张卡' : 'Card ④ only' },
+              { key: 'cardCommentPic', kind: 'bool', group: 'comment' },
               { key: 'cardsPreview', kind: 'bool' },
               { key: 'announce', kind: 'bool' },
               /* 0.17.11：安静时间（开始 / 结束 / 开关）。窗口内一句都不出声，
@@ -1842,7 +2623,9 @@ export default {
               },
               /* 0.16.89：接力那声「即将播放…」单独一个勾（用户口径：语音播报要能关） */
               { key: 'chainSpeak', kind: 'bool' },
-              { key: 'chainCharts', kind: 'multi', group: 'chartSrc', groupLabel: zh ? '候选从哪些榜取 · 下面这一项就是勾榜' : 'Charts to pick from' },
+              /* 0.1.36（用户口径）：「从哪几个榜里挑歌」从这张卡搬走了 ——
+                 搬去「模型」页新加的「播放器」卡（榜单是给选歌用的，跟播放器是一件事）。
+                 这里不再画，键还是 chainCharts，两处不会各存一份。 */
               { key: 'chainPlaylist', kind: 'bool', group: 'recoList', groupLabel: zh ? '接力落进「AI 推荐歌单」· 下面三项只管这张歌单' : 'The AI playlist' },
               { key: 'chainClearDaily', kind: 'bool', group: 'recoList' },
               { key: 'chainClearHour', kind: 'int', group: 'recoList' },
@@ -2451,10 +3234,33 @@ export default {
           for (const { g, card: c } of cards) {
             c.note.textContent = summary(g.id);
           }
+          /* 0.1.37（用户口径）：「听歌设置」这张卡只对网易云客户端有效 ——
+             选了酷狗 / MPV 之后整卡变灰、点不了、选不了，而且**自动缩小**（只留标题行）。
+             判定由后端 playerSnapshot().dim.listeningCard 给，前端不自己算。
+             配置值一个都不动，切回网易云客户端立刻恢复可编辑。 */
+          const plDim = (data.player && data.player.dim) || {};
+          const musicEntry = cards.find((x) => x.g.id === 'music');
+          if (musicEntry) {
+            const dimOn = plDim.listeningCard === true;
+            musicEntry.card.el.classList.toggle('np-dim', dimOn);
+            musicEntry.card.el.title = dimOn
+              ? (zh ? '这份设置只对「网易云客户端」有效，现在选的播放器用不上它' : 'Only applies to the NetEase client')
+              : '';
+            if (dimOn) {
+              if (!musicEntry.card.__shrunk && musicEntry.card.body) {
+                musicEntry.card.__prevHidden = musicEntry.card.body.hidden;
+                musicEntry.card.body.hidden = true;
+                musicEntry.card.__shrunk = true;
+              }
+            } else if (musicEntry.card.__shrunk) {
+              musicEntry.card.body.hidden = musicEntry.card.__prevHidden === true;
+              musicEntry.card.__shrunk = false;
+            }
+          }
           if (promptCard) promptCard.note.textContent = promptNote();
           // 总闸关掉时，四个子项置灰 —— 一眼看出「现在点了也没用」。
           const gate = data.values.cardsOn === true;
-          const GATED = ['showLiked', 'sayBody', 'sayBodyFirst', 'cardFeel', 'cardComment', 'cardsPreview'];
+          const GATED = ['showLiked', 'sayBody', 'sayBodyFirst', 'cardFeel', 'cardComment', 'cardCommentPic', 'cardsPreview'];
           for (const key of GATED) {
             const s = ctrls.get(key);
             if (s) s.sync(data.values[key], gate);
@@ -2481,6 +3287,7 @@ export default {
             data.aiPlayPromptDefault = r.aiPlayPromptDefault || data.aiPlayPromptDefault || '';
             data.texts = r.texts || data.texts || {};
             data.quiet = r.quiet || {};
+            data.player = r.player || data.player || {};
             render();
             fillPrompts();   // 二次 reload（保存失败时）要把输入框拉回盘上值
             paint();

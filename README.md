@@ -1,9 +1,9 @@
-# 网易云陪听（cortico-world-netease-play）
+# 陪听（cortico-world-netease-play）
 
 Coopanion 的一个 World 插件（`kind: world`，`api: 6`）：让大肥鱼帮你点歌，全程不用动鼠标键盘——
 说出歌名就搜索、排到歌单最前、从第一首连续播放，还能记账、聊「换一批推荐」。
 
-**只支持网易云音乐**（需要本机装有网易云音乐客户端），**仅限 Windows 系统**。
+**支持网易云音乐与酷狗音乐**（网易云走客户端 CDP；酷狗可用客户端或 MPV·酷狗），**仅限 Windows 系统**。
 
 当前版本号只在 `package.json` 里维护，本文件和其它文档都不写死版本。安装步骤见下，发布流程见 `PUBLISH.md`。
 
@@ -12,7 +12,7 @@ Coopanion 的一个 World 插件（`kind: world`，`api: 6`）：让大肥鱼帮
 **最省事：让大肥鱼帮你装。** 在 Coopanion 里对 AI 说：
 
 ```
-帮我装「网易云陪听」这个 World 扩展，npm 包名 cortico-world-netease-play，
+帮我装「陪听」这个 World 扩展，npm 包名 cortico-world-netease-play，
 先读它的 INSTALL.md，照着装好并跑一遍自检；需要我点界面的地方告诉我点哪里。
 ```
 
@@ -21,7 +21,7 @@ Coopanion 的一个 World 插件（`kind: world`，`api: 6`）：让大肥鱼帮
 手动装三步：
 
 1. Coopanion 设置 → **World 扩展** → 搜索填完整包名 `cortico-world-netease-play` → 安装（源用 `https://registry.npmjs.org`）
-2. 点「重启进程」→「我的 World」里「网易云陪听」点电源**激活**
+2. 点「重启进程」→「我的 World」里「陪听」点电源**激活**
 3. 面板设置页填歌单名/ID，确认 `cdpPort=9229`
 
 详细步骤、可选组件、逐条排错见 **`PUBLISH.md`（发布/安装说明）** 与 **`INSTALL.md`（给 AI 照做的完整装法）**。
@@ -35,7 +35,7 @@ Coopanion 的一个 World 插件（`kind: world`，`api: 6`）：让大肥鱼帮
   **只有被选中的那一路在刷新**；另一张卡显示「已停用」，不拉榜、不算向量。
   接力挑歌、语音播报、安静提议都跟着这个开关走。
 - **天气**：后台按固定间隔抓一次，落 `data/weather-cache.json`；其余所有读天气的地方只读这份缓存。
-- **面板四个页签**：点歌排名 / 此刻 / 模型 / 设置。
+- **面板四个页签**：此刻 / 听歌排名 / 模型 / 设置。
 
 ## 目录
 

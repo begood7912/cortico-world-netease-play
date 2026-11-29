@@ -335,7 +335,7 @@ function parseFeel(raw) {
 
 /** 生成一条：锚点秒数由调用方给（sec），没给就用 lineAtSec 的默认位置。 */
 async function run({ title, artist, cdpPort, persona, cfg, sec, retryHint }) {
-  const ly = await readLyric({ title, artist, cdpPort, wantTimed: true });
+  const ly = await readLyric({ title, artist, cdpPort, wantTimed: true, cfg });
   if (!ly || !ly.ok || !ly.text) {
     return { ok: false, reason: 'no-lyric', error: (ly && ly.error) || '' };
   }
@@ -408,7 +408,7 @@ export function generateLike({ title, artist, cdpPort, persona, cfg, gen = null 
 
   const p = (async () => {
     // 锚点随机，且两条不能撞成同一句 —— 撞了就少一条多样性。
-    const ly = await readLyric({ title, artist, cdpPort, wantTimed: true });
+    const ly = await readLyric({ title, artist, cdpPort, wantTimed: true, cfg });
     if (!ly || !ly.ok || !ly.text) {
       const c0 = readCache();
       c0[k] = { ver: VER, at: Date.now(), picks: [], reason: 'no-lyric', error: (ly && ly.error) || '' };

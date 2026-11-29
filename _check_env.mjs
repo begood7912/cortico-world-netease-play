@@ -232,7 +232,7 @@ if (missing.length === 0) ok(`${must.length} 个关键文件齐`);
 else fail(`缺文件：${missing.join(', ')} —— 包不完整`);
 
 /* ------------------------------------------------------------- 输出 + 退出码 */
-console.log(`\n网易云陪听 环境自检  v${PKG.version}  包目录：${HERE}`);
+console.log(`\n陪听 环境自检  v${PKG.version}  包目录：${HERE}`);
 console.log(lines.join('\n'));
 console.log(`\n小结：FAIL ${fails} 项，WARN ${warns} 项。`);
 if (fails === 0) {

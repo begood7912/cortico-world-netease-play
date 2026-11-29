@@ -34,6 +34,9 @@ export const SETTING_SCHEMA = Object.fromEntries([
   def('cardHear', 'bool', true, { group: 'accompany', affects: ['cards'] }),
   def('cardFeel', 'bool', true, { group: 'accompany', affects: ['cards'] }),
   def('cardComment', 'bool', true, { group: 'accompany', affects: ['cards'] }),
+  // 0.1.47（用户口径）：酷狗评论区有「有图」筛选；接口没有这个参数，按 images 非空本地筛。
+  // 默认打开：酷狗下只取点赞最高的那条图评论；网易云不受影响。
+  def('cardCommentPic', 'bool', true, { group: 'accompany', affects: ['cards'] }),
   def('cardsPreview', 'bool', true, { group: 'accompany', affects: ['cards'] }),
   def('showLiked', 'bool', true, { group: 'accompany', affects: ['cards', 'panel'] }),
   def('sayHead', 'bool', true, { group: 'accompany', affects: ['cards', 'voice'] }),
@@ -65,6 +68,16 @@ export const SETTING_SCHEMA = Object.fromEntries([
   // 留空 = 用 tools.js 里那份默认，一个字都不改。
   def('aiPlayPrompt', 'str', '', { group: 'ai', affects: ['cards', 'chain'] }),
   def('chainCharts', 'str', DEFAULT_CHART_IDS.join(','), { group: 'chain', affects: ['reco', 'chain'] }),
+  /* 0.1.37（用户口径）：酷狗那套榜单**另存一个键** —— 切音源时旧设置原样保留，
+     只是当前不用它。默认 TOP500 + 飙升，跟酷狗目录里的默认一致。 */
+  def('chainChartsKg', 'str', '8888,6666', { group: 'chain', affects: ['reco', 'chain'] }),
+  /* 0.1.36（用户口径）：播放器四选一 —— 歌从哪来（网易云/酷狗）× 谁来放（客户端/MPV）。
+     实际写盘走「模型」页播放器卡的 playerSet（ctx.persist 不校验 schema），
+     这里登记一份只是为了让 DEFAULTS 里也有它，别人 grep 得到。 */
+  def('playerBackend', 'str', 'netease-client', { group: 'chain', affects: ['chain', 'reco', 'cards'] }),
+  /* 0.1.38（用户口径）：音质只管 MPV·酷狗这一个后端（酷狗客户端自己不处理）。
+     三档 sq / 320 / 128，选中即写即生效；下一次取链按档走，拿不到降一档。 */
+  def('kugouTier', 'str', '320', { group: 'chain', affects: ['chain', 'cards'] }),
 
   // 听歌（music）
   def('playlist', 'str', '', { group: 'music', affects: ['account', 'chain'] }),

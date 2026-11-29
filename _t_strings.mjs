@@ -10,19 +10,19 @@ const eq = (name, a, b) => {
 };
 
 const ids = Object.keys(TEXT);
-eq('ID 总数 78（39 项 × 标题/说明）', ids.length, 78);
+eq('ID 总数 80（40 项 × 标题/说明）', ids.length, 80);
 eq('lint 无问题', lintStrings().length, 0);
 eq('中文取用', text('set.chainSpeak.title'), '接力时念一句「即将播放…」');
 eq('英文取用', text('set.chainSpeak.title', { lang: 'en' }), 'Announce the next song');
 eq('缺键回显 ID', text('set.nothere.desc'), 'set.nothere.desc');
-eq('整包中文条数', Object.keys(texts('zh')).length, 78);
+eq('整包中文条数', Object.keys(texts('zh')).length, 80);
 
 const snap = settingsSnapshot({}, 'zh');
-eq('快照带 texts', Object.keys(snap.texts || {}).length, 78);
+eq('快照带 texts', Object.keys(snap.texts || {}).length, 80);
 eq('快照英文', settingsSnapshot({}, 'en').texts['set.cardsOn.title'], 'All three at once');
 eq('快照里键与 schema 一致',
   Object.keys(snap.texts).filter((k) => k.endsWith('.title')).length,
-  MANIFEST.length > 0 ? 39 : 0);
+  MANIFEST.length > 0 ? 40 : 0);
 
 for (const id of ids) {
   if (typeof TEXT[id].zh !== 'string' || typeof TEXT[id].en !== 'string') { bad++; console.log('  × 类型', id); }

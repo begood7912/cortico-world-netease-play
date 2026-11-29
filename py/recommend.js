@@ -1,9 +1,9 @@
 /**
- * 取网易云的「每日推荐」歌单。给卡④ 用。
+ * 取网易云的「每日推荐」歌单。给推荐卡用。
  *
  * 流程：CDP 取 cookie（MUSIC_U 是 HttpOnly，只能走 Network.getCookies）
  *      → GET /api/v1/discovery/recommend/songs?limit=50
- *      → 只输出 id / 歌名 / 歌手 / 专辑，别的字段卡④ 用不上。
+ *      → 只输出 id / 歌名 / 歌手 / 专辑，别的字段推荐卡用不上。
  *
  * 用法：node py/recommend.js <base64 的 {cdpPort}>
  * 输出：{"ok":true,"songs":[{"id":"...","name":"...","artist":"...","album":"..."}]}

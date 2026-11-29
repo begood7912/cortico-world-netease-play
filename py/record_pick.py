@@ -59,11 +59,15 @@ def main():
     name = (payload.get("name") or "").strip()
     artist = (payload.get("artist") or "").strip()
     sid = str(payload.get("songId") or "").strip()
+    client = str(payload.get("client") or "").strip()
     if not name:
         sys.exit(0)
 
-    # 只认全数字的歌曲 id；空串 / 非数字一律当「没有 id」
-    key = sid if sid.isdigit() else ""
+    # #40（用户口径）：账本键改「client:sid」——两家 id 都是纯数字，不分家会撞号。
+    # 0.1.39（测试8）：没有 client 的老链路按网易云算，键也统一带前缀（跟账本迁移对齐）。
+    if not client and sid.isdigit():
+        client = "netease-client"
+    key = "%s:%s" % (client, sid) if (client and sid.isdigit()) else ""
     if not key:
         # 账本里找同名（+同歌手）的已有条目，复用它的 id，避免同一首歌被记成两条
         try:
@@ -71,7 +75,10 @@ def main():
         except Exception:
             led = {}
         for k, rec in (led.get("songs") or {}).items():
-            if not str(k).isdigit():
+            bare = str(k).split(":")[-1]
+            if not bare.isdigit():
+                continue
+            if str(k).split(":")[0] not in ("", client):
                 continue
             if (rec.get("name") or "").strip() != name:
                 continue
@@ -84,6 +91,32 @@ def main():
         # 用户口径：不是数字就不算成功。不记、不编 id，留一行现场。
         _log_external("no-numeric-id", name, artist, sid)
         print("SKIP no-numeric-id：%s（不记账）" % name)
+        sys.exit(0)
+
+    # #40：非网易云的点歌走「client:sid」键，直接写账本（pick_ledger.record 只收纯数字 id，
+    # 那条契约留给 addplay/网易云老链路，不去动它）。
+    if ":" in key:
+        try:
+            led = pick_ledger._load()
+            rec = led["songs"].get(key) or {"name": name, "artist": artist, "client": client, "count": 0}
+            rec["count"] = int(rec.get("count", 0)) + 1
+            rec["name"] = name or rec.get("name", "")
+            rec["artist"] = artist or rec.get("artist", "")
+            rec["client"] = client
+            rec["last"] = time.strftime("%Y-%m-%d %H:%M")
+            led["songs"][key] = rec
+            pick_ledger._save(led)
+            # 0.1.39（测试8）：这条链路以前只写 json，不补流水/看板；
+            # 用户要求「记录库固定歌名/演唱者/客户端/ID」，两份人看的也跟着更新。
+            try:
+                pick_ledger._append_log(sid, name, artist, rec["count"])
+                pick_ledger._write_board(led)
+            except Exception:
+                pass
+            print("记账完成：%s（%s）" % (name, key))
+        except Exception as e:
+            _log_external("record-fail", name, artist, sid)
+            print("RECORD_FAIL %r" % (e,))
         sys.exit(0)
 
     try:

@@ -12,7 +12,7 @@
  *   route('chain')  → { kind: 'internal', endpoints: [] }
  *   isEndpoint('voice') → true
  *
- * 表分四层十八块（见说明书第八章 8.4）。status 为 planned 的是重构目标、
+ * 表分四层二十三块（见说明书第八章 8.4）。status 为 planned 的是重构目标、
  * 目前还没有独立文件；current 的 entry 是当下真实存在的文件。
  *
  * 维护规矩：
@@ -25,17 +25,18 @@
 /** 影响面：一块改动可能波及的七个方面。字符串即文档矩阵的列名。 */
 export const AFFECTS = ['panel', 'settings', 'chain', 'cards', 'reco', 'account', 'voice'];
 
-/** 五个对端。id 即 route() 返回的 endpoints 元素，adapters 目录按 id 一一对应。 */
+/** 六个对端。id 即 route() 返回的 endpoints 元素，adapters 目录按 id 一一对应。 */
 export const ENDPOINTS = {
   host: { label: '宿主', via: 'World API 6：工具声明、灯轮询、用法文档', timeoutMs: 0 },
   netease: { label: '网易云', via: 'CDP 9229 + 单曲详情接口 + Python 账号写', timeoutMs: 3000 },
+  kugou: { label: '酷狗', via: 'songsearch / songinfo / lyric / comment HTTP；取 token 走浏览器 CDP', timeoutMs: 3000 },
   model: { label: '模型', via: '本机 Ollama 11434 或 OpenAI 兼容云端', timeoutMs: 45000 },
   voice: { label: '语音', via: 'GPT-SoVITS 9880 → wav → 播放', timeoutMs: 8000 },
   proc: { label: '子进程', via: 'py / ps1 脚本，一次一条，串行', timeoutMs: 15000 },
 };
 
 /**
- * 十八块的总表。
+ * 二十三块的总表。
  * entry：当前真实文件（可多个）；status=planned 时为空数组。
  * note：一句话职责，和说明书里的模块表一一对应。
  */
@@ -49,12 +50,14 @@ export const MANIFEST = [
   { id: 'chain', layer: 'L2', status: 'current', kind: 'internal', entry: ['chain.js'], affects: ['panel', 'chain', 'cards', 'voice'], note: '接力状态机与事件' },
   { id: 'listen', layer: 'L2', status: 'current', kind: 'internal', entry: ['listening.js'], affects: ['panel', 'chain', 'cards'], note: '采样节拍、30/60/90 触发、安静判定' },
   { id: 'cards', layer: 'L2', status: 'current', kind: 'mixed', endpoints: ['model', 'voice'], entry: ['cards.js', 'take.js', 'like.js', 'comment.js', 'her-reply.js', 'liked.js', 'lyric.js'], affects: ['panel', 'cards', 'voice'], note: '三张卡的生成、赞数、歌词、出声' },
-  { id: 'reco', layer: 'L2', status: 'current', kind: 'mixed', endpoints: ['netease', 'model'], entry: ['recommend.js', 'chart.js', 'charts.js', 'qweather.js', 'wxreco.js'], affects: ['panel', 'reco'], note: '候选合并、打分、缓存与榜单目录；天气实况与「按天气挑歌」（卡片5）' },
+  { id: 'reco', layer: 'L2', status: 'current', kind: 'mixed', endpoints: ['netease', 'model'], entry: ['recommend.js', 'chart.js', 'charts.js', 'qweather.js', 'wxreco.js', 'songpool.js'], affects: ['panel', 'reco'], note: '候选合并、打分、缓存与榜单目录；天气实况与「按天气挑歌」（卡片5）' },
   { id: 'idle', layer: 'L2', status: 'current', kind: 'mixed', endpoints: ['model', 'voice', 'netease'], entry: ['idle.js', 'wants.js', 'quiet.js', 'answers.js'], affects: ['panel', 'cards', 'voice'], note: '安静提议、想听清单、气泡回弹' },
 
   // L3 服务层（对端全部在这一层，业务层不许直接连）
   { id: 'netease', layer: 'L3', status: 'current', kind: 'endpoint', endpoints: ['netease'], entry: ['client.js', 'playlists.js', 'recoPlaylist.js', 'recoClear.js', 'songid.js'], affects: ['account', 'reco'], note: '客户端在不在、歌单读写、每天清零、歌曲 id 解析（账本/流水/排名页统一按 id 记）' },
   { id: 'play', layer: 'L3', status: 'current', kind: 'endpoint', endpoints: ['netease'], entry: ['play.js', 'fastplay.js', 'recoPick.js'], affects: ['chain', 'account'], note: '快慢路径放歌、落哪张歌单' },
+  { id: 'player', layer: 'L3', status: 'current', kind: 'mixed', endpoints: ['netease', 'kugou', 'proc'], entry: ['playerpanel.js', 'playerctl.js', 'playerplay.js', 'mpvio.js', 'playlink.js', 'kgqueue.js'], affects: ['panel', 'chain', 'account'], note: '播放器选择与控制、MPV 起播、酷狗/网易云取链、客户端排队' },
+  { id: 'kugou', layer: 'L3', status: 'current', kind: 'mixed', endpoints: ['kugou', 'proc'], entry: ['kugoupanel.js', 'kugoucomment.js', 'kugoulyric.js', 'kugoucharts.js'], affects: ['panel', 'cards', 'reco', 'account'], note: '酷狗账号/搜索、歌词、评论、榜单' },
   { id: 'py', layer: 'L3', status: 'current', kind: 'endpoint', endpoints: ['proc'], entry: ['python.js', 'proc.js', 'nowplaying.js', 'progress.js'], affects: ['chain', 'account', 'voice'], note: '子进程统一外壳（proc.js 参数表）与 SMTC 读取' },
   { id: 'model', layer: 'L3', status: 'current', kind: 'endpoint', endpoints: ['model'], entry: ['ollama.js', 'embed.js', 'cloudpanel.js'], affects: ['cards', 'reco'], note: '本机与云端模型、显存模式、向量' },
   { id: 'voice', layer: 'L3', status: 'current', kind: 'endpoint', endpoints: ['voice'], entry: ['speak.js', 'winvoice.js', 'edgevoice.js'], affects: ['cards', 'voice'], note: 'TTS 合成、分段、校验、播放（0.1.02 起多一条 Windows 自带语音，0.1.09 起多一条微软在线神经语音）' },

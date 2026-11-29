@@ -116,7 +116,7 @@ function clean(raw) {
 }
 
 async function run({ title, artist, cdpPort, cfg }) {
-  const ly = await readLyric({ title, artist, cdpPort });
+  const ly = await readLyric({ title, artist, cdpPort, cfg });
   if (!ly || !ly.ok || !ly.text) {
     return { ok: false, reason: 'no-lyric', error: (ly && ly.error) || '' };
   }

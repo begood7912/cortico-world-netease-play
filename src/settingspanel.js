@@ -15,6 +15,9 @@ import { options as playlistOptions, nameById } from './playlists.js';
 import { modelNames, EMBED_KIND, CHAT_KIND } from './ollama.js';
 import { promptDefaults } from './prompts.js';
 import { chartOptions, chartNames, joinChartIds, parseChartIds, MAX_CHARTS } from './charts.js';
+/* 0.1.37（用户口径）：设置页「听歌设置」卡只对网易云客户端有效，
+   选了别的播放器要整卡变灰 + 自动收起 —— 判定由 playerSnapshot().dim 给。 */
+import { playerSnapshot } from './playerpanel.js';
 import { invalidateRecommend } from './recommend.js';
 // 0.17.39：换「接力按哪张卡挑」= 换来源 —— 旧承诺作废、两路缓存都作废
 import { clearSourceState } from './chain.js';
@@ -140,6 +143,8 @@ export function settingsSnapshot(cfg, language, ctx) {
     weather: weatherSnapshot(c),
     // 0.17.43（C4）：临时「保持安静」的状态（不落盘，重启即恢复）
     quiet: peekQuiet(c),
+    // 0.1.37：当前播放器（设置页靠它决定「听歌设置」卡要不要变灰/收起）
+    player: playerSnapshot(c),
   };
 }
 

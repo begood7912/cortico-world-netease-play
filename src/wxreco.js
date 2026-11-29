@@ -19,8 +19,9 @@ import { embedTexts, cosine } from './embed.js';
 import { weatherNow, peekWeather, wxProbe, fetchWeather } from './qweather.js';
 import { chatAny } from './ollama.js';
 import { sameKey } from './chain.js';
-import { ensureChart, chartSongs } from './chart.js';
-import { peekRecommend, peekDaily } from './recommend.js';
+import { buildPool, POOL_CAP } from './songpool.js';
+import { playerNeeds } from './playerpanel.js';
+import { peekRecommend } from './recommend.js';
 // 0.17.39：来源开关的唯一直译。只有「按天气」是当前来源时，这条链路才允许计算。
 import { isWeatherActive } from './source.js';
 
@@ -36,8 +37,9 @@ const WX_KEEP = 5;
 /** 0.1.19：池子保留榜单全量 300 首，每轮再从里面抽 100。 */
 const WX_POOL_TAKE = 300;
 const WX_POOL_TTL_MS = 3 * 60 * 60 * 1000;
-/** 0.1.19（007）：v4 起池子保留 300、选歌改成「一句一首」；旧池直接重建。 */
-const WX_POOL_VER = 4;
+/** 0.1.19（007）：v4 起池子保留 300、选歌改成「一句一首」；旧池直接重建。
+ *  0.1.38：v5 —— 每日推荐 30 必进 + 270 按榜均分，且池子按音源分文件存。 */
+const WX_POOL_VER = 5;
 /** 列表里点一首 → 停手 10 秒后才真划掉（用户口径：点一首或另一首都重新计时）。 */
 const DROP_DELAY_MS = 10000;
 
@@ -192,14 +194,18 @@ let roundNext = null;
 /** 备料那次还在飞（点歌时先等它，避免并发再开一轮）。 */
 let roundNextPromise = null;
 let roundSeq = 0;
+/** 0.1.40：切源代数 —— 旧音源那一轮还没算完就切走时，结果必须丢掉，不能盖回新源。 */
+let sourceEpoch = 0;
 
 /**
- * 0.17.38（用户口径「分开最稳妥」）：天气不再借用推荐那份 reco-pool.json。
- * 自己的池落在 data\weather-pool.json，从「榜单全池（热歌榜+飙升榜）+ 每日推荐 30」里
- * 独立打乱抽 100 首；抽池时就把「卡① 现在挂着的那 5 首」「最近听过的 12 首」剔掉，
- * 排序前再剔一次（卡① 可能刚换过）。这样两路不再共用同一份候选，也不会互相串。
+ * 0.17.38（用户口径「分开最稳妥」）：天气不借用推荐那份 reco-pool.json。
+ * 0.1.38：再按音源分文件 —— 网易云一份、酷狗一份，切客户端不会把另一边的池冲掉。
  */
-const WX_POOL_FILE = cachePath('weather-pool.json');
+const poolFileOf = (cfg) => {
+  const src = playerNeeds(cfg).source;
+  return cachePath(src === 'kugou' ? 'weather-pool-kg.json' : 'weather-pool.json');
+};
+let WX_POOL_FILE = cachePath('weather-pool.json');
 
 function readWxPool() {
   try {
@@ -207,6 +213,7 @@ function readWxPool() {
     return {
       at: Number(j && j.at) || 0,
       v: Number(j && j.v) || 0,
+      source: String(j && j.source || ''),
       songs: Array.isArray(j && j.songs) ? j.songs.filter((s) => s && s.name) : [],
     };
   } catch {
@@ -214,9 +221,9 @@ function readWxPool() {
   }
 }
 
-function writeWxPool(songs) {
+function writeWxPool(songs, source) {
   try {
-    writeFileSync(WX_POOL_FILE, JSON.stringify({ at: Date.now(), v: WX_POOL_VER, songs }), 'utf8');
+    writeFileSync(WX_POOL_FILE, JSON.stringify({ at: Date.now(), v: WX_POOL_VER, source: source || '', songs }), 'utf8');
   } catch { /* 写不了下次重建 */ }
 }
 
@@ -293,33 +300,33 @@ function pickDiverse(list, n) {
 }
 
 async function ensureWxPool(cfg) {
+  WX_POOL_FILE = poolFileOf(cfg);
   const cur = readWxPool();
-  // 0.17.55：池子版本/规模变了就重建（从 100 首升到 200 首）
-  if (cur.v === WX_POOL_VER && cur.songs.length >= 60 && Date.now() - cur.at < WX_POOL_TTL_MS) return cur.songs;
-  const chart = await ensureChart(cfg).catch(() => ({ ok: false }));
-  const base = chartSongs(chart) || [];
-  let dailySongs = [];
-  try {
-    const d = peekDaily();
-    dailySongs = d && d.ok && Array.isArray(d.songs) ? d.songs.slice(0, 30) : [];
-  } catch { dailySongs = []; }
+  // 池子版本 / 音源 / 规模变了就重建
+  const wantSrc = playerNeeds(cfg).source;
+  if (cur.v === WX_POOL_VER && cur.source === wantSrc && cur.songs.length >= 60 && Date.now() - cur.at < WX_POOL_TTL_MS) return cur.songs;
+  /* 0.1.38（用户口径）：池子规则与「今天听点什么」完全同一套 ——
+     每日推荐 30 必进 + 270 按榜均分；榜单跟当前客户端走；酷狗没有每日推荐就纯榜。 */
+  const built = await buildPool(cfg, { cap: POOL_CAP }).catch(() => ({ ok: false, songs: [] }));
+  const base = (built && built.songs) || [];
   const avoid = avoidNames(cfg);
   const isAvoid = (name) => avoid.some((a) => sameKey(a, name));
-  const seen = new Set();
   const merged = [];
-  for (const s of [...dailySongs.map((x) => ({ ...x, from: 'daily' })), ...base]) {
+  for (const s of base) {
     if (!s || !s.name) continue;
-    const k = keyOfSong(s);
-    const idk = s.id ? `id:${s.id}` : '';
-    if (seen.has(k) || (idk && seen.has(idk))) continue;
     if (isAvoid(s.name)) continue;
-    seen.add(k);
-    if (idk) seen.add(idk);
-    merged.push({ name: String(s.name), artist: String(s.artist || ''), album: String(s.album || ''), id: String(s.id || ''), durMs: Number(s.durMs) || 0, rank: Number(s.rank) || 0, rankOf: Number(s.rankOf) || 0, from: String(s.from || '') });
+    merged.push({
+      name: String(s.name), artist: String(s.artist || ''), album: String(s.album || ''),
+      id: String(s.id || ''), hash: String(s.hash || ''), albumId: String(s.albumId || ''),
+      mixSongId: String(s.mixSongId || ''),
+      durMs: Number(s.durMs) || 0, rank: Number(s.rank) || 0, rankOf: Number(s.rankOf) || 0,
+      from: String(s.from || ''),
+    });
   }
   if (!merged.length) return cur.songs;
-  const songs = shuffle(merged, Date.now() % 100000).slice(0, WX_POOL_TAKE);
-  writeWxPool(songs);
+  // 已经在池里，不再打乱截断：每日推荐 30 必须留在池里（用户口径「必定加进去」）
+  const songs = merged.slice(0, WX_POOL_TAKE);
+  writeWxPool(songs, built && built.source);
   return songs;
 }
 
@@ -422,6 +429,34 @@ export function scheduleWxReco(cfg, opts = {}) {
 /** 「换一批」：清掉时间戳，强制重算。 */
 export function invalidateWxReco() {
   state.at = 0;
+}
+
+/**
+ * 0.1.40（用户口径）：切播放器/音源后，卡片5 不能还挂着上一源的那一轮。
+ * 把内存里的本轮、备料、`state` 全清掉，池文件指针换到新音源；
+ * 下一次 `peekWxReco` / 手动刷新会按新池重新开一轮。
+ */
+export function resetWxReco(cfg) {
+  state = {
+    at: 0,
+    ok: false,
+    busy: false,
+    reason: 'pending',
+    error: '',
+    weather: '',
+    line: '',
+    place: null,
+    items: [],
+    pool: [],
+    weatherAt: 0,
+    staleMin: 0,
+  };
+  round = null;
+  roundNext = null;
+  roundNextPromise = null;
+  roundSeq += 1;
+  sourceEpoch += 1;
+  WX_POOL_FILE = poolFileOf(cfg);
 }
 
 /**
@@ -898,8 +933,14 @@ export async function refreshWxReco(cfg, { explicit = false } = {}) {
   if (state.busy) return shot();
   state.busy = true;
   state.reason = 'picking';
+  const epoch = sourceEpoch;
   try {
     const r = await buildRound(cfg);
+    // 算到一半切了播放器/音源：这一轮作废，别把旧源的歌盖到新卡片上
+    if (epoch !== sourceEpoch) {
+      state.busy = false;
+      return shot();
+    }
     if (r.error) {
       state.at = Date.now();
       state.ok = false;

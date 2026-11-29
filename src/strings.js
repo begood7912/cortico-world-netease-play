@@ -30,6 +30,8 @@ export const TEXT = {
   'set.cardFeel.desc': {"zh": "引一句歌词，再写「从这句歌词我感觉……」，不念歌名。听满一分钟念出来。关掉就不生成。", "en": "A lyric plus \"from that line I feel…\", never naming the song."},
   'set.cardComment.title': {"zh": "④ 别人怎么说", "en": "④ What others say"},
   'set.cardComment.desc': {"zh": "从这首歌点赞前五里随机抽一条原文，再加一句她自己的评价。听满一分半念出来。关掉就不拉评论区（省一次网络抓取），也不生成那几句。", "en": "One of the top-liked comments plus her own take on it."},
+  'set.cardCommentPic.title': {"zh": "④ 酷狗评论只挑带图的", "en": "④ Kugou: picture comments only"},
+  'set.cardCommentPic.desc': {"zh": "默认打开。酷狗评论区只在带图片的评论里挑，并且取**点赞最高的那一条**，不再随机抽；接口每条都带 images，本地筛，不多发请求。网易云评论不受影响。如果这一页没有带图评论，会再试「最新」，仍然没有就显示没找到。", "en": "Default on. Kugou picks the most-liked comment that has an image; NetEase comments are unaffected."},
   'set.cardsPreview.title': {"zh": "没在放歌时，先按第一首推荐说", "en": "Follow the top pick while idle"},
   'set.cardsPreview.desc': {"zh": "客户端没开、也没在放歌时，三张卡拿「今天听点什么」第一首当对象。关掉就退回「—／还没说过／没找到这首歌的评论」。", "en": "While nothing is playing, the cards talk about the top daily pick."},
   'set.announce.title': {"zh": "到点出声（三张卡共用）", "en": "Speak the lines"},

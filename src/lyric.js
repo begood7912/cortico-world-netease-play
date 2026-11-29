@@ -10,12 +10,18 @@
  */
 import { cachePath, songKey, readJson, writeJson } from './store.js';
 import { runProc, payloadOf, parseLastJson, logParseFail, msgOf } from './proc.js';
+// 0.1.48：卡②/③ 歌词跟当前播放器音源走；酷狗只走酷狗，不回退网易云。
+import { readKgLyric } from './kugoulyric.js';
+import { playerNeeds } from './playerpanel.js';
+import { current as mpvCurrent } from './mpvio.js';
 
 const CACHE_FILE = cachePath('lyric-cache.json');
 
 const TTL_MS = 6 * 60 * 60 * 1000;
 
-const key = songKey;
+const key = (title, artist, source = 'netease') => (
+  source === 'netease' ? songKey(title, artist) : `${songKey(title, artist)}|${source}`
+);
 
 let cache = null;
 function readCache() {
@@ -30,8 +36,8 @@ function writeCache(obj) {
 }
 
 /** 同步读缓存（面板渲染要的是同步值）。没缓存返回 null。 */
-export function peekLyric(title, artist) {
-  const c = readCache()[key(title, artist)];
+export function peekLyric(title, artist, source = 'netease') {
+  const c = readCache()[key(title, artist, source)];
   if (!c) return null;
   if (Date.now() - (c.at || 0) > TTL_MS) return null;
   return c.data || null;
@@ -43,10 +49,29 @@ export function peekLyric(title, artist) {
  * `wantTimed`：卡② 要引用「播放到 60 秒时正在唱的那一句」，必须带时间轴。
  * 早先的缓存只有正文（cache 里 29452 字节那批），拿来定位不了，所以这种老记录要重取一次。
  */
-export async function readLyric({ title, artist, cdpPort, wantTimed = false } = {}) {
-  const hit = peekLyric(title, artist);
+export async function readLyric({ title, artist, cdpPort, wantTimed = false, source = '', cfg = null, hash = '' } = {}) {
+  const needs = cfg ? playerNeeds(cfg) : null;
+  const src = String(source || (needs && needs.source) || 'netease');
+  const kgHash = strHash(hash) || (
+    src === 'kugou' && needs && needs.backend === 'mpv'
+      ? strHash(mpvCurrent() && mpvCurrent().hash)
+      : ''
+  );
+
+  const hit = peekLyric(title, artist, src);
   if (hit && (!wantTimed || (Array.isArray(hit.timed) && hit.timed.length > 0))) {
     return hit;
+  }
+
+  // 0.1.48（用户口径）：酷狗音源只走酷狗歌词；搜不到就空着，不拿网易云兜底。
+  if (src === 'kugou') {
+    const kg = await readKgLyric({ title, artist, hash: kgHash });
+    if (kg && kg.ok && kg.text) {
+      const c = readCache();
+      c[key(title, artist, src)] = { at: Date.now(), data: kg };
+      writeCache(c);
+    }
+    return kg || { ok: false, error: '酷狗歌词没返回' };
   }
 
   // 外壳（18 秒 / NCM_CDP_PORT / 末行 JSON / 失败留现场）在 proc.js 的 `netease.lyric`
@@ -70,9 +95,15 @@ export async function readLyric({ title, artist, cdpPort, wantTimed = false } = 
   }
 
   if (data && data.ok && data.text) {
+    data.source = 'netease';
     const c = readCache();
-    c[key(title, artist)] = { at: Date.now(), data };
+    c[key(title, artist, src)] = { at: Date.now(), data };
     writeCache(c);
   }
   return data || { ok: false, error: '没返回' };
+}
+
+function strHash(v) {
+  const h = String(v == null ? '' : v).trim();
+  return /^[0-9A-Fa-f]{32}$/.test(h) ? h.toUpperCase() : '';
 }

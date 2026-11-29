@@ -23,20 +23,28 @@ import { hearCardOn, likedRowOn, takeBodyOn } from './cards.js';
 import { peekLike, peekLikeFail, generateLike, readPersonaNote, peekLikeFailError, rotateLike } from './like.js';
 import { peekComment, peekCommentFail, generateComment } from './comment.js';
 import { peekReply, peekReplyFailError, generateReply } from './her-reply.js';
-import { peekRecommend, peekRecommendStale, peekRecommendFail, generateRecommend } from './recommend.js';
+import { peekRecommend, peekRecommendStale, peekRecommendFail, generateRecommend, invalidateRecommend } from './recommend.js';
 import { hasModel } from './ollama.js';
 import { cloudPanelSnapshot, cloudPanelSetSource, cloudPanelSave, cloudPanelList } from './cloudpanel.js';
+// 0.1.32：酷狗页签 —— 从本机浏览器登录态里取 userid / token
+import { kugouSnapshot, kugouFetchToken, kugouOpenBrowser, kugouOpenLogin, kugouProbeToken, kugouClear, kugouMpvStatus, kugouMpvDownload, kugouSearch } from './kugoupanel.js';
 import { settingsSnapshot, settingsSet, settingsSetMany, aboutInfo, weatherSnapshot } from './settingspanel.js';
+// 0.1.36：播放器卡 —— 歌从哪来（网易云 / 酷狗）× 谁来放（客户端 / MPV）
+import { playerSnapshot, playerSet, playerSetCharts, playerNeeds } from './playerpanel.js';
+/* 0.1.37：此刻页头部控制条 —— 按当前播放器分发到 ncm.py / kugouctl.ps1 / mpvio。 */
+import { ctlState, ctlDo, ctlActual } from './playerctl.js';
 // 0.17.30：天气查询独立成模块，模型页与此刻页共用
-import { weatherNow, fetchWeather, wxProbe } from './qweather.js';
+import { weatherNow, fetchWeather, wxProbe, peekWeather } from './qweather.js';
 // 0.17.30：卡片5 —— 按天气挑歌（此刻页，卡①下面那张）
-import { peekWxReco, rerollWxPick, dropWxSong, peekNextWx, nextWxSong, takeWxCand, undoWxPick } from './wxreco.js';
+import { peekWxReco, rerollWxPick, dropWxSong, peekNextWx, nextWxSong, takeWxCand, undoWxPick, resetWxReco, refreshWxReco } from './wxreco.js';
 // 0.17.39：来源开关（设置里那个 2 选 1）—— 决定哪张卡有数据、哪张卡显示「已停用」。
 import { activeSource, isHistoryActive, isWeatherActive } from './source.js';
 // 0.17.43（A8）：用户动作统一入口
 import { markUserAction } from './userAction.js';
 export { weatherNow };
 import { isIdleAsking, peekIdle } from './idle.js';
+// #29：换播放器时采集器要「先关段再开段」，不能把旧后端的段接着算
+import { startSampler, stopSampler } from './listening.js';
 import { peekChain, syncOffer, displayOffer, markOrigin, markClosed, saveChain, pickWaitLeft, chainStateOf, sameKey } from './chain.js';
 import { lastAlive, clientProcessRunning } from './client.js';
 import { peekQuiet, setQuietForever } from './quiet.js';
@@ -70,11 +78,16 @@ function toIso(savedAt) {
 async function rankSnapshot(limits = { rankTracks: 100, rankArtists: 30 }) {
   const [led, listens] = await Promise.all([readLedger(), readListens()]);
 
-  const raw = Object.entries(led.songs || {}).map(([id, v]) => {
+  const raw = Object.entries(led.songs || {}).map(([key, v]) => {
+    // #40：账本键是「client:sid」；老条目是纯数字 id，一律按 netease-client
+    const cut = String(key).indexOf(':');
+    const client = cut > 0 ? String(key).slice(0, cut) : 'netease-client';
+    const id = cut > 0 ? String(key).slice(cut + 1) : String(key);
     // 账本的键就是歌曲 id —— 顺手记进 id 缓存，以后这首歌被听到时不用再查接口
     remember(String(v.name || '').trim(), String(v.artist || '').trim(), id);
     return {
       songId: id,
+      client,
       title: String(v.name || '').trim(),
       artist: String(v.artist || '').trim(),
       count: Number(v.count) || 0,
@@ -92,8 +105,9 @@ async function rankSnapshot(limits = { rankTracks: 100, rankArtists: 30 }) {
       cur.count += s.count;
       if (s.lastAt > cur.lastAt) cur.lastAt = s.lastAt;
       cur.versions = (cur.versions || 1) + 1;
+      cur.clients = [...new Set([...(cur.clients || []), ...(s.clients || [])])];
     } else {
-      bySong.set(k, { ...s, versions: 1 });
+      bySong.set(k, { ...s, versions: 1, clients: [...new Set(s.clients || [])] });
     }
   }
 
@@ -127,6 +141,7 @@ async function rankSnapshot(limits = { rankTracks: 100, rankArtists: 30 }) {
     s.listens = hit ? hit.listens : 0;
     s.listenSec = hit ? hit.sec : 0;
     s.lastListenAt = hit ? hit.lastAt : '';
+    s.clients = [...new Set([...(s.clients || []), ...((hit && hit.clients) || [])])];
   }
   for (const it of rest.values()) {
     const key = `${it.title}|${it.artist}`.toLowerCase();
@@ -141,6 +156,7 @@ async function rankSnapshot(limits = { rankTracks: 100, rankArtists: 30 }) {
       listens: it.listens,
       listenSec: it.sec,
       lastListenAt: it.lastAt,
+      clients: [...new Set(it.clients || [])],
     });
   }
 
@@ -211,16 +227,44 @@ async function rankSnapshot(limits = { rankTracks: 100, rankArtists: 30 }) {
   };
 }
 
+/** 0.1.37：天气卡标题行那句摘要 —— **只要「当时」这一份实况**，未来两天不拼进来。 */
+function weatherLiveSummary() {
+  const w = peekWeather();
+  if (!w || w.ok === false) {
+    return { ok: false, text: String((w && w.error) || '还没查过'), at: 0 };
+  }
+  const n = w.now || {};
+  const place = String((w.place && w.place.name) || '');
+  const temp = n.temp == null || n.temp === '' ? '' : `${Math.round(Number(n.temp))}°C`;
+  const text = [n.text || '', temp, place].filter(Boolean).join(' · ');
+  const at = Number(w.at) || 0;
+  return {
+    ok: Boolean(text),
+    text: text || '还没查过',
+    at,
+    // 给前端一个「几点几分」的现成串，别让它自己算时区
+    time: at ? new Date(at).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Shanghai' }) : '',
+    place,
+  };
+}
+
 /** 上一轮快照看到的是哪首 —— 换歌时缓存里那句是上一次听的答案，不能拿来显示。 */
-let lastNowKey = '';
-// 0.17.54：上一遍看到的「世代号」—— 换歌/重播都算新的一遍，卡②③④ 只在它变的时候重算
+let lastNowKey = '';// 0.17.54：上一遍看到的「世代号」—— 换歌/重播都算新的一遍，卡②③④ 只在它变的时候重算
 let lastGen = null;
 
 /** 此刻：在放什么 + 她怎么听这首 + 她喜不喜欢 + 想听清单。 */
 async function nowSnapshot(cfg, ctx) {
-  const now = await currentTrack();
+  const now = await currentTrack({ cdpPort: cfg && cfg.cdpPort, fresh: true });
   const pid = String((cfg && cfg.playlist) || '').trim();
   const c = cfg || {};
+  // 卡④ 评论跟当前音源走：酷狗读酷狗评论区，网易云读网易云评论区
+  const csrc = playerNeeds(c).source;
+  const needsNow = playerNeeds(c);
+  /* 0.1.48：非网易云客户端时，标题/歌手/在播状态以 ctlState 为准。
+     以前这里只调 currentTrack()，MPV/酷狗下会回落到 SMTC：歌名可能是对的，
+     playing 却常常是 false（SMTC 不跟 MPV 状态），歌手也可能被别的会话顶掉。
+     这会让面板和采样器/评论念的不是同一首。currentTrack 只留作歌手兜底。 */
+  const ctlNow = await ctlState(c, now).catch(() => null);
   /* 0.17.39（用户口径）：来源开关选哪张卡，就只有哪张卡算数、有数据；
      另一张卡显示「已停用」。快照只向 active 那一路要数据，不 kick 另一路。 */
   const src = activeSource(c);
@@ -228,7 +272,15 @@ async function nowSnapshot(cfg, ctx) {
   const wxSnap = wxOn ? peekWxReco(c) : { ok: false, reason: 'inactive', items: [], pool: [], at: 0 };
   let title = String(now.title || '');
   let artist = String(now.artist || '');
-  const playing = now.playing === true;
+  let playing = now.playing === true;
+  if (needsNow.id !== 'netease-client' && ctlNow && ctlNow.ok !== false && String(ctlNow.title || '').trim()) {
+    title = String(ctlNow.title).trim();
+    const baseTitle = String(now.title || '').trim();
+    const ctlArtist = String(ctlNow.artist || '').trim();
+    // 只有 currentTrack 也是同一首时才拿它的歌手兜底，别把网易云/上一首的歌手借过来。
+    artist = ctlArtist || (baseTitle === title ? String(now.artist || '').trim() : '');
+    playing = ctlNow.playing === true;
+  }
 
   /* 0.16.42：没在放歌时，卡②③④ 不该是三张空卡 —— 用户口径「第一次启动还是会出错」，
      说的就是重启后客户端没开、面板下面三张只剩「—」「还没说过」「没找到评论」，看着像坏了。
@@ -284,6 +336,8 @@ async function nowSnapshot(cfg, ctx) {
      默认全开；总开关关掉时三个单项一律无效（它们无法单独绕过总开关）。 */
   const cardFeel = cardsOn && c.cardFeel !== false;
   const cardComment = cardsOn && c.cardComment !== false;
+  // 0.1.47：酷狗评论「只看有图」；只影响酷狗，网易云评论区不动。
+  const commentPic = cardComment && c.cardCommentPic === true;
   if (title) {
     const k = `${title}|${artist}`.toLowerCase();
     // 0.17.54：世代号只认「采样器已经看到这首」的时候（标题一致），避免新歌刚切、
@@ -390,23 +444,23 @@ async function nowSnapshot(cfg, ctx) {
       commentState = 'off';
     } else if (switched) {
       commentState = 'pending';
-      generateComment({ title, artist, gen }).catch(() => { /* 失败会落到负缓存 */ });
+      generateComment({ title, artist, gen, source: csrc, withPic: commentPic }).catch(() => { /* 失败会落到负缓存 */ });
     } else {
-      const hit = peekComment(title, artist, gen);
+      const hit = peekComment(title, artist, gen, csrc, commentPic);
       if (hit) {
         comment = hit;
         commentState = 'ready';
       } else {
-        const failed = peekCommentFail(title, artist);
+        const failed = peekCommentFail(title, artist, csrc, commentPic);
         if (failed) {
           commentState = failed;
         } else {
           commentState = 'pending';
-          generateComment({ title, artist, gen }).catch(() => { /* 失败会落到负缓存 */ });
+          generateComment({ title, artist, gen, source: csrc, withPic: commentPic }).catch(() => { /* 失败会落到负缓存 */ });
         }
       }
     }
-    /* 她看完这条评论说几句 —— 评论先到手才能评价，所以总比卡③ 正文慢一拍。
+    /* 她看完这条评论说几句 —— 评论先到手才能评价，所以总比卡④ 正文慢一拍。
        原文已经在上面整段引着，这里只出她自己的看法，不再替她复述一遍。 */
     if (!cardComment) {
       replyState = 'off';
@@ -436,7 +490,7 @@ async function nowSnapshot(cfg, ctx) {
     lastNowKey = '';
   }
 
-  /* 卡④ 今天听点什么 —— 跟当前放的是哪首没关系，翻的是历史和每日推荐。
+  /* 推荐卡「今天听点什么」—— 跟当前放的是哪首没关系，翻的是历史和每日推荐。
      30 分钟才重算一次，失败退避 20 分钟，别让面板每 3 秒去 spawn 一次子进程。 */
   let recommend = null;
   let recommendState = 'pending';
@@ -462,6 +516,43 @@ async function nowSnapshot(cfg, ctx) {
 
   // 0.17.45（B2）：进程探测改成异步，先 await 一次再拼快照（30 秒缓存，不会每帧起进程）
   const clientRunning = await clientProcessRunning();
+
+  /* 0.1.37（用户口径）：此刻页头部那一行控制条 —— 「现在放的是哪首、谁在控、能控什么」。
+     MPV / 酷狗 各读自己那份；网易云客户端复用上面已拿到的 now，不重复起进程。
+     失败不影响整页：给一个 ok:false 的壳，前端照旧画标题、控制条变灰。 */
+  let playerCtl = null;
+  try {
+    playerCtl = await ctlState(c, { playing, title, artist });
+  } catch (e) {
+    playerCtl = { ok: false, error: String((e && e.message) || e), playing: false, caps: {} };
+  }
+  /* 用户口径（本轮）：「正在播放的那个窗口，这首歌是哪个播放器在控，是哪个识别源认出来的，要标出来」。
+     用户选的播放器只决定**按钮往哪打**；这里再探一遍「实际是谁在出声」，两者不一致时前端会补一句。 */
+  let playerActual = [];
+  try {
+    playerActual = await ctlActual(c, { playing: playerCtl && playerCtl.ok !== false ? playerCtl.playing : playing, title, artist });
+  } catch { playerActual = []; }
+  /* 反过来的情况也算准：选的那个没在放，但别的播放器在响 —— 头部别装死，
+     直接显示实际在响的那一首（这时控制条上的徽标仍写着"按钮会打给谁"，并通过
+     「实际在出声 · X」说明差异）。 */
+  if ((!playerCtl || playerCtl.playing !== true) && playerActual.length === 1 && playerActual[0].title) {
+    playing = true;
+    title = String(playerActual[0].title);
+    artist = '';
+  }
+  /* 0.1.37（用户口径）：头部那行「现在放的是哪首」必须跟**当前播放器**一致 ——
+     选了 MPV / 酷狗之后，网易云那边「上次放的是什么」不能拿来当门面。
+     控制条里的 title/artist 就是从对应后端读的：MPV 读管道、酷狗读 SMTC。 */
+  if (playerCtl && playerNeeds(c).id !== 'netease-client' && playerCtl.ok !== false) {
+    playing = playerCtl.playing === true;
+    if (playerCtl.title) {
+      title = String(playerCtl.title);
+      artist = String(playerCtl.artist || '');
+    } else if (!playing) {
+      title = '';
+      artist = '';
+    }
+  }
 
   /* 0.1.19（007）：天气卡要显示「自动播放会放的那一首」——现在它是**下一句算出来的那首**。
      重算一次只要 20 毫秒（本轮 100 首向量早就在内存里），且结果按句子缓存，
@@ -491,6 +582,10 @@ async function nowSnapshot(cfg, ctx) {
     artist,
     app: now.app || '',
     source: now.source || 'none',
+    // 0.1.37：此刻页头部控制条（按钮能力 + 当前放的是什么 + 是哪个播放器在控）
+    playerCtl,
+    // 0.1.37：现在真正在出声的后端（可能不止一个；空数组=没探到）
+    playerActual,
     /** 0.17.39：当前推荐来源（history / weather），前端据此禁用另一张卡。 */
     recoSource: src,
     // 0.16.42：没在放歌时，这三张卡说的是哪一首（前端用它写「先按《X》说」）
@@ -748,7 +843,36 @@ export async function panelInvoke(cfg, panel, method, args, ctx, worldIn) {
   // 「模型」页签：本机 / 云端开关、云端地址、Key（密文）、模型清单。
   // 为什么单独做一页，见 src/cloudpanel.js 开头那段。
   if (panel === 'model') {
-    if (method === 'snapshot') return { ...cloudPanelSnapshot(c), about: aboutInfo(ctx), weather: weatherSnapshot(c) };
+    /* 0.1.36：这一页多了「播放器」卡（在酷狗卡上方），快照里带一份它要的东西 ——
+       四种落法、榜单目录、已勾的榜、以及哪几张卡该变灰。 */
+    if (method === 'snapshot') {
+      return {
+        ...cloudPanelSnapshot(c),
+        about: aboutInfo(ctx),
+        weather: weatherSnapshot(c),
+        // 0.1.37（用户口径）：天气卡收起时要在标题行显示「当时」那份实况 ——
+        // 只读缓存，不抓远端；前端只取 now 那一组，未来两天不往摘要上拼。
+        weatherLive: weatherLiveSummary(),
+        player: playerSnapshot(c),
+      };
+    }
+    if (method === 'playerSet') {
+      const r = playerSet(ctx, c, a);
+      if (r && r.ok) {
+        /* 0.1.40（用户口径）：换播放器/音源后卡① 和卡片5 要立即重新读，不能沿用旧一批。
+           ① 推荐：作废缓存，当前来源是历史就立刻重算；
+           ⑤ 天气：清掉内存里的上一轮 + 换池文件，当前来源是天气就立刻开新一轮。
+           另一路保持「已停用」，但缓存也作废，切回来时一定重读。 */
+        invalidateRecommend();
+        resetWxReco(c);
+        if (isWeatherActive(c)) void refreshWxReco(c, { explicit: true }).catch(() => { /* 失败落 state.error */ });
+        else if (isHistoryActive(c)) void generateRecommend(c).catch(() => { /* 失败落到负缓存 */ });
+        // 换后端 = 换读取源：先把旧段结算关掉，再按新配置开采样
+        stopSampler().then(() => startSampler({ cdpPort: c.cdpPort, cfg: c })).catch(() => { /* 起不来下次启动会开 */ });
+      }
+      return r;
+    }
+    if (method === 'playerCharts') return playerSetCharts(ctx, c, a);
     if (method === 'set') return settingsSet(ctx, c, a);
     if (method === 'weatherNow') return weatherNow(c, { force: a.force === true });
     /* 0.17.43（D2，用户口径）：「天气面板只看缓存，另给一个刷新按钮，点了才去抓远端，
@@ -761,6 +885,26 @@ export async function panelInvoke(cfg, panel, method, args, ctx, worldIn) {
     if (method === 'setSource') return cloudPanelSetSource(ctx, c, a.source);
     if (method === 'saveCloud') return cloudPanelSave(ctx, c, a);
     if (method === 'listModels') return cloudPanelList(ctx, c, a);
+    /* 0.1.34（用户口径）：酷狗从独立页签挪进「模型」页，做成一张卡。
+       方法名统一加 kugou 前缀，免得和这一页自己的 snapshot 撞车。 */
+    if (method === 'kugouSnapshot') return kugouSnapshot(c);
+    if (method === 'kugouLogin') return kugouOpenLogin();
+    if (method === 'kugouFetchToken') return kugouFetchToken(ctx, c, a);
+    if (method === 'kugouProbe') return kugouProbeToken(c);
+    if (method === 'kugouClear') return kugouClear(ctx, c);
+    /* 0.1.35：酷狗卡下面这两块 —— 下载 mpv（后台跑、能看进度）、后台搜歌。 */
+    if (method === 'kugouMpvStatus') return kugouMpvStatus();
+    if (method === 'kugouMpvDownload') return kugouMpvDownload(a);
+    /* 0.1.50：酷狗账号卡里搜出来的结果，点一下直接播。
+       搜索来自酷狗接口，带 hash / MixSongID；当前播放器必须是酷狗源，
+       否则 hash 会被网易云当成数字 id，点了也不是这首。 */
+    if (method === 'kugouPlay') {
+      if (playerNeeds(c).source !== 'kugou') {
+        return { ok: false, error: '当前播放器不是酷狗，先在「播放器」卡切到酷狗客户端或 MPV·酷狗' };
+      }
+      return playTrack(c, a, 'model');
+    }
+    if (method === 'kugouSearch') return kugouSearch(a.keyword, a);
     return { error: `model 没有 ${method} 这个方法` };
   }
 
@@ -775,6 +919,12 @@ export async function panelInvoke(cfg, panel, method, args, ctx, worldIn) {
   if (panel === 'now') {
     if (method === 'snapshot') return nowSnapshot(cfg, ctx);
     if (method === 'refresh') return nowSnapshot(cfg, ctx);
+    /* 0.1.37（用户口径）：头部控制条 —— 播放/暂停、上一首/下一首、音量、拖动进度。
+       一律按**当前选的播放器**分发（netease-client / kugou-client / mpv-*）。 */
+    if (method === 'ctl') {
+      const r = await ctlDo(c, String(a.action || ''), a);
+      return { ...r, ctl: await ctlState(c) };
+    }
     // 「今天听点什么」卡上点歌名 / 点「像《X》」就直接播 —— 同一套实现，也记点歌次数。
     if (method === 'play') {
       const job = playTrack(c, a, panel);

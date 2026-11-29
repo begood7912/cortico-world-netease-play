@@ -31,6 +31,12 @@ import { clearQuiet } from './quiet.js';
 // 0.17.4：听歌流水也记歌曲 id —— 账本本来就按 id 记，流水只有歌名/歌手，排名页对不上号
 import { cachedId, resolveId } from './songid.js';
 import { external } from './log.js';
+// 0.1.38（#29）：采集器跟当前播放器走 —— 非网易云客户端用 ctlState 统一读取
+import { ctlState } from './playerctl.js';
+import { playerNeeds } from './playerpanel.js';
+import * as mpvio from './mpvio.js';
+// 0.1.39（测试1）：酷狗 SMTC 不给 MixSongID，段落开始时按歌名+歌手补一次
+import { kugouResolve } from './playlink.js';
 
 const FILE = state('listening.jsonl');
 
@@ -47,6 +53,8 @@ const MAX_GAP = Math.max(SAMPLE_MS * 6, 60_000);
 let seg = null;              // { title, artist, key, startAt, sec, t0, lastT, checking, said, likeChecking, liked, commentChecking, commentSaid }
 /** 采样器要读播放进度（CDP 端口），由 World 启动时传进来（第 94/95 节）。没传就只按听歌时长算。 */
 let samplerPort = null;
+/** 当前配置快照 —— 采集器据此判断该读哪家播放器（#29）。 */
+let samplerCfg = null;
 let timer = null;
 let lastTickAt = 0;
 let misses = 0;
@@ -199,7 +207,7 @@ export function setLikeSayer(fn) {
 }
 
 /**
- * 注册「听满一分半念一条评论」的回调（卡③ 用）。
+ * 注册「听满一分半念一条评论」的回调（卡④ 用）。
  * 三个闸分开走：30 秒听感、60 秒喜不喜欢、90 秒念评论 —— 一句一句往外蹦，不挤在一起。
  */
 export function setCommentSayer(fn) {
@@ -207,6 +215,35 @@ export function setCommentSayer(fn) {
 }
 
 const keyOf = (title, artist) => `${title}|${artist}`.toLowerCase();
+
+/* 酷狗 MixSongID 解析结果（按歌名+歌手缓存）—— SMTC 每首歌只查一次，
+   搜不到也缓存空值，别每跳都去打搜索接口。 */
+const kgSidCache = new Map();
+/* 酷狗 SMTC 的进度上一跳（判断「状态说暂停、进度却在走」） */
+let kgLast = { key: '', pos: null };
+
+function resolveKugouSid(title, artist, wantKey, gen) {
+  const cacheKey = keyOf(title, artist);
+  if (kgSidCache.has(cacheKey)) {
+    const hit = kgSidCache.get(cacheKey);
+    if (hit && seg && seg.key === wantKey && seg.gen === gen && !seg.sid) {
+      seg.sid = hit.mixSongId || '';
+      seg.id = hit.mixSongId || seg.id || '';
+    }
+    return;
+  }
+  kgSidCache.set(cacheKey, null);
+  kugouResolve(title, artist)
+    .then((hit) => {
+      const val = hit && hit.ok ? hit : { ok: false };
+      kgSidCache.set(cacheKey, val);
+      if (val.ok && val.mixSongId && seg && seg.key === wantKey && seg.gen === gen && !seg.sid) {
+        seg.sid = val.mixSongId;
+        seg.id = val.mixSongId;
+      }
+    })
+    .catch(() => { /* 查不到不影响记时 */ });
+}
 
 async function append(rec) {
   try {
@@ -217,20 +254,24 @@ async function append(rec) {
   }
 }
 
-/** 把这一段的增量写一行。同一段的所有行 at 相同，读取时合并。 */
-async function emit(seconds) {
-  if (!seg) return;
+/** 把这一段的增量写一行。同一段的所有行 at 相同，读取时合并。
+ *  #40（用户口径）：一条记录固定四位 —— t 歌名 / a 演唱者 / client 客户端 / sid 专用 id，
+ *  另带 at/sec/ok；旧行没有 client 一律按 netease-client 读。 */
+async function emit(seconds, target = seg) {
+  if (!target) return;
   const n = Math.round(seconds);
   if (n <= 0) return;
   await append({
-    t: seg.title,
-    a: seg.artist,
-    id: seg.id || '',
-    at: new Date(seg.startAt).toISOString(),
+    t: target.title,
+    a: target.artist,
+    client: target.client || 'netease-client',
+    sid: target.sid || target.id || '',
+    id: target.id || '',
+    at: new Date(target.startAt).toISOString(),
     sec: n,
     ok: true,
   });
-  seg.sec += seconds;
+  target.sec += seconds;
 }
 
 /**
@@ -281,13 +322,53 @@ async function tick() {
     lastTickAt = t;
 
     let tr = null;
-    try {
-      tr = await currentTrack({ cdpPort: samplerPort, fresh: true });
-    } catch {
-      tr = null;
+    const needs = samplerCfg ? playerNeeds(samplerCfg) : null;
+    if (needs && needs.id !== 'netease-client') {
+      // #29：换后端就跟当前后端读 —— 酷狗走 SMTC、MPV 走命名管道（都在 ctlState 里统一了）
+      try {
+        const st = await ctlState(samplerCfg);
+        if (st && st.ok) {
+          let sid = '';
+          if (needs.backend === 'mpv') {
+            try { const cur = mpvio.current(); sid = String((cur && (cur.id || cur.hash)) || ''); } catch { /* 没在跑 */ }
+          }
+          let artist = String(st.artist || '').trim();
+          // 0.1.48：ctlState 只有歌名、没有歌手时，用同一首的 currentTrack 歌手补齐；
+          // 否则卡④ 会拿空歌手去酷狗搜，命中同名别的版本，评论就和面板对不上。
+          if (!artist) {
+            try {
+              const sm = await currentTrack({ cdpPort: samplerPort, fresh: true });
+              if (sm && String(sm.title || '').trim() === String(st.title || '').trim()) {
+                artist = String(sm.artist || '').trim();
+              }
+            } catch { /* 读不到就不补 */ }
+          }
+          tr = { title: st.title, artist, playing: !!st.playing, id: sid, pos: st.posSec, dur: st.durSec };
+        }
+      } catch {
+        tr = null;
+      }
+    } else {
+      try {
+        tr = await currentTrack({ cdpPort: samplerPort, fresh: true });
+      } catch {
+        tr = null;
+      }
     }
 
     const title = String((tr && tr.title) || '').trim();
+    const artist = (tr && tr.artist ? String(tr.artist) : '').trim();
+    const key = keyOf(title, artist);
+
+    /* 0.1.39（测试1）：酷狗 SMTC 实测会出现歌在响、status 仍是 Paused（5）。
+       用时间线进度兜底：同一首、进度比上一跳前进 0.4~20 秒，就按在放算。
+       暂停时进度不动；手动拖进度跳得太大，不认。 */
+    if (title && needs && needs.backend === 'kugou-client' && tr && tr.pos != null) {
+      const delta = kgLast.key === key && Number.isFinite(kgLast.pos) ? tr.pos - kgLast.pos : 0;
+      if (!tr.playing && delta > 0.4 && delta < 20) tr.playing = true;
+      kgLast = { key, pos: Number(tr.pos) };
+    }
+
     // 「在放」= 有曲目 且 状态是 playing。客户端没开、暂停、放完了都算没在放。
     const live = !!(title && tr && tr.playing === true);
     if (live) lastLiveAt = t;
@@ -305,9 +386,6 @@ async function tick() {
     }
     misses = 0;
 
-    const artist = (tr && tr.artist ? String(tr.artist) : '').trim();
-    const key = keyOf(title, artist);
-
     // 0.16.66（第 94/95 节）：顺手读一次「这一遍放到哪」。
     // 以前播报只按「这一段听了多久」算，而同一首不切歌的时候那个数字永远不会回到 0 ——
     // 单曲循环第二遍起就彻底静音（94）；它跟实际播放位置也对不上，于是会出现
@@ -316,7 +394,12 @@ async function tick() {
     let pd = 0;
     let pid = '';
     let pplaying = false;
-    if (samplerPort != null) {
+    // 0.1.43（用户实测）：卡④ 在酷狗下只显示不出声 —— 采样器还拿网易云 CDP 的进度条当「这一遍放到哪」，
+    // 酷狗客户端/MPV 下那里读到的是 0 或别的歌，`inBand(90)` 永远不成立，到点那句评论就不念。
+    // 只有网易云客户端才读 CDP；其余后端用 ctlState 带回来的 pos/dur，读不到 pos 就当没有，
+    // 让下面退回「听了多久」的老口径，至少不会整段静音。
+    const useCdpProgress = !needs || needs.backend === 'netease-client';
+    if (useCdpProgress && samplerPort != null) {
       try {
         const p = await readProgress({ cdpPort: samplerPort });
         if (p && p.ok && Number.isFinite(p.t)) pt = Math.max(0, Number(p.t));
@@ -327,24 +410,52 @@ async function tick() {
       } catch {
         /* 读不到就当没有，按听歌时长算 */
       }
+    } else if (tr) {
+      // 非网易云后端：进度由 ctlState 带回来（MPV time-pos / 酷狗读不到就 null）
+      // 0 秒在酷狗客户端里通常就是「读不到」，不要拿它当这一遍的起点。
+      const pos = Number(tr.pos);
+      if (Number.isFinite(pos) && pos > 0) pt = pos;
+      if (Number.isFinite(tr.dur) && Number(tr.dur) > 0) pd = Number(tr.dur);
+      pplaying = tr.playing === true;
     }
 
     const keyChanged = !seg || seg.key !== key;
     // 同一首、进度往回跳 → 又放了一遍（单曲循环重播、或他拖回开头）。这一遍必须重新算。
     const rewound = !!(seg && !keyChanged && pt != null && seg.lastT != null && pt < seg.lastT - REWIND_SEC);
+    /* 0.1.39（测试1）：这一段上一跳还在放。切歌/停下的那一跳的 gap 先记给**旧段**，
+       以前 seg 先被换掉再 emit，最后这 10 秒会算到新歌头上，旧歌永远少一截。 */
+    const priorPlaying = !!(seg && seg.playing === true);
+    let flushedGap = false;
 
     if (keyChanged || rewound) {
+      if (seg && priorPlaying && gap > 0) {
+        await emit(gap / 1000, seg);
+        flushedGap = true;
+      }
       // 换曲 / 重播 = 新的一遍：世代号 +1（同一首歌重放，gen 也会变）
       playGen += 1;
       // 换曲 / 重放：开一段新的，播报和互动那几个「说过了」标记全部归零
-      seg = { title, artist, key, startAt: t, sec: 0, t0: pt, lastT: pt, d: pd, id: (tr && tr.id) || pid || cachedId(title, artist), playing: pplaying, gen: playGen };
-      // 本地没有 id 就后台查一次（不阻塞采样；查不到只是这一首没有 id）
-      if (!seg.id) {
+      const src = needs ? needs.source : 'netease';
+      const segId = (tr && tr.id) || pid || (src === 'netease' ? cachedId(title, artist) : '');
+      seg = {
+        title, artist, key, startAt: t, sec: 0, t0: pt, lastT: pt, d: pd,
+        id: segId,
+        client: needs ? needs.id : 'netease-client',
+        sid: segId || '',
+        playing: pplaying, gen: playGen,
+      };
+      // 只有网易云的歌才值得去查网易云 id；酷狗/MPV 的歌查了也是错号
+      if (!seg.id && src === 'netease') {
         const wantKey = seg.key;
         const durationMs = seg.d ? seg.d * 1000 : 0;
         resolveId(title, artist, { durationMs, timeoutMs: 5000 })
           .then((sid) => { if (sid && seg && seg.key === wantKey && !seg.id) seg.id = sid; })
           .catch(() => { /* 查不到不影响记时 */ });
+      }
+      // 0.1.39（测试1）：酷狗客户端只有 SMTC 歌名，MixSongID 得按名字补；
+      // 补到后 emit 的 sid 才是用户口径里的「酷狗专用 id」。
+      if (needs && needs.backend === 'kugou-client' && !seg.sid) {
+        resolveKugouSid(title, artist, seg.key, playGen);
       }
       // 换歌就重算卡①那句 —— 上一首的答案不能拿来给这一首用。
       if (warmer) {
@@ -360,9 +471,14 @@ async function tick() {
     }
 
     // 暂停期间不累计时长，但段不关 —— 接着播还是同一次
-    if (!tr || tr.playing !== true) return;
+    if (!tr || tr.playing !== true) {
+      // 刚停/刚暂停的这一跳：把上一跳到现在这段补进旧段（最多一个采样间隔）
+      if (!flushedGap && seg && priorPlaying && gap > 0) await emit(gap / 1000, seg);
+      return;
+    }
 
-    await emit(gap / 1000);
+    // 切歌那一跳的 gap 已经记给旧段了，这里不能再记给新段
+    if (!flushedGap) await emit(gap / 1000);
 
     // 播报/互动的闸统一看「这一遍放到哪」：
     //   读得到进度 → 用 pt 减掉这一遍的起点（t0），落在 阈值 ~ 阈值+25 秒 才开口；
@@ -395,7 +511,7 @@ async function tick() {
       setTimeout(() => void confirmLike(snap2), CONFIRM_MS);
     }
 
-    // 这一遍放到一分半念评论（卡③）。
+    // 这一遍放到一分半念评论（卡④）。
     // 不到一分半就切走 → 够不到 90，这条自然就不念了。
     if (commentSayer && seg && !seg.commentSaid && !seg.commentChecking && inBand(COMMENT_AFTER_SEC)) {
       seg.commentChecking = true;
@@ -436,15 +552,42 @@ async function tick() {
   }
 }
 
+/** 0.1.44：确认“还在放同一首”必须跟当前后端读。
+ *  以前三处确认都走 `currentTrack({cdpPort})`，那只读网易云；MPV/酷狗下读回来的是别的歌，
+ *  4 秒后一比对就判成“切走了”，评论/感觉/播报全部放弃。 */
+async function readSamplerTrack() {
+  const needs = samplerCfg ? playerNeeds(samplerCfg) : null;
+  if (needs && needs.id !== 'netease-client') {
+    try {
+      const st = await ctlState(samplerCfg);
+      if (st && st.ok && String(st.title || '').trim()) {
+        let artist = String(st.artist || '').trim();
+        // 0.1.48：MPV 队列里没写歌手/酷狗 SMTC 偶尔空歌手时，用 currentTrack 的
+        // SMTC 歌手兜底 —— 否则评论会按“空歌手”去搜，搜到同名另一版，念出来就和面板不是一首。
+        if (!artist) {
+          try {
+            const sm = await currentTrack({ cdpPort: samplerPort, fresh: true });
+            if (sm && String(sm.title || '').trim() === String(st.title || '').trim()) {
+              artist = String(sm.artist || '').trim();
+            }
+          } catch { /* 读不到就不补 */ }
+        }
+        return { title: st.title, artist, playing: st.playing === true };
+      }
+    } catch { /* 读不到就当这一跳没确认 */ }
+    return null;
+  }
+  try {
+    return await currentTrack({ cdpPort: samplerPort, fresh: true });
+  } catch {
+    return null;
+  }
+}
+
 /** 4 秒后确认：还在放同一首才说喜不喜欢。切走了就静默放弃，这一首不再提。 */
 async function confirmLike(snap) {
   if (!likeSayer) return;
-  let now = null;
-  try {
-    now = await currentTrack({ cdpPort: samplerPort, fresh: true });
-  } catch {
-    now = null;
-  }
+  const now = await readSamplerTrack();
   if (!now || now.playing !== true) return;
   const k = keyOf(String(now.title || '').trim(), String(now.artist || '').trim());
   if (k !== snap.key) return;
@@ -461,12 +604,7 @@ async function confirmLike(snap) {
 
 async function confirmSay(snap) {
   if (!announcer) return;
-  let now = null;
-  try {
-    now = await currentTrack({ cdpPort: samplerPort, fresh: true });
-  } catch {
-    now = null;
-  }
+  const now = await readSamplerTrack();
   if (!now || now.playing !== true) return;
   const k = keyOf(String(now.title || '').trim(), String(now.artist || '').trim());
   if (k !== snap.key) return;
@@ -485,23 +623,21 @@ async function confirmSay(snap) {
 /** 4 秒后确认：还在放同一首才念评论。切走了就这条不念了。 */
 async function confirmComment(snap) {
   if (!commentSayer) return;
-  let now = null;
-  try {
-    now = await currentTrack({ cdpPort: samplerPort, fresh: true });
-  } catch {
-    now = null;
-  }
+  const now = await readSamplerTrack();
   if (!now || now.playing !== true) return;
   const k = keyOf(String(now.title || '').trim(), String(now.artist || '').trim());
   if (k !== snap.key) return;
   // 同一首歌重放也算新的一遍
   if (snap.gen != null && Number(snap.gen) !== playGen) return;
   if (!seg || seg.key !== snap.key) return;
-  seg.commentSaid = true;
   try {
-    await commentSayer({ title: snap.title, artist: snap.artist, gen: snap.gen });
+    const r = await commentSayer({ title: snap.title, artist: snap.artist, gen: snap.gen });
+    // 0.1.43：上一句（卡③）还在出声时 speak 会返回 busy；以前这里先把 commentSaid 标掉，
+    // 结果这条评论永远不再补念。只有真的发出去（或明确停用/失败）才算说过，busy 放回来重试。
+    if (r && r.reason === 'busy') seg.commentChecking = false;
+    else seg.commentSaid = true;
   } catch {
-    /* 说失败不影响记时 */
+    seg.commentChecking = false;
   }
 }
 
@@ -524,6 +660,8 @@ export function setSamplerPort(port) {
 
 export function startSampler(opts = {}) {
   if (opts && opts.cdpPort != null) samplerPort = Number(opts.cdpPort) || null;
+  // #29：换后端时先停掉旧段再按新后端重开（world 传 cfg 进来）
+  if (opts && opts.cfg) samplerCfg = opts.cfg;
   if (timer !== null) return;
   restoreIdleAnchor();
   /* 0.16.43（用户实测根因）：重启后第一次开口的「一分钟」必须从**世界启动那一刻**算。
@@ -585,7 +723,10 @@ async function readListensRaw() {
       rows.push({
         title: String(r.t),
         artist: String(r.a || ''),
-        id: String(r.id || ''),
+        // #40：旧行没有 client 一律按 netease-client 读；sid 取 sid，再退回老 id
+        client: String(r.client || 'netease-client'),
+        sid: String(r.sid || r.id || ''),
+        id: String(r.id || r.sid || ''),
         at: String(r.at || ''),
         sec: Number(r.sec) || 0,
       });
@@ -603,7 +744,14 @@ async function readListensRaw() {
       cell.sec += it.sec;
       // 同一段里越靠后的行越可能已经查到 id（段刚开时可能还没查到）
       if (!cell.id && it.id) cell.id = it.id;
-    } else segMap.set(k, { title: it.title, artist: it.artist, id: it.id, at: it.at, sec: it.sec });
+      if (!cell.sid && it.sid) cell.sid = it.sid;
+      if (!cell.client) cell.client = it.client;
+      cell.clients = cell.clients || new Set();
+      cell.clients.add(it.client);
+    } else segMap.set(k, {
+      title: it.title, artist: it.artist, client: it.client, clients: new Set([it.client]),
+      id: it.id, sid: it.sid, at: it.at, sec: it.sec,
+    });
   }
 
   // 按曲目汇总，只收听过瘾的段
@@ -621,12 +769,20 @@ async function readListensRaw() {
       cell.sec += s.sec;
       if (!cell.id && s.id) cell.id = s.id;
       if (s.at > cell.lastAt) cell.lastAt = s.at;
+      for (const c of (s.clients || [s.client])) if (c) cell.clients.add(c);
     } else {
-      bySong.set(k, { title: s.title, artist: s.artist, id: s.id || '', listens: 1, sec: s.sec, lastAt: s.at });
+      bySong.set(k, {
+        title: s.title, artist: s.artist, id: s.id || '',
+        clients: new Set(s.clients || [s.client]),
+        listens: 1, sec: s.sec, lastAt: s.at,
+      });
     }
   }
 
-  const out = [...bySong.values()].sort((a, b) => b.listens - a.listens || b.sec - a.sec);
+  // Set 不能直出 JSON：排名页每条记录都带一个 client 小标记（#34）
+  const out = [...bySong.values()]
+    .map((x) => ({ ...x, clients: [...(x.clients || [])].filter(Boolean) }))
+    .sort((a, b) => b.listens - a.listens || b.sec - a.sec);
   return {
     ok: true,
     exists: true,

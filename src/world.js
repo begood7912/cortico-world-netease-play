@@ -14,6 +14,9 @@ import { getLiked, likedSentence } from './liked.js';
 import { hearCardOn, takeBodyOn, composeHear } from './cards.js';
 import { peekLike, generateLike, readPersonaNote, rotateLike } from './like.js';
 import { peekComment, generateComment } from './comment.js';
+import { playerNeeds } from './playerpanel.js';
+import { ctlState } from './playerctl.js';
+import { currentTrack } from './track.js';
 import { peekReply, generateReply } from './her-reply.js';
 import { speak, sweepOld, stopSpeaking } from './speak.js';
 import { refreshVoices } from './winvoice.js';
@@ -65,7 +68,7 @@ import { isQuietForever, setQuietForever, peekQuiet, clearQuiet } from './quiet.
 const ENV_PROMPT_FILE = join(PKG_ROOT, 'ENV_PROMPT.md');
 
 /**
- * 把一段「写给人看」的文本改成「念给人听」的文本。卡② 的歌词和卡③ 的评论都走这里。
+ * 把一段「写给人看」的文本改成「念给人听」的文本。卡③ 的歌词和卡④ 的评论都走这里。
  *
  * 1. 原文常拿空格当停顿（「我曾经跨过山和大海 也穿过人山人海」），念出来会挤成一口气 —— 换成逗号。
  * 2. 空格不一定长在干净的地方：也见过「要取你的命； 我来自河畔啊」，硬换就成了「；，」双标点，
@@ -201,10 +204,10 @@ export class NeteasePlayWorld {
         },
         {
           id: 'rank',
-          title: zh ? '点歌排名' : 'Request ranking',
+          title: zh ? '听歌排名' : 'Listening ranking',
           description: zh
-            ? '每首歌被点过几次、最常点谁，前三名单独展示。'
-            : 'How many times each song was requested, top 3 highlighted.',
+            ? '每首歌听过几次、最常听谁，前三名单独展示。'
+            : 'How many times each song was listened to, top 3 highlighted.',
         },
         {
           id: 'model',
@@ -226,7 +229,7 @@ export class NeteasePlayWorld {
        * 0.16.51：宿主设置页不再挂任何配置组 —— 全部搬到「设置」页签（四张折叠卡）。
        *
        * 宿主一个组只能画一张平铺卡、不能折叠（`view.ts:574`），十几项摊开太长；
-       * 那边原本两块（卡片开关 6 项 + 网易云陪听 17 项）和现在的设置页完全重复，
+       * 那边原本两块（卡片开关 6 项 + 陪听 17 项）和现在的设置页完全重复，
        * 留着会两边都能改同一份 config，容易看花眼。
        *
        * 空数组是合法的：`bot.ts:764` `if (config.length) out.config = config`。
@@ -238,7 +241,7 @@ export class NeteasePlayWorld {
       promptDocs: [
         {
           key: 'worlds.netease-play.envPrompt',
-          title: zh ? '网易云陪听 · 用法' : 'NetEase Companion · usage',
+          title: zh ? '陪听 · 用法' : 'Companion · usage',
           description: zh
             ? '告诉模型什么时候点歌、自己挑的歌要不要记账、别走旧脚本。'
             : 'When to play, how to mark self-picked songs, and not to use old scripts.',
@@ -404,7 +407,7 @@ export class NeteasePlayWorld {
     });
     // 听满 1 分钟说喜不喜欢（卡②）：同一个采样器，另一个闸。
     setLikeSayer((info) => this.sayLike(info));
-    // 听满 1 分半念评论（卡③）：第三个闸，一句一句往外走。
+    // 听满 1 分半念评论（卡④）：第三个闸，一句一句往外走。
     setCommentSayer((info) => this.sayComment(info));
     // 没放歌且安静够久：主动问一句「要我帮你放吗」（卡① 的互动段）。
     // 两段时间都每次现取配置：改完设置要立刻生效，不存旧值。
@@ -469,15 +472,15 @@ export class NeteasePlayWorld {
           }).catch(() => { /* 失败会自己落到负缓存，面板会显示原因 */ });
         }
       }
-      // 卡③ 的热评只是两次 HTTP，不占模型，顺手先抓回来 ——
+      // 卡④ 的热评只是两次 HTTP，不占模型，顺手先抓回来 ——
       // 到听满 1 分半的时候只剩合成要等（这段 211 字的合成要 10 秒）。
       if (on && cc.cardComment !== false) {
-        generateComment({ title, artist, gen }).catch(() => { /* 失败照样到点再试 */ });
+        generateComment({ title, artist, gen, source: playerNeeds(cc).source, withPic: cc.cardCommentPic === true }).catch(() => { /* 失败照样到点再试 */ });
       }
     });
     // 听歌次数采集器：常驻，每 10 秒读一次当前曲目，换曲时结算。
     // 0.16.66：把 CDP 端口带过去 —— 采集器要用它读播放进度，播报才好按「这一遍放到哪」触发（第 94/95 节）
-    startSampler({ cdpPort: c.cdpPort });
+    startSampler({ cdpPort: c.cdpPort, cfg: c });
     // 0.0.1.6.34：每 6 秒探一次网易云客户端在不在，结果进缓存 —— 面板要用同步读到的值，
     // 开口/播放/接力要用的那几次会 force 重新探。
     // 0.0.1.6.35：探到「刚起来」这一下（false → true）顺手在后台把数据刷新一遍。
@@ -623,21 +626,44 @@ export class NeteasePlayWorld {
     if (inQuietHours(c)) return { ok: false, reason: 'quiet-hours', quiet: true };
     if (c.announce === false) return { ok: false, reason: 'off' };
     if (c.cardsOn === false || c.cardComment === false) return { ok: false, reason: 'card-off' };
+    const csrc = playerNeeds(c).source;
+    const picOnly = c.cardCommentPic === true;
 
-    let cm = peekComment(title, artist, gen);
+    /* 0.1.48：采样器给过来的歌手偶尔为空（MPV 队列没写歌手 / SMTC 只报歌名）。
+       评论是按「歌名 + 歌手」找的，空歌手会搜到同名另一个版本，念出来就和面板对不上。
+       先用当前客户端状态补，再退当前曲目兜底；补不到才按空歌手继续。 */
+    let a = String(artist || '').trim();
+    if (!a) {
+      try {
+        const st = await ctlState(c);
+        if (st && String(st.title || '').trim() === String(title || '').trim()) {
+          a = String(st.artist || '').trim();
+        }
+      } catch { /* 读不到就继续兜底 */ }
+    }
+    if (!a) {
+      try {
+        const sm = await currentTrack({ cdpPort: c.cdpPort, fresh: true });
+        if (sm && String(sm.title || '').trim() === String(title || '').trim()) {
+          a = String(sm.artist || '').trim();
+        }
+      } catch { /* 读不到就按空歌手 */ }
+    }
+
+    let cm = peekComment(title, a, gen, csrc, picOnly);
     if (!cm || !cm.text) {
-      const r = await generateComment({ title, artist, gen });
+      const r = await generateComment({ title, artist: a, gen, source: csrc, withPic: picOnly });
       if (!r.ok) return r;
       cm = { text: r.text, nick: r.nick };
     }
     const text = String(cm.text || '').trim();
     if (!text) return { ok: false, reason: 'empty' };
 
-    let rp = peekReply(title, artist, c, text);
+    let rp = peekReply(title, a, c, text);
     if (!rp || !rp.text) {
       const r = await generateReply({
         title,
-        artist,
+        artist: a,
         comment: text,
         persona: readPersonaNote(this.ctx && this.ctx.botDir),
         cfg: c,
@@ -1010,6 +1036,26 @@ export class NeteasePlayWorld {
   }
 
   /**
+   * 0.1.40（用户实测）：接力点歌不能只认网易云 CDP 的进度 ——
+   * 切到酷狗/MPV 后，CDP 里根本没有当前这首的进度，接力就会卡在 `no-progress`。
+   * 这里按当前后端取：
+   *   · 网易云客户端 → 沿用原来的 `readProgress()`（页面进度条最准）
+   *   · 酷狗客户端 / MPV → `ctlState()` 带回来的 `posSec/durSec`
+   * 返回形状跟 `readProgress` 对齐：`{ok,t,d,left}`。
+   */
+  async _chainProgress(c) {
+    const needs = playerNeeds(c);
+    if (needs.id === 'netease-client') return readProgress({ cdpPort: c.cdpPort, fresh: true });
+    const st = await ctlState(c).catch(() => null);
+    const t = Number(st && st.posSec);
+    const d = Number(st && st.durSec);
+    if (!st || st.ok === false || !Number.isFinite(t) || !Number.isFinite(d) || d <= 0) {
+      return { ok: false, t: t, d: d, left: null, error: String((st && st.error) || '拿不到这个播放器的进度') };
+    }
+    return { ok: true, t, d, left: Math.max(0, d - t), playing: !!st.playing };
+  }
+
+  /**
    * 0.17.33：接力挑下一首 —— 来源二选一（用户口径：点一个，另一个自动关）。
    *   chainSource = 'reco'（默认）→ 卡①「今天听点什么」那份推荐；
    *   chainSource = 'wx'         → 卡片5「按天气听点什么」算出来的名单（取第一名，被排除就顺位）。
@@ -1047,7 +1093,9 @@ export class NeteasePlayWorld {
     // 接力点歌本来就是「一首接一首」，不需要再挂一套 5 首的清单。
     if (c.chainPick === false) return { ok: false, reason: 'off' };
     // 0.0.1.6.34：客户端没开时接力毫无意义（读不到进度、也放不了下一首），直接不动作
-    if (!(await cdpAlive(c.cdpPort))) return { ok: false, reason: 'player-off' };
+    // 0.1.40：这道闸只对网易云客户端成立；酷狗/MPV 走的是各自的读取源
+    const needs = playerNeeds(c);
+    if (needs.id === 'netease-client' && !(await cdpAlive(c.cdpPort))) return { ok: false, reason: 'player-off' };
 
     // ② 来源判定（0.16.58）：只有「她推给他、他接受了」这一轮才准接。
     // 0.16.65：来源不再靠歌名反推 —— 从 1 号窗口（此刻页）点的就是她的这条线，
@@ -1191,7 +1239,7 @@ export class NeteasePlayWorld {
     //    清完把当前这首补回去，别留空歌单（第 91 节）
     await this.dailyClearReco(c, { name, artist });
 
-    const prog = await readProgress({ cdpPort: c.cdpPort, fresh: true });
+    const prog = await this._chainProgress(c);
     const progOk = !!(prog && prog.ok && Number.isFinite(prog.d) && Number.isFinite(prog.left));
     // 第 146 节：forceNow = 播报过的那首已经不能再等（当前这首被换掉/放完了）→ 不看进度，直接投
     if (!progOk && !forceNow) {
@@ -1288,11 +1336,9 @@ export class NeteasePlayWorld {
       by: forceNow ? 'after-announce' : (next.said ? 'window' : 'late'),
       left: progOk ? Math.round(prog.left) : null, said: !!next.said,
     });
-    // ⑥ 真的放起来
-    // 第 121 节（用户口径）：接力这条和 1 号窗口点歌**是同一个东西** ——
-    // 同样按 1 号窗口算、同样看那个勾。原来这里传的是原始配置，`playlist` 是空串 →
-    // 快路径把歌加进默认歌单（小菱的歌单），⑧ 步又加进 AI 推荐歌单，一张歌被塞进两张。
-    const played = await playSong(applyPick(c, PANEL_NOW), next, 'auto');
+    // 0.1.40（用户实测）：网易云客户端仍走 CDP；酷狗/MPV 由 playSong 内部转给 playOnBackend。
+    const pickCfg = applyPick(c, PANEL_NOW);
+    const played = await playSong(pickCfg, next, 'auto');
 
     if (!played || !played.ok) {
       // 播报已经出口了，放失败 → 撤掉那首、面板别挂着「下一首播放《X》」，并告诉她一声

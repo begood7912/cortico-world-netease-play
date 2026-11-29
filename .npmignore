@@ -1,0 +1,7 @@
+# 不把本机运行残留和探针脚本打进 npm 包
+py/__pycache__/
+**/*.pyc
+py/*.log
+py/.pidcache.json
+py/_probe_*
+*.tgz

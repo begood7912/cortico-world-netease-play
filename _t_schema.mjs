@@ -8,7 +8,7 @@ const check = (name, ok, extra = '') => { if (ok) console.log('[ OK ] ' + name);
 
 // 旧表逐项对照（这些值取自 0.16.95 的 settingspanel.js）
 const EXPECT = {
-  cardsOn: true, cardHear: true, cardFeel: true, cardComment: true, cardsPreview: true,
+  cardsOn: true, cardHear: true, cardFeel: true, cardComment: true, cardCommentPic: true, cardsPreview: true,
   showLiked: true, sayHead: true, sayBody: true, sayBodyFirst: false, announce: true,
   selfPick: true, idleFirstMin: 5, idleBootGuardMin: 5, idleRepeatMin: 60, askTwoOnly: false,
   aiRandomChain: true,
@@ -16,6 +16,8 @@ const EXPECT = {
   quietStart: '23:00', quietEnd: '07:00', quietOn: false,
   chainPick: true, chainSpeak: true, chainSource: 'reco', chainPlaylist: false, chainClearDaily: true,
   chainClearHour: 6, chainCharts: '3778678,19723756',
+  // 0.1.37：酷狗那套榜单独一个键；播放器四选一另存一个 id
+  chainChartsKg: '8888,6666', playerBackend: 'netease-client', kugouTier: '320',
   playlist: '', autoFav: true, favThreshold: 2, allowRestart: true, clientExe: '',
   modelSource: 'local', ollamaUrl: 'http://127.0.0.1:11434', embedModel: '', vramMode: 'eco',
   chatModel: '', ttsUrl: 'http://127.0.0.1:9880', ttsEngine: 'gpt', ttsVoice: '',
@@ -24,8 +26,8 @@ const EXPECT = {
   promptHearHead: '', promptHearTail: '', promptFeelHead: '', promptFeelTail: '', promptCommentHead: '', promptCommentTail: '',
 };
 check('默认值与旧表逐项一致', eq(DEFAULTS, EXPECT), JSON.stringify(Object.keys(EXPECT).filter((k) => DEFAULTS[k] !== EXPECT[k])));
-check('键数 53（0.1.30 去掉 cdpPort）', Object.keys(SETTING_SCHEMA).length === 53, String(Object.keys(SETTING_SCHEMA).length));
-check('白名单 21 布尔 + 6 数字 + 26 文本', BOOL_KEYS.length === 21 && INT_KEYS.length === 6 && STR_KEYS.length === 26, `${BOOL_KEYS.length}/${INT_KEYS.length}/${STR_KEYS.length}`);
+check('键数 57（0.1.30 去 cdpPort / 0.1.36 加 playerBackend / 0.1.37 加 chainChartsKg / 0.1.38 加 kugouTier / 0.1.47 加 cardCommentPic）', Object.keys(SETTING_SCHEMA).length === 57, String(Object.keys(SETTING_SCHEMA).length));
+check('白名单 22 布尔 + 6 数字 + 29 文本', BOOL_KEYS.length === 22 && INT_KEYS.length === 6 && STR_KEYS.length === 29, `${BOOL_KEYS.length}/${INT_KEYS.length}/${STR_KEYS.length}`);
 check('六段提示词齐全', PROMPT_KEYS.length === 6);
 check('范围表 6 项', Object.keys(RANGES).length === 6, String(Object.keys(RANGES).join(',')));
 check('schema 自检通过', lintSchema(AFFECTS).length === 0, lintSchema(AFFECTS).join('; '));

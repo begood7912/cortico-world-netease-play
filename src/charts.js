@@ -137,10 +137,13 @@ export const POOL_CAP = 300;
  * - 只勾 1 个 → Infinity（整榜全取，有 300 取 300，只有 180 就给 180）；
  * - 勾 2 个 → 150、勾 3 个 → 100、勾 4 个 → 75 …… 依次均分 300。
  * 这只是**第一轮**的分法：某一榜不够配额时，`chartSongs()` 会从别的榜续进来把 300 凑满。
+ *
+ * 0.1.38：`cap` 可传 —— 网易云那边每日推荐先占 30 个名额，榜单只剩 270 要分
+ * （1 榜 270、2 榜 135、3 榜 90…），配额必须按 270 算，不能还按 300。
  */
-export function perChartTake(n) {
+export function perChartTake(n, cap = POOL_CAP) {
   const k = Math.max(1, Number(n) || 1);
-  return k === 1 ? Infinity : Math.floor(POOL_CAP / k);
+  return k === 1 ? Infinity : Math.floor(Math.max(0, Number(cap) || POOL_CAP) / k);
 }
 
 export function chartById(id) {

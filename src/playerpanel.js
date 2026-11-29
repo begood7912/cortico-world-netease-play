@@ -1,0 +1,252 @@
+/**
+ * 「播放器」卡的后端（0.1.36，0.1.37 起按音源分家）。
+ *
+ * 这张卡解决一个以前没法表达的问题：**歌从哪儿来、用谁放**。
+ * 四种落法（以后加 QQ 音乐之类，就往 PLAYERS 里再塞一条）：
+ *   netease-client  网易云客户端      源=网易云，后端=客户端（CDP 控）
+ *   kugou-client    酷狗客户端        源=酷狗，  后端=客户端（kugou:// 点歌 + SMTC 控）
+ *   mpv-netease     MPV·网易云        源=网易云，后端=mpv（outer/url 取链 → 后台播放）
+ *   mpv-kugou       MPV·酷狗          源=酷狗，  后端=mpv（songinfo 取链 → 后台播放）
+ *
+ * 0.1.37（用户口径）：**换了音源，榜单要跟着换，而且取歌地一起换** ——
+ *   · 网易云那套榜存在 `chainCharts`（65 个榜，目录在 charts.js）
+ *   · 酷狗那套榜存在 `chainChartsKg`（56 个榜，目录在 kugoucharts.js）
+ * 两套各存各的，切来切去都记得住：用户原话「以前的那个设置要保留下来，
+ * 只是不能不用它，但是要保留下来」。
+ *
+ * 「从哪几个榜里挑歌」原来在设置页的接力点歌卡里，0.1.36 按用户口径搬到这里。
+ */
+import { chartOptions, MAX_CHARTS, parseChartIds, chartNames, joinChartIds } from './charts.js';
+import { kugouChartOptions, kugouParseIds, kugouChartNames, kugouJoinIds, KUGOUS_MAX } from './kugoucharts.js';
+import { existsSync } from 'node:fs';
+import { kugouToken } from './kugoupanel.js';
+import { clearKugouQueue } from './kgqueue.js';
+
+/** mpv 的默认落点（0.1.36 起可改，这里只是「还没填」时用的默认值）。 */
+export const MPV_DEFAULT_HOME = 'D:\\Dev\\mpvx';
+
+/** #38：MPV·酷狗三档音质 —— 选中即写即生效，下一次取链按档走，拿不到降一档。 */
+export const TIERS = [
+  { id: 'sq', label: '无损 SQ', labelEn: 'Lossless (SQ)' },
+  { id: '320', label: '高品质 320k', labelEn: 'High (320k)' },
+  { id: '128', label: '标准 128k', labelEn: 'Standard (128k)' },
+];
+
+export const PLAYERS = [  {
+    id: 'netease-client',
+    label: '网易云客户端',
+    labelEn: 'NetEase client',
+    source: 'netease',
+    backend: 'client',
+    desc: '用网易云自己的客户端播，脚本通过 CDP 点歌。有窗口，能看进度、能自己调音量。',
+    descEn: 'Play in the NetEase client itself, driven over CDP.',
+  },
+  {
+    id: 'kugou-client',
+    label: '酷狗客户端',
+    labelEn: 'Kugou client',
+    source: 'kugou',
+    backend: 'client',
+    desc: '用酷狗客户端播。点歌会弹窗口、会抢焦点；播放/暂停/上下首/音量走系统接口，不用点它。',
+    descEn: 'Play in the Kugou client. Pointing a song pops its window.',
+  },
+  {
+    id: 'mpv-netease',
+    label: 'MPV · 网易云',
+    labelEn: 'MPV · NetEase',
+    source: 'netease',
+    backend: 'mpv',
+    desc: '从网易云取直链，交给 MPV 在后台放。零窗口、零抢焦点；音质只有标准 mp3，VIP 歌取不到。',
+    descEn: 'Fetch the NetEase direct link and play it in a headless MPV.',
+  },
+  {
+    id: 'mpv-kugou',
+    label: 'MPV · 酷狗',
+    labelEn: 'MPV · Kugou',
+    source: 'kugou',
+    backend: 'mpv',
+    desc: '从酷狗取直链，交给 MPV 在后台放。零窗口、零抢焦点，音质有 320k / 无损；取链要账号凭证。',
+    descEn: 'Fetch the Kugou direct link and play it in a headless MPV.',
+  },
+];
+
+/** 没选过 = 沿用老行为（网易云客户端），升级的人不会突然变哑。 */
+export const PLAYER_DEFAULT = 'netease-client';
+
+const str = (v) => String(v == null ? '' : v).trim();
+
+export function playerOf(cfg) {
+  const v = str(cfg && cfg.playerBackend);
+  return PLAYERS.some((p) => p.id === v) ? v : PLAYER_DEFAULT;
+}
+
+/** 当前选中的那一条（找不到就退回默认那条）。 */
+export function playerMeta(cfg) {
+  const id = playerOf(cfg);
+  return PLAYERS.find((p) => p.id === id) || PLAYERS[0];
+}
+
+/** 当前落法要什么：源是哪家、后端是客户端还是 mpv。面板靠这几个字段决定哪些块变灰。 */
+export function playerNeeds(cfg) {
+  const m = playerMeta(cfg);
+  return {
+    id: m.id,
+    source: m.source,
+    backend: m.backend,
+    needsKugou: m.source === 'kugou',
+    needsMpv: m.backend === 'mpv',
+    needsNeteaseClient: m.backend === 'client' && m.source === 'netease',
+    needsKugouClient: m.backend === 'client' && m.source === 'kugou',
+  };
+}
+
+/** 两个榜键：网易云那套 / 酷狗那套，各存一份，互不覆盖。 */
+export const CHART_KEYS = { netease: 'chainCharts', kugou: 'chainChartsKg' };
+
+/** 当前音源用的那个榜键。 */
+export function chartKeyFor(cfg) {
+  return playerNeeds(cfg).source === 'kugou' ? CHART_KEYS.kugou : CHART_KEYS.netease;
+}
+
+/** 当前音源勾了哪几个榜（已经归整过、一定非空）。 */
+export function chartIdsFor(cfg) {
+  const needs = playerNeeds(cfg);
+  return needs.source === 'kugou'
+    ? kugouParseIds(cfg && cfg.chainChartsKg)
+    : parseChartIds(cfg && cfg.chainCharts);
+}
+
+/** 当前音源的榜单目录（分组 + 每条的名字 + 已勾）。 */
+export function chartCatalogFor(cfg) {
+  const needs = playerNeeds(cfg);
+  const ids = chartIdsFor(cfg);
+  if (needs.source === 'kugou') {
+    return {
+      source: 'kugou',
+      key: CHART_KEYS.kugou,
+      title: '酷狗榜',
+      max: KUGOUS_MAX,
+      groups: kugouChartOptions(),
+      ids,
+      names: kugouChartNames(ids),
+      joined: kugouJoinIds(ids),
+      defaults: ['8888', '6666'],
+    };
+  }
+  return {
+    source: 'netease',
+    key: CHART_KEYS.netease,
+    title: '网易云榜',
+    max: MAX_CHARTS,
+    groups: chartOptions(),
+    ids,
+    names: chartNames(ids),
+    joined: joinChartIds(ids),
+    defaults: ['3778678', '19723756'],
+  };
+}
+
+/** 控制条能做什么（面板按它决定哪些按钮画出来、能不能点）。 */
+export function playerCaps(cfg) {
+  const needs = playerNeeds(cfg);
+  if (needs.backend === 'mpv') {
+    return { playpause: true, next: true, prev: true, volume: true, mute: true, seek: true, progress: true, list: true };
+  }
+  if (needs.source === 'kugou') {
+    // 酷狗客户端：SMTC 能播/停/上下首；音量走混音器；拿不到进度、不能拖
+    return { playpause: true, next: true, prev: true, volume: true, mute: true, seek: false, progress: false, list: false };
+  }
+  // 网易云客户端：ncm.py 全套命令，但进度条是客户端自己画的，面板这边不显示
+  return { playpause: true, next: true, prev: true, volume: true, mute: false, seek: false, progress: false, list: true };
+}
+
+/** 面板第一屏：四种落法 + 当前音源的榜单目录 + 已勾的榜 + 各块的可用性。 */
+export function playerSnapshot(cfg) {
+  const c = cfg || {};
+  const needs = playerNeeds(c);
+  const meta = playerMeta(c);
+  const cat = chartCatalogFor(c);
+  return {
+    ok: true,
+    backend: needs.id,
+    meta: {
+      id: meta.id, label: meta.label, labelEn: meta.labelEn,
+      source: meta.source, backend: meta.backend,
+      desc: meta.desc, descEn: meta.descEn,
+    },
+    needs,
+    caps: playerCaps(c),
+    players: PLAYERS.map((p) => ({
+      id: p.id, label: p.label, labelEn: p.labelEn, desc: p.desc, descEn: p.descEn,
+      source: p.source, backend: p.backend,
+    })),
+    charts: cat,
+    /* #38：音质三档，只在 MPV·酷狗 露出来（客户端那条不处理音质，不是灰掉是根本不显示） */
+    tier: TIERS.some((t) => t.id === c.kugouTier) ? c.kugouTier : '320',
+    tiers: TIERS.map((t) => ({ ...t })),
+    /* 这一页里其他卡要不要灰掉，全看这几个布尔 —— 前端不自己算规则。 */
+    dim: {
+      kugouCard: !needs.needsKugou,
+      mpvBlock: !needs.needsMpv,
+      /* 设置页「听歌设置」卡只对网易云客户端有效：歌单/加喜欢/重启客户端都走它 */
+      listeningCard: !needs.needsNeteaseClient,
+    },
+    ready: {
+      kugouToken: Boolean(kugouToken(c)),
+      mpv: existsSync(MPV_DEFAULT_HOME) ? existsSync(`${MPV_DEFAULT_HOME}\\mpv.exe`) : false,
+    },
+  };
+}
+
+function persist(ctx, cfg, patch) {
+  const p = ctx && typeof ctx.persist === 'function' ? ctx.persist : null;
+  if (p) { p(patch); Object.assign(cfg || {}, patch); return true; }
+  Object.assign(cfg || {}, patch);
+  return false;
+}
+
+/** 换播放器。只记一个 id，不碰别的配置（两套榜单都原样留着）。 */
+export function playerSet(ctx, cfg, a) {
+  const tier = str(a && a.tier);
+  if (tier) {
+    if (!TIERS.some((t) => t.id === tier)) return { ...playerSnapshot(cfg), ok: false, error: `不认识的音质档：${tier}` };
+    persist(ctx, cfg, { kugouTier: tier });
+    return { ok: true, saved: true, ...playerSnapshot(cfg) };
+  }
+  const id = str(a && a.backend);
+  if (!PLAYERS.some((p) => p.id === id)) {
+    /* 展开顺序：先铺快照，再盖 ok/error —— 反了会被快照里的 ok:true 盖掉（自测抓到的）。 */
+    return { ...playerSnapshot(cfg), ok: false, error: `不认识的播放器：${id || '(空)'}` };
+  }
+  persist(ctx, cfg, { playerBackend: id });
+  // 0.1.39（测试3）：换后端就清掉酷狗小队列，别让上一程的歌突然插进来
+  clearKugouQueue();
+  return { ok: true, saved: true, ...playerSnapshot(cfg) };
+}
+
+/**
+ * 写榜单勾选（从「播放器」卡调）。
+ *
+ * **写到当前音源对应的那个键**：选网易云时改 chainCharts，选酷狗时改 chainChartsKg。
+ * 另一套一点不动 —— 用户口径「切换以后旧的设置要保留下来」。
+ *
+ * 全不勾 = 回到该音源的默认两个榜，最多各自的上限，顺序按目录排一遍。
+ */
+export function playerSetCharts(ctx, cfg, a) {
+  const needs = playerNeeds(cfg);
+  const raw = a && a.ids;
+  const list = Array.isArray(raw) ? raw : String(raw == null ? '' : raw).split(/[,，、\s]+/);
+  const max = needs.source === 'kugou' ? KUGOUS_MAX : MAX_CHARTS;
+  const picked = [];
+  for (const one of list) {
+    const id = str(one);
+    if (!id || picked.includes(id)) continue;
+    picked.push(id);
+    if (picked.length >= max) break;
+  }
+  const patch = needs.source === 'kugou'
+    ? { [CHART_KEYS.kugou]: kugouJoinIds(picked.join(',')) }
+    : { [CHART_KEYS.netease]: joinChartIds(picked.join(',')) };
+  persist(ctx, cfg, patch);
+  return { ok: true, saved: true, ...playerSnapshot(cfg) };
+}
