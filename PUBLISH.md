@@ -158,7 +158,32 @@ D:\Git\cmd\git.exe push origin main
 ```
 
 - 提交信息首段写版本号 + 一句话摘要，和 PUBLISH 表里那行对应。
-- 若报 `Failed to connect to github.com:443` / `schannel: server closed abruptly`，是本地到 GitHub 网络问题：提交已在本地，网络恢复后补 `push` 即可，别重做提交。
+
+**443 不通就补推 22（不要删提交、不要重做提交）**
+
+本机到 `github.com:443` 经常被挡（或撞上 GitHub 对同一 IP 的每小时访问次数上限，
+超了会直接表现为 `Failed to connect ...:443` / `Recv failure: Connection was aborted`）。
+此时改走 SSH 的 22 端口补推，两条 remote 都常备：
+
+```powershell
+# origin = https（默认）；ssh = 22 端口备用
+D:\Git\cmd\git.exe remote -v
+D:\Git\cmd\git.exe push ssh main
+```
+
+- 先判端口，再判该走哪条：
+  ```powershell
+  Test-NetConnection github.com -Port 443 -WarningAction SilentlyContinue | Select-Object TcpTestSucceeded
+  Test-NetConnection github.com -Port 22  -WarningAction SilentlyContinue | Select-Object TcpTestSucceeded
+  ```
+- `443=False` 且 `22=True` → 直接 `push ssh main`。
+- 两条都不通 → 只能等（GitHub 每小时限额通常一小时内自解），提交留在本地，别重做。
+- SSH 身份靠 `C:\Users\begoo\.ssh\id_ed25519`；自检：
+  ```powershell
+  ssh -T git@github.com   # 期望 Hi begood7912!
+  ```
+  没配过钥匙就 `ssh-keygen -t ed25519 -C "begoo@local"`，把 `id_ed25519.pub` 贴到
+  GitHub → Settings → SSH and GPG keys。配好一次，以后 443 被挡也不影响推源码。
 
 ### 7. 市场里什么时候能看到
 
