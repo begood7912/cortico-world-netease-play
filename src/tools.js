@@ -26,6 +26,7 @@ import { cdpAlive, ensureClient } from './client.js';
 // 0.1.38（用户口径）：AI 点的歌也必须走**当前选的播放器**，不能一律塞网易云。
 import { playOnBackend } from './playerplay.js';
 import { playerNeeds, playerMeta } from './playerpanel.js';
+import { ctlDo } from './playerctl.js';
 // 0.1.39（测试3）：酷狗客户端只弹第一首，其余进插件小队列，按「下一首」依次放
 import { clearKugouQueue, setKugouQueue, kugouQueueLen } from './kgqueue.js';
 // 0.17.60（A 方案）：接受她的提议时，歌单按「此刻页」那套算（可能换成 AI 推荐歌单）
@@ -58,7 +59,17 @@ const CUA_RULE = '放歌、搜歌、切歌、看推荐一律走工具；默认�
    实际发给 AI 的还是旧文案，插件就又会在同名歌里猜。 */
 const NAME_RULE = '【点歌定名】点歌前你必须先确认「正式歌名 + 原唱」再传，不要把这个判断交给插件。'
   + '插件只按你给的字符串搜，不会同音纠错、也不会在同名歌里替你挑；'
-  + '如果返回「候选」，必须按候选里的正式歌名/歌手/id 重调，或直接问对方确认，不准自己挑一首同名的硬放。';
+  + '单首如果返回「候选」，必须按候选里的正式歌名/歌手/id 重调，或直接问对方确认，不准自己挑一首同名的硬放。'
+  + '同名同歌手有多条候选时（比如原版和现场版），单首必须把选中的那一条的 id 放进 songs[].id 再调；酷狗的这个 id 就是 MixSongID，只重复歌名+歌手会一直回到候选。'
+  + '一次给多首时走批量通道：插件会自动选能放的版本（可以是翻唱），不再把候选丢回给你，只回总数、原唱/翻唱数量、最多 5 个歌名。';
+
+/* 0.2.34（用户实测）：自定义 aiPlayPrompt 还写着「放好以后一句现在为你播放《X》」，
+   批量点 5 首时 AI 就只报第一首，后面已排队的 4 首一个名字都不念。
+   这条必须追加在自定义文案后面，明确要求批量回执把队列歌名逐首报出来。 */
+const BATCH_RULE = '【批量回执】一次点两首及以上时，第一首正在播放，其余都进了队列。'
+  + '回话必须先说第一首「现在为你播放{实际歌手}的《{第一首歌名}》」，'
+  + '然后**必须**把队列里接下来的歌名逐首报出来（总共最多列 5 个歌名，超过就报「其余 N 首」）。'
+  + '不能只报第一首。推荐格式：「现在播放《A》；接下来排队：B、C、D、E。」';
 
 export const PLAY_DECL = {
   name: 'netease_play',
@@ -67,12 +78,16 @@ export const PLAY_DECL = {
     + '对方明确说"放某首歌""听某首歌"时用它（auto=false，会记次数，同一首点两次会自动加进"我喜欢的音乐"）。'
     + '他说"放几首"但没给歌名时，你自己先挑好再调，并传 auto=true（歌是你选的，不记账）。'
     + '你自己主动挑的歌也必须传 auto=true。'
-    + '一次可以给一到多首，会按给的顺序连续播放。'
+    + '一次可以给一到多首：多首时第一首起播、其余进 MPV 队列，按批量通道自动选版本（允许非原唱），不再逐首回候选。'
+    + '批量回执最多列 5 个歌名，其余只报数量；原唱/翻唱只报数字。'
     + '他说出来的歌名经常是错的（同音字、只记得大意、语音听错）：**你必须先自己认准「正式歌名 + 原唱歌手」再传**'
     + '（先用你手头的 DeepSeek/模型把名字定准，不要把这个判断交给插件）。名字拿不准就把两三种**你确认过的正式写法**放进 alt。'
     + '插件只按你给的字符串搜，不会自己纠错、也不会在同名歌里替你挑；'
     + '如果返回「候选」，必须按候选里的正式歌名/歌手/id 重新调，或直接问对方确认，**不准自己挑一首同名的硬放**。'
-    + '放好以后按**实际放出来的歌手**回话：真放到了原唱就一句「现在为你播放{歌手}的《{歌名}》」；'
+    + '同名同歌手有多条候选时（原版/现场版/重录版等），把选中的那一条的 id 放进 songs[].id 再调；'
+    + '酷狗的这个 id 就是 MixSongID，只重复歌名+歌手会一直回到候选。'
+    + '放好以后按**实际放出来的歌手**回话：单首时一句「现在为你播放{歌手}的《{歌名}》」；'
+    + '一次多首时按末尾【批量回执】办，第一首之外还要把排队歌名逐首报出来。'
     + '不是原唱（翻唱、别人的版本、搬运号）必须当场说清「没找到{原唱}的原唱，现在放的是{实际歌手}的版本《{歌名}》」，不要用原唱的名字冒充。'
     + '判断依据是工具返回里写的「实际歌手」，不要自己猜哪个是原唱。'
     + CUA_RULE,
@@ -87,11 +102,16 @@ export const PLAY_DECL = {
           properties: {
             name: { type: 'string', description: '歌名' },
             artist: { type: 'string', description: '原唱歌手（不是翻唱的人）；先由你确认正式原唱再填，不要留空' },
+            id: {
+              type: 'string',
+              description: '候选里给出的 id（酷狗是 MixSongID）。同名同歌手有多版时，必须用它把选中的那一版带回来；普通点歌可以不填。',
+            },
             alt: {
               type: 'array',
               items: { type: 'string' },
               description: '备选正式写法（同音字里你确认过的那个、常见简写），最多 3 个；不要放没确认的猜测',
             },
+
           },
           required: ['name'],
         },
@@ -159,6 +179,28 @@ export const RECO_DECL = {
   tags: ['read'],
 };
 
+/** 0.2.39：AI 播放控制。`stop` 统一按暂停处理，不退出客户端/MPV。 */
+export const PLAYER_CTL_DECL = {
+  name: 'netease_ctl',
+  description:
+    '控制当前播放器。对方说「停止播放 / 别放了 / 先停一下」时用 action=stop；'
+    + 'stop 只暂停出声，不退出客户端、也不关 MPV。也支持 pause / play / toggle / next / prev / volume。'
+    + '不要用它点歌；点歌仍用 netease_play。',
+  parameters: {
+    type: 'object',
+    properties: {
+      action: {
+        type: 'string',
+        enum: ['stop', 'pause', 'play', 'toggle', 'next', 'prev', 'volume'],
+        description: 'stop 和 pause 都是暂停；play 继续；toggle 切换；next/prev 上下首；volume 需要同时给 volume',
+      },
+      volume: { type: 'number', description: 'action=volume 时的目标音量 0-100' },
+    },
+    required: ['action'],
+  },
+  tags: ['act'],
+};
+
 function fmtReco(items, source) {
   const tag = source === 'weather' ? '（按天气）' : '（按听歌历史）';
   if (!items || !items.length) return `现在还没有推荐结果${tag}。`;
@@ -176,7 +218,9 @@ function fmtCandidates(bad) {
       seen.add(key);
       const id = c.id ? `，id=${c.id}` : '';
       const hash = c.hash ? `，hash=${c.hash}` : '';
-      lines.push(`${lines.length + 1}. ${c.name || '?'} / ${c.artist || '?'}${id}${hash}`);
+      const album = c.album ? `，专辑=${c.album}` : '';
+      const fee = Number(c.fee) === 3 ? '，付费/无版权' : '';
+      lines.push(`${lines.length + 1}. ${c.name || '?'} / ${c.artist || c.singer || '?'}${album}${id}${hash}${fee}`);
       if (lines.length >= 5) break;
     }
     if (lines.length >= 5) break;
@@ -244,9 +288,15 @@ function fmtPlay(r) {
     const sus = String(first.suspect || '').trim();
     // 标题/歌手里带这些词，一看就不是原版
     const VERSION_WORDS = /翻唱|cover|live|现场|dj|伴奏|纯音乐|remix|烟嗓|女声|男声|童声|钢琴|吉他|抖音|片段|demo|remake/i;
+    const OTHER_VERSION_WORDS = /翻唱|cover|dj|伴奏|纯音乐|remix|烟嗓|女声|男声|童声|钢琴|吉他|抖音|片段|demo|remake/i;
     const aLow = ar.toLowerCase();
     const askedLow = asked.toLowerCase();
-    const looksOriginal = !!askedLow && aLow.includes(askedLow) && !VERSION_WORDS.test(nm + ' ' + ar);
+    const nmAr = nm + ' ' + ar;
+    // 同歌手的 LIVE/现场版仍是他本人的版本，不要回成「没找到原唱」；
+    // 但如果同时带翻唱/DJ/伴奏等词，仍按非原版处理。
+    const liveOnly = /live|现场/i.test(nmAr) && !OTHER_VERSION_WORDS.test(nmAr);
+    const looksOriginal = !!askedLow && aLow.includes(askedLow)
+      && (!VERSION_WORDS.test(nmAr) || liveOnly);
     if (nm && looksOriginal) {
       lines.push(`回他一句就行：现在为你播放${ar}的《${nm}》。`);
     } else if (nm) {
@@ -286,8 +336,9 @@ export function makeTools(world) {
    */
   const playDesc = () => {
     const v = String(cfg().aiPlayPrompt || '').trim();
-    /* 0.17.44：自定义文案只替换"怎么说"，**安全约束始终追加**，不能被改没。 */
-    return v ? `${v}\n${CUA_RULE}\n${NAME_RULE}` : `${PLAY_DECL.description}\n${NAME_RULE}`;
+    /* 0.17.44：自定义文案只替换"怎么说"，**安全约束始终追加**，不能被改没。
+       0.2.34：批量回执规则也必须追加，否则旧自定义文案会让 AI 只报第一首。 */
+    return v ? `${v}\n${CUA_RULE}\n${NAME_RULE}\n${BATCH_RULE}` : `${PLAY_DECL.description}\n${NAME_RULE}\n${BATCH_RULE}`;
   };
   return [
     {
@@ -384,6 +435,8 @@ export function makeTools(world) {
           const by = (randomTakeover || acceptOffer) ? 'her' : 'user';
           // 新点歌一律清掉上一批没放完的队列（换后端、换歌都不该被旧队列插队）
           clearKugouQueue();
+          const isMpv = backend === 'mpv-kugou' || backend === 'mpv-netease';
+          const isBatch = isMpv && songs.length > 1;
           /* 0.1.39（测试3，用户口径）：酷狗客户端只弹第一首，其余排队。
              酷狗没有批量入队接口，每发一次 kugou://play 就抢一次前台；
              剩下的进插件小队列，按控制条「下一首」时优先消耗。 */
@@ -407,19 +460,37 @@ export function makeTools(world) {
               }
               if (cand && !names.includes(cand)) names.push(cand);
             }
+            const base = {
+              artist: String(one.artist || ''),
+              id: String(one.id || one.songId || ''),
+              hash: String(one.hash || ''),
+              albumId: String(one.albumId || ''),
+              mixSongId: String(one.mixSongId || ''),
+              highHash: String(one.highHash || ''),
+            };
+            const attempts = names.map((name) => ({ ...base, name }));
             let r = null;
-            for (const cand of names) {
-              r = await playOnBackend(c, {
-                name: cand,
-                artist: String(one.artist || ''),
-                id: String(one.id || one.songId || ''),
-                hash: String(one.hash || ''),
-                albumId: String(one.albumId || ''),
-                mixSongId: String(one.mixSongId || ''),
-              }, by, backend);
+            for (const oneTry of attempts) {
+              r = await playOnBackend(c, oneTry, by, backend, {
+                // 0.2.18：批量时第一首真起播，其余进 MPV 队列，不再一首顶掉一首。
+                enqueue: isBatch && okd.length > 0,
+              });
               if (r.ok) break;
             }
-            if (r && r.ok) okd.push(r); else bad.push({
+            /* 0.2.18（用户口径）：批量通道自动选版 —— 同名多版本时不再把候选丢回模型，
+               按当前候选顺序再试几首，选到能放的那一版就算了；单首点歌保持原行为。 */
+            if (isBatch && (!r || !r.ok) && r && Array.isArray(r.candidates)) {
+              for (const cand of r.candidates.slice(0, 4)) {
+                const oneTry = {
+                  name: String(cand.name || nm), artist: String(cand.artist || one.artist || ''),
+                  id: String(cand.id || ''), hash: String(cand.hash || ''), albumId: String(cand.albumId || ''),
+                  mixSongId: String(cand.mixSongId || ''), highHash: String(cand.highHash || ''),
+                };
+                r = await playOnBackend(c, oneTry, by, backend, { enqueue: okd.length > 0 });
+                if (r.ok) break;
+              }
+            }
+            if (r && r.ok) okd.push({ ...r, wantArtist: String(one.artist || '') }); else bad.push({
               name: nm,
               why: String((r && (r.message || r.reason)) || '没放成'),
               candidates: (r && Array.isArray(r.candidates)) ? r.candidates : [],
@@ -436,8 +507,39 @@ export function makeTools(world) {
               : null);
           } catch { /* 标记失败不影响这次点歌 */ }
           if (!okd.length) {
-            const why = bad.map((b) => `${b.name}（${b.why}）`).join('；');
-            return `没点成：${why || '当前播放器放不了'}${fmtCandidates(bad)}`;
+            const shown = bad.slice(0, 5).map((b) => `${b.name}（${b.why}）`).join('；');
+            const rest = bad.length > 5 ? `；其余 ${bad.length - 5} 首没放成` : '';
+            return `没点成：${shown || '当前播放器放不了'}${rest}${isBatch ? '' : fmtCandidates(bad)}`;
+          }
+          /* 0.2.18（用户口径）：批量回执最多列 5 首，超过只报剩余数量；
+             原唱/翻唱只报数字，不把候选、URL、完整队列回传给模型。 */
+          if (isBatch) {
+            let orig = 0;
+            let cover = 0;
+            let unknown = 0;
+            for (const x of okd) {
+              const want = String(x.wantArtist || '').trim();
+              if (!want) unknown += 1;
+              else if (sameKey(x.artist, want)) orig += 1;
+              else cover += 1;
+            }
+            /* 0.2.34：先明确第一首在放、后面几首在排队，再把歌名列出来；
+               AI 回话只报第一首时，多半是把上一版「一句现在为你播放」直接照抄了。 */
+            const shown = okd.slice(0, 5).map((x) => `《${x.title}》`).join('、');
+            const rest = Math.max(0, okd.length - 1);
+            const lines = [
+              `本批 ${okd.length} 首：第一首《${okd[0].title}》正在播放，其余 ${rest} 首已排队。`
+              + `原唱 ${orig} 首，翻唱 ${cover} 首${unknown ? `，未标注 ${unknown} 首` : ''}。`,
+            ];
+            if (shown) lines.push(`按顺序：${shown}${okd.length > 5 ? `；其余 ${okd.length - 5} 首未列` : ''}`);
+            if (bad.length) {
+              const bshown = bad.slice(0, 5).map((b) => `${b.name}（${b.why}）`).join('；');
+              const brest = bad.length > 5 ? `；其余 ${bad.length - 5} 首没放成` : '';
+              lines.push(`没放成：${bshown}${brest}`);
+            }
+            if (randomTakeover) lines.push('（随机接管：接力点歌已开启。）');
+            if (acceptOffer) lines.push('（这是他接受了她刚才的提议。）');
+            return lines.join('\n');
           }
           const label = playerMeta(c).label;
           const lines = [`已在${label}播放：${okd.map((x) => `《${x.title}》`).join('、')}`];
@@ -583,6 +685,35 @@ export function makeTools(world) {
         }
         const rec = peekRecommend(c);
         return fmtReco(rec && rec.items, 'history');
+      },
+    },
+    {
+      ...PLAYER_CTL_DECL,
+      handler: async (args) => {
+        const c = cfg();
+        const raw = String((args && args.action) || '').trim().toLowerCase();
+        if (!raw) return '没说控制什么动作。';
+        // 用户口径：stop 就是暂停，不退出客户端、不关 MPV。
+        const action = raw === 'stop' ? 'pause' : raw;
+        if (!['pause', 'play', 'toggle', 'next', 'prev', 'volume'].includes(action)) {
+          return `不认识的控制动作：${raw}`;
+        }
+        if (action === 'volume') {
+          const v = Number(args && args.volume);
+          if (!Number.isFinite(v)) return '调音量要给 0-100 的数字。';
+          const r = await ctlDo(c, 'volume', { volume: Math.max(0, Math.min(100, Math.round(v))) });
+          return r && r.ok === false ? `没调成：${r.error || '播放器没响应'}` : `音量已调到 ${Math.round(v)}。`;
+        }
+        const r = await ctlDo(c, action, args || {});
+        if (r && r.ok === false) return `没控制成：${r.error || r.message || '播放器没响应'}`;
+        const label = {
+          pause: '已暂停播放。',
+          play: '已继续播放。',
+          toggle: '已切换播放状态。',
+          next: '已切到下一首。',
+          prev: '已切到上一首。',
+        }[action] || '已执行。';
+        return label;
       },
     },
   ];

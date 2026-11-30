@@ -34,9 +34,14 @@ import { external } from './log.js';
 // 0.1.38（#29）：采集器跟当前播放器走 —— 非网易云客户端用 ctlState 统一读取
 import { ctlState } from './playerctl.js';
 import { playerNeeds } from './playerpanel.js';
-import * as mpvio from './mpvio.js';
 // 0.1.39（测试1）：酷狗 SMTC 不给 MixSongID，段落开始时按歌名+歌手补一次
 import { kugouResolve } from './playlink.js';
+import { ensureTrack, getTrack, getTrackByName, putTrack } from './trackdb.js';
+// 0.2.39：未知歌手反查 —— 只对空歌手按歌名查一次，结果落 artist-fixes.json
+import { applyArtistFix, ensureArtistFix } from './artistfix.js';
+import { applyIdentityFix } from './identity.js';
+// 0.2.41：系统输出端点探测 —— 有任何声卡在出声就不算安静（输入/麦克风不参与）
+import { audioOutput } from './audioout.js';
 
 const FILE = state('listening.jsonl');
 
@@ -215,6 +220,7 @@ export function setCommentSayer(fn) {
 }
 
 const keyOf = (title, artist) => `${title}|${artist}`.toLowerCase();
+const strSource = (v) => String(v == null ? '' : v).trim().toLowerCase();
 
 /* 酷狗 MixSongID 解析结果（按歌名+歌手缓存）—— SMTC 每首歌只查一次，
    搜不到也缓存空值，别每跳都去打搜索接口。 */
@@ -261,6 +267,15 @@ async function emit(seconds, target = seg) {
   if (!target) return;
   const n = Math.round(seconds);
   if (n <= 0) return;
+  /* 0.2.40：hash 和歌名对不上时（切歌串 ID），旧歌手不可信。
+     只改这一轮的显示/播放，原始流水仍按当时写入；读取时再由 identity 缓存修正。 */
+  const identity = applyIdentityFix(target.title, target.sid || target.id || '');
+  if (identity) target.artist = identity.artist;
+  /* 0.2.39：歌手为空时异步反查一次；查到了以后读流水时用修正映射补上，
+     原始这行仍保持空歌手，不事后改历史文件。 */
+  if (!String(target.artist || '').trim() && target.title && !identity) {
+    try { ensureArtistFix(target.title); } catch { /* 反查失败不影响记时 */ }
+  }
   await append({
     t: target.title,
     a: target.artist,
@@ -269,6 +284,9 @@ async function emit(seconds, target = seg) {
     id: target.id || '',
     at: new Date(target.startAt).toISOString(),
     sec: n,
+    // 0.2.28：这一遍的歌曲本身有多长（秒），不是听了多久。
+    // 两个客户端的同一首时长可能不同，排名页按客户端各显示各的。
+    dur: Math.max(0, Math.round(Number(target.d) || 0)),
     ok: true,
   });
   target.sec += seconds;
@@ -283,11 +301,22 @@ async function emit(seconds, target = seg) {
  *     第一次采样就会立刻说「现在太安静了」，那是在骂人；
  *   - 提过一次后重算起点，并且冷却 `idleRepeatSecNow()`（默认 1 小时，可配）。
  */
-function checkIdle(t, gap, live) {
+async function checkIdle(t, gap, live) {
   if (live) {
     idleSince = null;
     return;
   }
+
+  /* 0.2.41：只要任意输出端点还有音频，就不算安静。
+     系统探测缓存 2 分钟，这里每个采样点先读缓存；真正到点要开口前再 fresh 确认一次，
+     避免缓存里的旧状态把“已经在看视频/打游戏”误判成安静。 */
+  let out = null;
+  try { out = await audioOutput(); } catch { out = null; }
+  if (out && out.ok && out.audible) {
+    idleSince = null;
+    return;
+  }
+
   // 重启后的第一次判定：把盘上的冷却基准补回来（0.0.1.6.29）
   restoreIdleAnchor();
   // 在放歌又停了：从停的那一刻重新计时，别拿刚才的起点接着算
@@ -296,6 +325,14 @@ function checkIdle(t, gap, live) {
   if (!idleSayer || want <= 0) return;
   const sec = (t - idleSince) / 1000;
   if (sec < want) return;
+
+  // 到点问之前再确认一次：2 分钟缓存可能已经过时
+  try { out = await audioOutput({ fresh: true }); } catch { out = null; }
+  if (out && out.ok && out.audible) {
+    idleSince = null;
+    return;
+  }
+
   // 两次开口的间隔（用户口径：发一次就不管它，等够时间再问第二次）
   // 间隔设成 0 = 只问第一次，往后一律不问
   if (idleAskedAt) {
@@ -328,14 +365,12 @@ async function tick() {
       try {
         const st = await ctlState(samplerCfg);
         if (st && st.ok) {
-          let sid = '';
-          if (needs.backend === 'mpv') {
-            try { const cur = mpvio.current(); sid = String((cur && (cur.id || cur.hash)) || ''); } catch { /* 没在跑 */ }
-          }
           let artist = String(st.artist || '').trim();
           // 0.1.48：ctlState 只有歌名、没有歌手时，用同一首的 currentTrack 歌手补齐；
           // 否则卡④ 会拿空歌手去酷狗搜，命中同名别的版本，评论就和面板对不上。
-          if (!artist) {
+          // 0.2.16：MPV 自己的当前曲目由 mpvio 落盘提供；同名歌（《斑马，斑马》宋冬野/石岩）
+          // 标题一样也不能从 SMTC 借歌手，读不到就留空，避免把上一首的歌手记进流水。
+          if (!artist && needs.backend !== 'mpv') {
             try {
               const sm = await currentTrack({ cdpPort: samplerPort, fresh: true });
               if (sm && String(sm.title || '').trim() === String(st.title || '').trim()) {
@@ -343,7 +378,19 @@ async function tick() {
               }
             } catch { /* 读不到就不补 */ }
           }
-          tr = { title: st.title, artist, playing: !!st.playing, id: sid, pos: st.posSec, dur: st.durSec };
+          tr = {
+            title: st.title, artist, playing: !!st.playing,
+            // 0.2.24：ctlState 已经把「歌名/歌手/ID」合成同一条记录；这里不再另行取 mpvio.current，
+            // 否则标题来自标签、ID 来自队列，又会分裂。
+            id: String(st.trackId || st.trackHash || ''),
+            hash: String(st.trackHash || ''),
+            source: String(st.trackSource || ''),
+            // 0.2.29：记录这个字段是不是 MPV 自己给的。后续落库/补字段时不能反盖 MPV。
+            titleFromMpv: st.trackTitleFromMpv === true,
+            artistFromMpv: st.trackArtistFromMpv === true,
+            queueIndex: Number.isInteger(st.queueIndex) ? Number(st.queueIndex) : null,
+            pos: st.posSec, dur: st.durSec,
+          };
         }
       } catch {
         tr = null;
@@ -356,9 +403,58 @@ async function tick() {
       }
     }
 
-    const title = String((tr && tr.title) || '').trim();
-    const artist = (tr && tr.artist ? String(tr.artist) : '').trim();
-    const key = keyOf(title, artist);
+    /* 0.2.29：MPV 的歌名/歌手以 ctlState 产出的同一条记录为准。
+       MPV 同时给了歌名+歌手：计数时顺手把这两个字段写回曲库（只改同一条 ID，不新增、不删旧账）；
+       MPV 只给歌名：标题不能被曲库反盖，歌手由 ctlState 按歌名+ID 补；
+       MPV 只给歌手：歌名由 ctlState 按 ID 从曲库更正。
+       非 MPV 后端仍保留原来的按 ID 核对逻辑。 */
+    if (tr && needs && (tr.id || tr.hash)) {
+      const rawSource = strSource(tr.source);
+      const src = (rawSource === 'netease' || rawSource === 'kugou') ? rawSource : strSource(needs.source);
+      if (src === 'netease' || src === 'kugou') {
+        if (needs.backend === 'mpv') {
+          tr.source = src;
+          if (tr.titleFromMpv && tr.artistFromMpv && tr.title && tr.artist) {
+            const known = getTrack(src, { id: tr.id, hash: tr.hash });
+            const sameTitle = known && String(known.title || '').trim() === String(tr.title).trim();
+            const sameArtist = known && String(known.artist || '').trim() === String(tr.artist).trim();
+            if (!known || !sameTitle || !sameArtist) {
+              putTrack({
+                source: src, id: tr.id, hash: tr.hash,
+                title: tr.title, artist: tr.artist,
+                durationMs: Number(tr.dur) > 0 ? Number(tr.dur) * 1000 : 0,
+              });
+            }
+          }
+        } else {
+          const known = getTrack(src, { id: tr.id, hash: tr.hash });
+          if (known && String(known.title || '').trim()) {
+            tr.title = String(known.title).trim();
+            tr.artist = String(known.artist || '').trim();
+            tr.id = String(known.id || tr.id || '');
+            tr.hash = String(known.hash || tr.hash || '');
+            tr.source = src;
+          } else {
+            const meta = await ensureTrack(samplerCfg, {
+              source: src, id: tr.id, hash: tr.hash,
+              title: tr.title, artist: tr.artist, timeoutMs: 3000,
+            });
+            if (meta && String(meta.title || '').trim()) {
+              tr.title = String(meta.title).trim();
+              tr.artist = String(meta.artist || '').trim();
+              tr.id = String(meta.id || tr.id || '');
+              tr.hash = String(meta.hash || tr.hash || '');
+              tr.source = src;
+            }
+          }
+        }
+      }
+    }
+
+    let title = String((tr && tr.title) || '').trim();
+    let artist = (tr && tr.artist ? String(tr.artist) : '').trim();
+    let key = keyOf(title, artist);
+    const queueIndex = Number.isInteger(tr && tr.queueIndex) && tr.queueIndex >= 0 ? Number(tr.queueIndex) : null;
 
     /* 0.1.39（测试1）：酷狗 SMTC 实测会出现歌在响、status 仍是 Paused（5）。
        用时间线进度兜底：同一首、进度比上一跳前进 0.4~20 秒，就按在放算。
@@ -375,7 +471,7 @@ async function tick() {
     // 0.0.1.6.40：SMTC 真的看到网易云在放歌了 → 「先安静着」这个临时开关立刻放开。
     // 用户口径：「如果检测到网易云在播的东西，就自动放开。」
     if (live) clearQuiet('smtc-playing');
-    checkIdle(t, gap, live);
+    await checkIdle(t, gap, live);
 
     if (!title) {
       // 一次读不到很常见（切歌间隙、窗口标题闪空、客户端刚开）。
@@ -419,6 +515,33 @@ async function tick() {
       pplaying = tr.playing === true;
     }
 
+    /* 0.2.29：MPV 已经给出的字段不能被迟到反查反盖。
+       只补：MPV 没给的歌手、MPV 没给的歌名、迟到的 ID。 */
+    const fixTitle = String((tr && tr.title) || '').trim();
+    const fixArtist = String((tr && tr.artist) || '').trim();
+    const fixId = String((tr && tr.id) || '').trim();
+    const needFix = !!seg && (
+      (!seg.titleFromMpv && fixTitle) ||
+      (!seg.artistFromMpv && fixArtist) ||
+      (fixId && fixId !== seg.id)
+    );
+    if (
+      seg && seg.pendingIdentity && needFix &&
+      queueIndex != null && seg.queueIndex === queueIndex
+    ) {
+      if (!seg.titleFromMpv && fixTitle) seg.title = fixTitle;
+      if (!seg.artistFromMpv && fixArtist) seg.artist = fixArtist;
+      if (fixId) {
+        seg.id = fixId;
+        seg.sid = fixId;
+      }
+      title = seg.title || title;
+      artist = seg.artist || artist;
+      key = keyOf(title, artist);
+      seg.key = key;
+      seg.pendingIdentity = false;
+    }
+
     const keyChanged = !seg || seg.key !== key;
     // 同一首、进度往回跳 → 又放了一遍（单曲循环重播、或他拖回开头）。这一遍必须重新算。
     const rewound = !!(seg && !keyChanged && pt != null && seg.lastT != null && pt < seg.lastT - REWIND_SEC);
@@ -435,14 +558,29 @@ async function tick() {
       // 换曲 / 重播 = 新的一遍：世代号 +1（同一首歌重放，gen 也会变）
       playGen += 1;
       // 换曲 / 重放：开一段新的，播报和互动那几个「说过了」标记全部归零
-      const src = needs ? needs.source : 'netease';
+      // 0.2.24：来源也跟当前这首歌走，不再只看所选后端。MPV 队列里混了酷狗歌时，
+      // 听歌记录必须记成 mpv-kugou + 酷狗 ID，不能挂在网易云账下。
+      const rawTrSource = strSource(tr && tr.source);
+      const src = (rawTrSource === 'kugou' || rawTrSource === 'netease')
+        ? rawTrSource
+        : (needs ? needs.source : 'netease');
+      const client = needs
+        ? (needs.backend === 'mpv' && src === 'kugou' ? 'mpv-kugou'
+          : needs.backend === 'mpv' && src === 'netease' ? 'mpv-netease'
+            : needs.id)
+        : 'netease-client';
       const segId = (tr && tr.id) || pid || (src === 'netease' ? cachedId(title, artist) : '');
       seg = {
         title, artist, key, startAt: t, sec: 0, t0: pt, lastT: pt, d: pd,
         id: segId,
-        client: needs ? needs.id : 'netease-client',
+        client,
         sid: segId || '',
         playing: pplaying, gen: playGen,
+        queueIndex,
+        // 0.2.29：记下这两项是不是 MPV 给的；迟到补齐时不许反盖。
+        titleFromMpv: !!(tr && tr.titleFromMpv),
+        artistFromMpv: !!(tr && tr.artistFromMpv),
+        pendingIdentity: !!(needs && needs.backend === 'mpv' && (!segId || !title || !artist)),
       };
       // 只有网易云的歌才值得去查网易云 id；酷狗/MPV 的歌查了也是错号
       if (!seg.id && src === 'netease') {
@@ -452,9 +590,9 @@ async function tick() {
           .then((sid) => { if (sid && seg && seg.key === wantKey && !seg.id) seg.id = sid; })
           .catch(() => { /* 查不到不影响记时 */ });
       }
-      // 0.1.39（测试1）：酷狗客户端只有 SMTC 歌名，MixSongID 得按名字补；
+      // 0.1.39（测试1）：酷狗只有 SMTC 歌名时，MixSongID 得按名字补；
       // 补到后 emit 的 sid 才是用户口径里的「酷狗专用 id」。
-      if (needs && needs.backend === 'kugou-client' && !seg.sid) {
+      if (needs && (needs.backend === 'kugou-client' || (needs.backend === 'mpv' && src === 'kugou')) && !seg.sid) {
         resolveKugouSid(title, artist, seg.key, playGen);
       }
       // 换歌就重算卡①那句 —— 上一首的答案不能拿来给这一首用。
@@ -465,6 +603,8 @@ async function tick() {
       // 同一遍里接着往前走。t0 是这一遍（这一段）的进度起点，没有就补上。
       if (seg.t0 == null) seg.t0 = pt;
       seg.lastT = pt;
+      // 0.2.28：时长晚一拍才读到时补进当前段，下一行流水就能带上歌曲时长。
+      if (pd > 0) seg.d = pd;
       // 0.17.46：换歌瞬间 id 可能晚一拍才读到，补上；playing 每跳刷新
       if (pid && !seg.id) seg.id = pid;
       seg.playing = pplaying;
@@ -720,25 +860,59 @@ async function readListensRaw() {
     try {
       const r = JSON.parse(s);
       if (!r || !r.t) continue;
+      const title = String(r.t);
+      const rawArtist = String(r.a || '').trim();
+      const rawSid = String(r.sid || r.id || '');
+      // 0.2.40：先看 hash 是不是上一首带过来的；串 ID 时旧歌手和旧 id 都不能信。
+      const identity = applyIdentityFix(title, rawSid);
+      // 0.2.39：空歌手先套「歌名 → 正确歌手」修正；还没有修正就排一次异步反查。
+      let artist = applyArtistFix(title, rawArtist);
+      if (identity) artist = identity.artist;
+      if (!rawArtist && !identity) {
+        try { ensureArtistFix(title); } catch { /* 反查失败不影响读取 */ }
+      }
+      const clearId = !!(identity && identity.clearId);
       rows.push({
-        title: String(r.t),
-        artist: String(r.a || ''),
+        title,
+        artist,
         // #40：旧行没有 client 一律按 netease-client 读；sid 取 sid，再退回老 id
         client: String(r.client || 'netease-client'),
-        sid: String(r.sid || r.id || ''),
-        id: String(r.id || r.sid || ''),
+        sid: clearId ? '' : rawSid,
+        id: clearId ? '' : String(r.id || r.sid || ''),
         at: String(r.at || ''),
         sec: Number(r.sec) || 0,
+        // 0.2.28：新流水带 dur（歌曲时长，不是听歌时长）；旧行没有就回退查曲库
+        dur: Number(r.dur) || 0,
       });
     } catch {
       /* 半行 / 坏行跳过 */
     }
   }
 
+  /** 把客户端后端归到「网易云 / 酷狗」两列；前端只认这两个来源。 */
+  const clientKind = (client) => {
+    const c = String(client || '');
+    if (c === 'kugou-client' || c === 'mpv-kugou') return 'kugou';
+    if (c === 'netease-client' || c === 'mpv-netease') return 'netease';
+    return '';
+  };
+
+  /** 这一行对应的歌曲时长（秒）：优先流水里的 dur，再查自己的曲库。 */
+  const rowTrackDur = (it, kind) => {
+    if (it.dur > 0) return Math.round(it.dur);
+    const known = kind
+      ? (getTrack(kind, { id: it.id, hash: it.sid }) || getTrackByName(kind, it.title, it.artist))
+      : null;
+    const ms = Number(known && known.durationMs) || 0;
+    return ms > 0 ? Math.round(ms / 1000) : 0;
+  };
+
   // 同一段合并
   const segMap = new Map();
   for (const it of rows) {
     const k = `${keyOf(it.title, it.artist)}#${it.at}`;
+    const kind = clientKind(it.client);
+    const trackDur = rowTrackDur(it, kind);
     const cell = segMap.get(k);
     if (cell) {
       cell.sec += it.sec;
@@ -748,9 +922,18 @@ async function readListensRaw() {
       if (!cell.client) cell.client = it.client;
       cell.clients = cell.clients || new Set();
       cell.clients.add(it.client);
+      cell.byClient = cell.byClient || {};
+      cell.byClient[it.client] = (Number(cell.byClient[it.client]) || 0) + it.sec;
+      cell.durByClient = cell.durByClient || {};
+      if (kind && trackDur > 0) {
+        const old = cell.durByClient[kind];
+        if (!old || it.at >= old.at) cell.durByClient[kind] = { sec: trackDur, at: it.at };
+      }
     } else segMap.set(k, {
       title: it.title, artist: it.artist, client: it.client, clients: new Set([it.client]),
       id: it.id, sid: it.sid, at: it.at, sec: it.sec,
+      byClient: { [it.client]: it.sec },
+      durByClient: kind && trackDur > 0 ? { [kind]: { sec: trackDur, at: it.at } } : {},
     });
   }
 
@@ -770,18 +953,34 @@ async function readListensRaw() {
       if (!cell.id && s.id) cell.id = s.id;
       if (s.at > cell.lastAt) cell.lastAt = s.at;
       for (const c of (s.clients || [s.client])) if (c) cell.clients.add(c);
+      for (const [c, sec] of Object.entries(s.byClient || {})) {
+        if (!c) continue;
+        cell.byClient[c] = (Number(cell.byClient[c]) || 0) + (Number(sec) || 0);
+      }
+      for (const [kind, d] of Object.entries(s.durByClient || {})) {
+        if (!d || !(d.sec > 0)) continue;
+        const old = cell.durByClient[kind];
+        if (!old || d.at >= old.at) cell.durByClient[kind] = { ...d };
+      }
     } else {
       bySong.set(k, {
         title: s.title, artist: s.artist, id: s.id || '',
         clients: new Set(s.clients || [s.client]),
         listens: 1, sec: s.sec, lastAt: s.at,
+        byClient: { ...(s.byClient || {}) },
+        durByClient: { ...(s.durByClient || {}) },
       });
     }
   }
 
   // Set 不能直出 JSON：排名页每条记录都带一个 client 小标记（#34）
   const out = [...bySong.values()]
-    .map((x) => ({ ...x, clients: [...(x.clients || [])].filter(Boolean) }))
+    .map((x) => ({
+      ...x,
+      clients: [...(x.clients || [])].filter(Boolean),
+      byClient: { ...(x.byClient || {}) },
+      durByClient: { ...(x.durByClient || {}) },
+    }))
     .sort((a, b) => b.listens - a.listens || b.sec - a.sec);
   return {
     ok: true,

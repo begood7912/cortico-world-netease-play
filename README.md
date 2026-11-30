@@ -49,7 +49,7 @@ py/               子进程脚本（Python / Node / PowerShell），随包走
 webui/            客户端面板（panel.js + panel.css）
 ```
 
-## 四个工具
+## 五个工具
 
 | 工具 | 作用 |
 |---|---|
@@ -57,6 +57,7 @@ webui/            客户端面板（panel.js + panel.css）
 | `netease_ledger` | 查点歌次数账本 |
 | `netease_quiet` | 她安静时说了想听哪首 / 接力接到哪首 |
 | `netease_reco` | 看当前来源的推荐；`refresh:true` 立刻返回并后台重算 |
+| `netease_ctl` | 控制播放器；`stop` 按暂停处理，不退出客户端/MPV |
 
 ## 配置
 

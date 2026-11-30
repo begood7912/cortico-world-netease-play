@@ -20,6 +20,8 @@ import { weatherNow, peekWeather, wxProbe, fetchWeather } from './qweather.js';
 import { chatAny } from './ollama.js';
 import { sameKey } from './chain.js';
 import { buildPool, POOL_CAP } from './songpool.js';
+// 0.2.2：天气池缓存要认「选的是哪几个榜」，不能只认音源。
+import { chartIdsOf } from './chart.js';
 import { playerNeeds } from './playerpanel.js';
 import { peekRecommend } from './recommend.js';
 // 0.17.39：来源开关的唯一直译。只有「按天气」是当前来源时，这条链路才允许计算。
@@ -38,8 +40,9 @@ const WX_KEEP = 5;
 const WX_POOL_TAKE = 300;
 const WX_POOL_TTL_MS = 3 * 60 * 60 * 1000;
 /** 0.1.19（007）：v4 起池子保留 300、选歌改成「一句一首」；旧池直接重建。
- *  0.1.38：v5 —— 每日推荐 30 必进 + 270 按榜均分，且池子按音源分文件存。 */
-const WX_POOL_VER = 5;
+ *  0.1.38：v5 —— 每日推荐 30 必进 + 270 按榜均分，且池子按音源分文件存。
+ *  0.2.2：v6 —— 池子缓存记「音源 + 勾选的榜」，换榜立即重建，不再等 3 小时。 */
+const WX_POOL_VER = 6;
 /** 列表里点一首 → 停手 10 秒后才真划掉（用户口径：点一首或另一首都重新计时）。 */
 const DROP_DELAY_MS = 10000;
 
@@ -207,6 +210,13 @@ const poolFileOf = (cfg) => {
 };
 let WX_POOL_FILE = cachePath('weather-pool.json');
 
+/** 池子的「身份」：播放器 + 勾选的榜。客户端/MPV 的每日推荐资格不同，也要换身份。 */
+function poolSig(cfg) {
+  const p = playerNeeds(cfg);
+  const ids = chartIdsOf(cfg).map(String);
+  return `${p.id}|${ids.join(',')}`;
+}
+
 function readWxPool() {
   try {
     const j = JSON.parse(readFileSync(WX_POOL_FILE, 'utf8'));
@@ -214,6 +224,7 @@ function readWxPool() {
       at: Number(j && j.at) || 0,
       v: Number(j && j.v) || 0,
       source: String(j && j.source || ''),
+      sig: String(j && j.sig || ''),
       songs: Array.isArray(j && j.songs) ? j.songs.filter((s) => s && s.name) : [],
     };
   } catch {
@@ -221,9 +232,9 @@ function readWxPool() {
   }
 }
 
-function writeWxPool(songs, source) {
+function writeWxPool(songs, source, sig) {
   try {
-    writeFileSync(WX_POOL_FILE, JSON.stringify({ at: Date.now(), v: WX_POOL_VER, source: source || '', songs }), 'utf8');
+    writeFileSync(WX_POOL_FILE, JSON.stringify({ at: Date.now(), v: WX_POOL_VER, source: source || '', sig: sig || '', songs }), 'utf8');
   } catch { /* 写不了下次重建 */ }
 }
 
@@ -302,9 +313,11 @@ function pickDiverse(list, n) {
 async function ensureWxPool(cfg) {
   WX_POOL_FILE = poolFileOf(cfg);
   const cur = readWxPool();
-  // 池子版本 / 音源 / 规模变了就重建
+  // 池子版本 / 音源 / 勾选的榜 / 规模变了就重建
   const wantSrc = playerNeeds(cfg).source;
-  if (cur.v === WX_POOL_VER && cur.source === wantSrc && cur.songs.length >= 60 && Date.now() - cur.at < WX_POOL_TTL_MS) return cur.songs;
+  const wantSig = poolSig(cfg);
+  if (cur.v === WX_POOL_VER && cur.source === wantSrc && cur.sig === wantSig
+    && cur.songs.length >= 60 && Date.now() - cur.at < WX_POOL_TTL_MS) return cur.songs;
   /* 0.1.38（用户口径）：池子规则与「今天听点什么」完全同一套 ——
      每日推荐 30 必进 + 270 按榜均分；榜单跟当前客户端走；酷狗没有每日推荐就纯榜。 */
   const built = await buildPool(cfg, { cap: POOL_CAP }).catch(() => ({ ok: false, songs: [] }));
@@ -323,10 +336,10 @@ async function ensureWxPool(cfg) {
       from: String(s.from || ''),
     });
   }
-  if (!merged.length) return cur.songs;
+  if (!merged.length) return (cur.sig === wantSig && cur.source === wantSrc) ? cur.songs : [];
   // 已经在池里，不再打乱截断：每日推荐 30 必须留在池里（用户口径「必定加进去」）
   const songs = merged.slice(0, WX_POOL_TAKE);
-  writeWxPool(songs, built && built.source);
+  writeWxPool(songs, built && built.source, wantSig);
   return songs;
 }
 
@@ -615,6 +628,8 @@ export async function peekNextWx(cfg, { exclude = [] } = {}) {
     id: String(it.s.id || ''),
     rank: Number(it.s.rank) || 0,
     rankOf: Number(it.s.rankOf) || 0,
+    // 0.2.2（用户口径）：候选也要带来源榜，不能只剩一个孤零零的 #排名
+    from: String(it.s.from || ''),
     sim: Math.round((Number(it.cos) || 0) * 1000) / 1000,
   })).filter((x) => x.name);
   return { name: s.name, artist: s.artist || '', id: s.id || '', line: cand.line, cands };
@@ -728,6 +743,10 @@ function commitPick(cfg, r, s, cos, line) {
     album: s.album || '',
     id: s.id || '',
     songId: s.id || '',
+    // 0.2.14：酷狗点击只带 id 会丢专辑 ID，取链会失败；把榜单字段一起留在条目上。
+    hash: s.hash || '',
+    albumId: s.albumId || '',
+    mixSongId: s.mixSongId || '',
     durMs: Number(s.durMs) || 0,
     from: s.from || '',
     rank: Number(s.rank) || 0,
@@ -750,6 +769,10 @@ function commitPick(cfg, r, s, cos, line) {
     name: String(s.name),
     artist: String(s.artist || ''),
     id: String(s.id || ''),
+    // 0.2.14：天气候选点击/接力也要带酷狗取链字段，不能只留一个 id。
+    hash: String(s.hash || ''),
+    albumId: String(s.albumId || ''),
+    mixSongId: String(s.mixSongId || ''),
     src: 'wx',
     line: String(line || ''),
   };

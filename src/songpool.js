@@ -8,6 +8,8 @@
  *      某榜不够就从别的榜续，凑不满就有多少算多少；
  *   ③ 榜单跟着**当前选的客户端**走：选酷狗就用酷狗榜，选网易云就用网易云榜，不写死；
  *     酷狗没有「每日推荐」这种接口 → 300 全按榜均分。
+ *   ④ 每日推荐只有网易云客户端有登录态；MPV 模式不启动客户端，直接跳过，不硬等 CDP。
+ *     网易云榜单本身已改走公开网络接口，客户端/MPV 都能取。
  *
  * 口径解释一下「不优先每日推荐」：它只是固定坐在池子里，挑歌时从整池随机/打分，
  * 不对这 30 首加权，也不会每次都先抽它。
@@ -16,6 +18,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { payloadOf, msgOf, parseLastJson, logParseFail, runProc } from './proc.js';
 import { cachePath } from './store.js';
 import { ensureChart, chartSongs, chartSourceOf } from './chart.js';
+import { playerNeeds } from './playerpanel.js';
 
 export const DAILY_TAKE = 30;
 export const POOL_CAP = 300;
@@ -91,15 +94,17 @@ function shuffleInPlace(arr) {
  * 不做「避让/已听过」的过滤 —— 那是两个调用方各自的口径，放在这里会把天气和推荐搞混。
  */
 export async function buildPool(cfg, { cap = POOL_CAP, wantDaily = true } = {}) {
+  const needs = playerNeeds(cfg);
   const source = chartSourceOf(cfg);
   const limit = Math.max(1, Number(cap) || POOL_CAP);
   const chart = await ensureChart(cfg).catch((e) => ({ ok: false, error: String((e && e.message) || e) }));
 
-  // ① 每日推荐（只有网易云有）+ 30 首全进
+  // ① 每日推荐（只有网易云客户端有登录态；MPV 模式不启动客户端，直接跳过）
+  //    用户口径：用网易云客户端时生效，用 MPV 时不生效。跳过也能避免白等 20 秒 CDP。
   let dailySongs = [];
   let dailyErr = '';
   let dailyAt = 0;
-  if (wantDaily && source === 'netease') {
+  if (wantDaily && source === 'netease' && needs.needsNeteaseClient) {
     try {
       const d = await ensureDaily(cfg);
       dailyAt = Number(d && d.at) || 0;

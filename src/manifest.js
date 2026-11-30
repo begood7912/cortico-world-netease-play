@@ -12,7 +12,7 @@
  *   route('chain')  → { kind: 'internal', endpoints: [] }
  *   isEndpoint('voice') → true
  *
- * 表分四层二十三块（见说明书第八章 8.4）。status 为 planned 的是重构目标、
+ * 表分四层二十七块（见说明书第八章 8.4）。status 为 planned 的是重构目标、
  * 目前还没有独立文件；current 的 entry 是当下真实存在的文件。
  *
  * 维护规矩：
@@ -36,14 +36,14 @@ export const ENDPOINTS = {
 };
 
 /**
- * 二十三块的总表。
+ * 二十七块的总表。
  * entry：当前真实文件（可多个）；status=planned 时为空数组。
  * note：一句话职责，和说明书里的模块表一一对应。
  */
 export const MANIFEST = [
   // L1 接口层
   { id: 'index', layer: 'L1', status: 'current', kind: 'internal', entry: ['index.js', 'world.js', 'events.js'], affects: ['panel', 'settings', 'chain', 'cards', 'reco', 'account', 'voice'], note: '包入口与装配；events.js 是事件自描述的唯一真源（推送与 describe 共用）' },
-  { id: 'tools', layer: 'L1', status: 'current', kind: 'internal', entry: ['tools.js'], affects: ['chain', 'account'], note: '四个工具的声明与结果格式化' },
+  { id: 'tools', layer: 'L1', status: 'current', kind: 'internal', entry: ['tools.js'], affects: ['chain', 'account'], note: '五个工具的声明与结果格式化' },
   { id: 'panel', layer: 'L1', status: 'current', kind: 'internal', entry: ['panel.js'], affects: ['panel'], note: '面板四个页签的快照，只读' },
 
   // L2 业务层
@@ -58,6 +58,7 @@ export const MANIFEST = [
   { id: 'play', layer: 'L3', status: 'current', kind: 'endpoint', endpoints: ['netease'], entry: ['play.js', 'fastplay.js', 'recoPick.js'], affects: ['chain', 'account'], note: '快慢路径放歌、落哪张歌单' },
   { id: 'player', layer: 'L3', status: 'current', kind: 'mixed', endpoints: ['netease', 'kugou', 'proc'], entry: ['playerpanel.js', 'playerctl.js', 'playerplay.js', 'mpvio.js', 'playlink.js', 'kgqueue.js'], affects: ['panel', 'chain', 'account'], note: '播放器选择与控制、MPV 起播、酷狗/网易云取链、客户端排队' },
   { id: 'kugou', layer: 'L3', status: 'current', kind: 'mixed', endpoints: ['kugou', 'proc'], entry: ['kugoupanel.js', 'kugoucomment.js', 'kugoulyric.js', 'kugoucharts.js'], affects: ['panel', 'cards', 'reco', 'account'], note: '酷狗账号/搜索、歌词、评论、榜单' },
+  { id: 'audioout', layer: 'L3', status: 'current', kind: 'endpoint', endpoints: ['proc'], entry: ['audioout.js'], affects: ['panel', 'chain'], note: '原生 C++/WASAPI 系统输出端点峰值探测：任意声卡有声就不算安静，输入不参与' },
   { id: 'py', layer: 'L3', status: 'current', kind: 'endpoint', endpoints: ['proc'], entry: ['python.js', 'proc.js', 'nowplaying.js', 'progress.js'], affects: ['chain', 'account', 'voice'], note: '子进程统一外壳（proc.js 参数表）与 SMTC 读取' },
   { id: 'model', layer: 'L3', status: 'current', kind: 'endpoint', endpoints: ['model'], entry: ['ollama.js', 'embed.js', 'cloudpanel.js'], affects: ['cards', 'reco'], note: '本机与云端模型、显存模式、向量' },
   { id: 'voice', layer: 'L3', status: 'current', kind: 'endpoint', endpoints: ['voice'], entry: ['speak.js', 'winvoice.js', 'edgevoice.js'], affects: ['cards', 'voice'], note: 'TTS 合成、分段、校验、播放（0.1.02 起多一条 Windows 自带语音，0.1.09 起多一条微软在线神经语音）' },
@@ -66,8 +67,12 @@ export const MANIFEST = [
   // L4 基础层
   { id: 'constants', layer: 'L4', status: 'current', kind: 'internal', entry: ['constants.js'], affects: AFFECTS.slice(), note: '全部数值常量；采样 10 秒与切歌 10 秒并排放' },
   { id: 'source', layer: 'L4', status: 'current', kind: 'internal', entry: ['source.js'], affects: ['chain', 'reco', 'cards'], note: '推荐来源的唯一真源：接力挑歌、播报话术、刷新门控都走 activeSource()' },
+  { id: 'artists', layer: 'L4', status: 'current', kind: 'internal', entry: ['artists.js'], affects: ['panel', 'chain', 'cards'], note: '歌手名拆分：把流水里的整串拆成可点击成员，不改原始记录' },
   { id: 'userAction', layer: 'L4', status: 'current', kind: 'internal', entry: ['userAction.js'], affects: ['chain', 'panel'], note: '用户动作统一入口：点歌/切歌/换来源 → 接力自动停止；以后加判断只改这里' },
   { id: 'track', layer: 'L3', status: 'current', kind: 'mixed', endpoints: ['netease'], entry: ['track.js'], affects: ['chain', 'cards', 'panel', 'account'], note: '当前曲目的唯一入口：CDP 取 id/在播 + 详情接口取歌名/歌手，PowerShell 只兜底' },
+  { id: 'trackdb', layer: 'L3', status: 'current', kind: 'mixed', endpoints: ['netease', 'kugou'], entry: ['trackdb.js'], affects: ['panel', 'chain', 'account'], note: '按音源 + 专用 ID 记的曲库：只增不删，MPV 只给部分信息时按 ID/歌名补全' },
+  { id: 'artistfix', layer: 'L3', status: 'current', kind: 'mixed', endpoints: ['kugou'], entry: ['artistfix.js'], affects: ['panel', 'account'], note: '未知歌手反查：按歌名查一次酷狗，查到唯一歌手就落缓存，不直接改流水' },
+  { id: 'identity', layer: 'L3', status: 'current', kind: 'mixed', endpoints: ['kugou'], entry: ['identity.js'], affects: ['panel', 'chain', 'account'], note: '播放记录身份校验：hash 串歌时不信旧歌手，按歌名反查正式原唱' },
   { id: 'schema', layer: 'L4', status: 'current', kind: 'internal', entry: ['settingspanel.js', 'prompts.js', 'settings.schema.js', 'quietHours.js'], affects: ['settings'], note: '40+ 个键的类型、默认值、白名单；安静时间的窗口判定' },
   { id: 'strings', layer: 'L4', status: 'current', kind: 'internal', entry: ['strings.js'], affects: ['panel', 'settings'], note: '全部说明文字，一张表 + 固定 ID（已收设置页 30 项 · 60 个 ID）' },
   { id: 'log', layer: 'L4', status: 'current', kind: 'internal', entry: ['log.js'], affects: ['panel', 'chain', 'cards', 'reco'], note: '事件统一信封 {at, type, ...}（data/log/events.jsonl）；对端失败另走 data/log/external.log' },

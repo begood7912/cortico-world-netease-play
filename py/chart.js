@@ -1,17 +1,16 @@
 /**
- * 取网易云榜单（0.16.60 起：不再是写死的「热歌 + 飙升」，改成按设置里勾的榜取）。
+ * 取网易云榜单（0.2.43 起：直接走网络，不再依赖客户端）。
  *
- * 为什么在页面里 fetch（跟 py/recommend.js 取 cookie 再请求不一样）：
- * 实测客户端页面是 `orpheus://orpheus/pub/app.html`，它的 fetch 能直连 `music.163.com`
- * 而且带得上登录态（`credentials: include`），
- * `/api/v6/playlist/detail?id=<榜单 id>&n=<条数>` 直接回 playlist.tracks，
- * 不用签名、不用 weapi 加密，也不用从 CDP 抠 MUSIC_U。
+ * 以前是在客户端页面里 fetch（`orpheus://orpheus/pub/app.html`），借它的登录态；
+ * 现在改成 Node 直接请求公开的 `/api/v6/playlist/detail`：
+ *   GET https://music.163.com/api/v6/playlist/detail?id=<榜单 id>&n=<条数>
+ * 热歌榜实测不带 cookie 也能回 200 首，所以客户端没开、用 MPV 时榜单照样能取。
  *
  * 榜单 id 目录在 src/charts.js（65 个，带分组），这里只负责「给什么 id 就取什么」。
- * **每个榜只取前 N 首**（默认 300 = 拿满）：每榜取多少由 src/chart.js 按「300 / 勾的榜数」算好再传进来。
+ * **每个榜只取前 N 首**：每榜取多少由 src/chart.js 按「300 / 勾的榜数」算好再传进来。
  *
- * 用法：node py/chart.js <base64 的 {cdpPort, ids, take}>
- *   例：{"cdpPort":9229,"ids":["3778678","19723756"],"take":150}
+ * 用法：node py/chart.js <base64 的 {ids, take}>
+ *   例：{"ids":["3778678","19723756"],"take":150}
  * 输出：{"ok":true,"ids":[...],"charts":[{"id","name","updateTime","songs":[...]}],"errors":[]}
  */
 const P = (() => {
@@ -21,8 +20,6 @@ const P = (() => {
     return {};
   }
 })();
-
-const PORT = String(P.cdpPort || process.env.NCM_CDP_PORT || '9229');
 
 /** 兜底：没传 ids（老调用方 / 手动跑）就维持原来那两个榜。 */
 const FALLBACK_IDS = ['3778678', '19723756'];
@@ -50,59 +47,35 @@ const TAKE = Math.min(300, Math.max(5, Number(P.take) || 300));
 /** 请求服务端时先多要一点再切 —— 有的榜会回不足 n 条，切完不至于太少。 */
 const ASK = Math.max(TAKE, 500);
 
+const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36';
+
 function out(obj) {
   process.stdout.write(`${JSON.stringify(obj)}\n`);
 }
 
-async function pageWs() {
-  const res = await (await fetch(`http://127.0.0.1:${PORT}/json`)).json();
-  const page = (res || []).filter((x) => x.type === 'page')[0];
-  if (!page) throw new Error('网易云客户端没有可调试页面（没启动？）');
-  return page.webSocketDebuggerUrl;
-}
-
-/** 在页面里执行一段异步表达式并取回值（跟 py/ncm.py 的 evaluate 同款）。 */
-async function evaluate(expr) {
-  const ws = new WebSocket(await pageWs());
-  let seq = 0;
-  const pend = new Map();
-  const send = (m, p = {}) => new Promise((resolve, reject) => {
-    const id = ++seq;
-    const to = setTimeout(() => { pend.delete(id); reject(new Error('CDP 超时')); }, 25000);
-    pend.set(id, {
-      resolve: (v) => { clearTimeout(to); resolve(v); },
-      reject: (e) => { clearTimeout(to); reject(e); },
-    });
-    ws.send(JSON.stringify({ id, method: m, params: p }));
+/** 直接请求公开榜单接口；不读客户端 cookie，不带登录态。 */
+async function fetchChart(id) {
+  const url = `https://music.163.com/api/v6/playlist/detail?id=${encodeURIComponent(id)}&n=${ASK}`;
+  const res = await fetch(url, {
+    headers: {
+      'User-Agent': UA,
+      Referer: 'https://music.163.com/',
+      Accept: 'application/json,text/plain,*/*',
+    },
+    signal: AbortSignal.timeout(20000),
   });
-  ws.onmessage = (e) => {
-    let m;
-    try { m = JSON.parse(e.data); } catch { return; }
-    if (!m.id) return;
-    const p = pend.get(m.id);
-    if (!p) return;
-    pend.delete(m.id);
-    m.error ? p.reject(new Error(JSON.stringify(m.error))) : p.resolve(m.result);
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const j = await res.json();
+  const pl = j && j.playlist;
+  if (!pl || !Array.isArray(pl.tracks)) throw new Error(`响应没有 playlist.tracks（code ${j && j.code}）`);
+  return {
+    id: String(id),
+    ok: true,
+    name: pl.name,
+    updateTime: pl.updateTime,
+    trackCount: pl.trackCount,
+    tracks: pl.tracks.slice(0, TAKE),
   };
-  await new Promise((resolve, reject) => {
-    ws.onopen = resolve;
-    ws.onerror = () => reject(new Error('连不上 CDP'));
-  });
-  try {
-    const r = await send('Runtime.evaluate', {
-      expression: expr,
-      returnByValue: true,
-      awaitPromise: true,
-      userGesture: true,
-    });
-    if (r && r.exceptionDetails) {
-      const d = r.exceptionDetails.exception && r.exceptionDetails.exception.description;
-      throw new Error(d || r.exceptionDetails.text || '页面里报错');
-    }
-    return r && r.result ? r.result.value : null;
-  } finally {
-    ws.close();
-  }
 }
 
 function normalize(list, trackCount) {
@@ -124,36 +97,14 @@ function normalize(list, trackCount) {
 }
 
 async function main() {
-  const expr = `(() => {
-    const ids = ${JSON.stringify(IDS)};
-    const ask = ${ASK};
-    const take = ${TAKE};
-    return (async () => {
-      const res = [];
-      for (const id of ids) {
-        try {
-          const r = await fetch("https://music.163.com/api/v6/playlist/detail?id=" + id + "&n=" + ask,
-                                { credentials: "include", headers: { Referer: "https://music.163.com/" } });
-          const j = await r.json();
-          const pl = j && j.playlist;
-          const tracks = ((pl && pl.tracks) || []).slice(0, take);
-          res.push({ id: String(id), ok: !!(pl && pl.tracks), name: pl && pl.name,
-                     updateTime: pl && pl.updateTime, trackCount: pl && pl.trackCount, tracks });
-        } catch (e) {
-          res.push({ id: String(id), ok: false, error: String(e).slice(0, 160) });
-        }
-      }
-      return res;
-    })();
-  })()`;
-
-  let res;
-  try {
-    res = await evaluate(expr);
-  } catch (e) {
-    return out({ ok: false, ids: IDS, error: `读榜单失败：${e.message}` });
+  const res = [];
+  for (const id of IDS) {
+    try {
+      res.push(await fetchChart(id));
+    } catch (e) {
+      res.push({ id: String(id), ok: false, error: String((e && e.message) || e).slice(0, 160) });
+    }
   }
-  if (!Array.isArray(res)) return out({ ok: false, ids: IDS, error: '榜单返回格式不对' });
 
   const out0 = { ok: true, ids: IDS, take: TAKE, charts: [], updateTime: 0, errors: [] };
   for (const r of res) {

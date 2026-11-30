@@ -1,6 +1,6 @@
 {
   "name": "cortico-world-netease-play",
-  "version": "0.2.0",
+  "version": "0.2.43",
   "type": "module",
   "description": "让大肥鱼帮你点歌，不用动鼠标键盘：说歌名就搜、排到歌单最前连续播放。支持网易云音乐与酷狗音乐，仅限 Windows 系统。",
   "author": "ailing",
@@ -22,6 +22,7 @@
     "py/*.py",
     "py/*.js",
     "py/*.ps1",
+    "bin/",
     "!py/_probe_*",
     "webui/",
     "describe.json",

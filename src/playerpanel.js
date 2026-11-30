@@ -32,6 +32,28 @@ export const TIERS = [
   { id: '128', label: '标准 128k', labelEn: 'Standard (128k)' },
 ];
 
+/** 0.2.20：MPV 播放列表保留策略。
+ *  clear = 每次点歌清空重来（旧行为）；keep = 往队尾加、不主动清；limit = 加但超过 N 首删最早的。 */
+export const LIST_MODES = [
+  { id: 'clear', label: '每次清空', labelEn: 'Clear each time' },
+  { id: 'keep', label: '永久保留', labelEn: 'Keep forever' },
+  { id: 'limit', label: '固定上限', labelEn: 'Fixed limit' },
+];
+export const LIST_LIMIT_DEFAULT = 20;
+export const LIST_LIMIT_MIN = 1;
+export const LIST_LIMIT_MAX = 500;
+
+const listModeOk = (v) => LIST_MODES.some((m) => m.id === v);
+export function listModeOf(cfg) {
+  const v = str(cfg && cfg.mpvListMode);
+  return listModeOk(v) ? v : 'clear';
+}
+export function listLimitOf(cfg) {
+  const n = Math.round(Number(cfg && cfg.mpvListLimit));
+  if (!Number.isFinite(n)) return LIST_LIMIT_DEFAULT;
+  return Math.max(LIST_LIMIT_MIN, Math.min(LIST_LIMIT_MAX, n));
+}
+
 export const PLAYERS = [  {
     id: 'netease-client',
     label: '网易云客户端',
@@ -150,14 +172,15 @@ export function chartCatalogFor(cfg) {
 export function playerCaps(cfg) {
   const needs = playerNeeds(cfg);
   if (needs.backend === 'mpv') {
-    return { playpause: true, next: true, prev: true, volume: true, mute: true, seek: true, progress: true, list: true };
+    return { playpause: true, next: true, prev: true, volume: true, mute: true, seek: true, progress: true, list: true, mode: true };
   }
   if (needs.source === 'kugou') {
     // 酷狗客户端：SMTC 能播/停/上下首；音量走混音器；拿不到进度、不能拖
-    return { playpause: true, next: true, prev: true, volume: true, mute: true, seek: false, progress: false, list: false };
+    return { playpause: true, next: true, prev: true, volume: true, mute: true, seek: false, progress: false, list: false, mode: false };
   }
-  // 网易云客户端：ncm.py 全套命令，但进度条是客户端自己画的，面板这边不显示
-  return { playpause: true, next: true, prev: true, volume: true, mute: false, seek: false, progress: false, list: true };
+  // 网易云客户端：ncm.py 全套命令，但进度条是客户端自己画的，面板这边不显示；
+  // 客户端没有插件自己的 MPV 队列，播放列表/播放模式都置灰不可点。
+  return { playpause: true, next: true, prev: true, volume: true, mute: false, seek: false, progress: false, list: false, mode: false };
 }
 
 /** 面板第一屏：四种落法 + 当前音源的榜单目录 + 已勾的榜 + 各块的可用性。 */
@@ -184,6 +207,15 @@ export function playerSnapshot(cfg) {
     /* #38：音质三档，只在 MPV·酷狗 露出来（客户端那条不处理音质，不是灰掉是根本不显示） */
     tier: TIERS.some((t) => t.id === c.kugouTier) ? c.kugouTier : '320',
     tiers: TIERS.map((t) => ({ ...t })),
+    /* 0.2.20：MPV 播放列表保留策略；面板只在 MPV 后端显示这一行。 */
+    list: {
+      mode: listModeOf(c),
+      limit: listLimitOf(c),
+      modes: LIST_MODES.map((m) => ({ ...m })),
+      min: LIST_LIMIT_MIN,
+      max: LIST_LIMIT_MAX,
+      defaultLimit: LIST_LIMIT_DEFAULT,
+    },
     /* 这一页里其他卡要不要灰掉，全看这几个布尔 —— 前端不自己算规则。 */
     dim: {
       kugouCard: !needs.needsKugou,
@@ -207,6 +239,19 @@ function persist(ctx, cfg, patch) {
 
 /** 换播放器。只记一个 id，不碰别的配置（两套榜单都原样留着）。 */
 export function playerSet(ctx, cfg, a) {
+  const listMode = str(a && a.listMode);
+  if (listMode) {
+    if (!listModeOk(listMode)) return { ...playerSnapshot(cfg), ok: false, error: `不认识的列表保留方式：${listMode}` };
+    persist(ctx, cfg, { mpvListMode: listMode });
+    return { ok: true, saved: true, ...playerSnapshot(cfg) };
+  }
+  if (a && a.listLimit != null) {
+    const n = Math.round(Number(a.listLimit));
+    if (!Number.isFinite(n)) return { ...playerSnapshot(cfg), ok: false, error: '列表上限要填一个整数' };
+    const clamped = Math.max(LIST_LIMIT_MIN, Math.min(LIST_LIMIT_MAX, n));
+    persist(ctx, cfg, { mpvListLimit: clamped });
+    return { ok: true, saved: true, ...playerSnapshot(cfg) };
+  }
   const tier = str(a && a.tier);
   if (tier) {
     if (!TIERS.some((t) => t.id === tier)) return { ...playerSnapshot(cfg), ok: false, error: `不认识的音质档：${tier}` };

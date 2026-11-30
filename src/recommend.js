@@ -30,6 +30,8 @@ import { isHistoryActive } from './source.js';
 export { peekDaily };
 
 const REC_FILE = cachePath('recommend.json');
+/** 0.2.14：推荐条目的结构版本 —— 旧缓存没有酷狗 hash/albumId，升级后必须重算一次。 */
+const REC_VER = 2;
 /** 0.1.40：换播放器/音源时强制作废当前缓存，下一次快照必须重新算，不沿用旧一批。 */
 let invalidAt = 0;
 /** 第 148 节（用户口径 11-24）：「没有调整选择的歌单就留 1 小时再刷新，动了选择立即刷新」。
@@ -39,9 +41,10 @@ export const REC_TTL_MS = 60 * 60 * 1000;
 /** 第 148 节：把「用户选了什么歌单/榜」压成一个可比的字符串，存进 recommend.json 的 src。
  * 0.1.38：**音源也算在内** —— 选酷狗用酷狗榜，改客户端必须让缓存失效重算。 */
 export function sourceSig(cfg) {
-  const src = playerNeeds(cfg).source;
+  const needs = playerNeeds(cfg);
   const ids = chartIdsOf(cfg);
-  return `player:${src}|charts:${ids.join(',')}`;
+  // 客户端 / MPV 的候选池不一样：MPV 不取每日推荐，所以播放器 id 也要进签名。
+  return `player:${needs.id}|charts:${ids.join(',')}`;
 }
 /** 失败（读不到每日推荐 / 没向量模型）退避 20 分钟，别每次刷新都 spawn 一次子进程。 */
 const FAIL_TTL_MS = 20 * 60 * 1000;
@@ -105,6 +108,7 @@ function buildHistory(listens, ledger) {
 export function peekRecommend(cfg) {
   const c = readJson(REC_FILE);
   if (!c || !Array.isArray(c.items) || !c.items.length) return null;
+  if (Number(c.v) !== REC_VER) return null;
   if (Date.now() - (c.at || 0) > REC_TTL_MS) return null;
   // 0.1.40：刚切过播放器/音源 → 旧那一批即使 sourceSig 碰巧一样也不认，必须重读
   if (invalidAt && Number(c.at || 0) <= invalidAt) return null;
@@ -335,12 +339,19 @@ async function compute(cfg) {
       if (!basis || sim > basis.sim) basis = { title: h.title, artist: h.artist, sim };
     });
     // 第 111 节：durMs 一路透给面板（推荐卡每首后面要显示时长）
+    // 0.2.14（用户实测）：卡一点击只拿到 id 会丢 albumId，酷狗取链会报「取链失败（）」；
+    // 榜单里本来就有 hash / albumId / mixSongId，必须一路带到播放层。
     return {
       name: s.name,
       artist: s.artist,
       album: s.album || '',
       id: s.id || '',
+      hash: s.hash || '',
+      albumId: s.albumId || '',
+      mixSongId: s.mixSongId || '',
       durMs: Number(s.durMs || 0) || 0,
+      rank: Number(s.rank) || 0,
+      rankOf: Number(s.rankOf) || 0,
       score,
       basis,
       from: s.from || '',
@@ -350,6 +361,7 @@ async function compute(cfg) {
 
   const rec = {
     at: Date.now(),
+    v: REC_VER,
     // 0.17.6：这批候选是从哪个时刻的数据里挑的（榜单缓存 / 每日推荐缓存各自的拉取时间）。
     // 面板那句「歌单已于 X 刷新」显示的是它，不是 at —— at 会在打开页面、改勾、递歌后重算而变化。
     poolAt: Number(poolRes && poolRes.at) || Date.now(),

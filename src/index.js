@@ -1,7 +1,7 @@
 /**
  * 包入口：宿主取 default 导出的 WorldDefinition（cortico world api 6）。
  */
-import { LEDGER_DECL, PLAY_DECL, QUIET_DECL, RECO_DECL } from './tools.js';
+import { LEDGER_DECL, PLAY_DECL, PLAYER_CTL_DECL, QUIET_DECL, RECO_DECL } from './tools.js';
 import { OPTIONS_KIND, options } from './playlists.js';
 import { modelNames, cloudModelNames, cloudCacheState, refreshCloudLazy, cloudHintState, EMBED_KIND, CHAT_KIND, MODEL_SOURCE_KIND, CLOUD_MODEL_KIND, VRAM_MODE_KIND } from './ollama.js';
 import { NeteasePlayWorld } from './world.js';
@@ -110,6 +110,10 @@ export default {
       toDescribe(RECO_DECL, {
         zh: '看当前来源（天气 / 听歌历史）推荐了什么；refresh 重算一批并立刻返回。',
         en: 'Read or refresh the current recommendation shelf.',
+      }),
+      toDescribe(PLAYER_CTL_DECL, {
+        zh: '控制当前播放器：停止按暂停处理，不退出客户端/MPV；也支持暂停、继续、上下首和音量。',
+        en: 'Control the current player: stop means pause (does not quit clients/MPV); also pause/play/next/prev/volume.',
       }),
     ],
     // 0.17.58：补齐 events —— 宿主的 describe-export 会展开 `def.describe.events`，

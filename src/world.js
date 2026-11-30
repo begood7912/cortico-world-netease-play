@@ -41,6 +41,8 @@ import { addToRecoPlaylist, clearRecoPlaylist, ensureRecoPlaylist, RECO_PLAYLIST
 import { playSong } from './play.js';
 // 第 121 节：点歌落到哪张歌单 —— 只有 1 号窗口（含接力）看那个勾，其他面板走默认歌单
 import { applyPick, PANEL_NOW } from './recoPick.js';
+// 酷狗 token 自动续期：把宿主的 persist 交给 kugoupanel，自动刷新成功才写回配置
+import { setKugouPersist } from './kugoupanel.js';
 
 /** 每日清零失败后的冷却：300 首全清要两三秒，失败时别每 12 秒又跑一遍（第 91 节） */
 const CLEAR_FAIL_COOLDOWN_MS = 5 * 60 * 1000;
@@ -136,6 +138,9 @@ export class NeteasePlayWorld {
     this.id = 'netease-play';
     this.ctx = ctx;
     this._tools = null;
+    if (ctx && typeof ctx.persist === 'function') {
+      setKugouPersist((patch) => ctx.persist(patch));
+    }
   }
 
   /**
@@ -1279,7 +1284,11 @@ export class NeteasePlayWorld {
       }
       const p = await this.pickNext(c, { exclude: [name, st.base.name, st.offer && st.offer.name] });
       if (!p) return { ok: false, reason: 'no-next' };
-      const cand = { name: p.name, artist: p.artist || '', id: p.id || '', src: p.src || '' };
+      const cand = {
+        name: p.name, artist: p.artist || '', id: p.id || '',
+        hash: p.hash || '', albumId: p.albumId || '', mixSongId: p.mixSongId || '',
+        src: p.src || '',
+      };
       // 只写 next / offer。**绝不能在这里写 offeredBaseKey** —— gateVerdict 见到它就会
       // 一直返回 'offered'，3 秒后每次采样都在上面那层被挡回去，永远进不了切歌窗口。
       saveChain({ next: { ...cand, said: false }, nextAt: Date.now(), offer: p });
@@ -1310,7 +1319,11 @@ export class NeteasePlayWorld {
       // 没赶上播报窗口（一进来就剩 5 秒 / 拖了进度 / next 过期）→ 现挑现播，但也不能静默
       const p = await this.pickNext(c, { exclude: [name, st.base.name, st.offer && st.offer.name] });
       if (!p) return { ok: false, reason: 'no-next' };
-      next = { name: p.name, artist: p.artist || '', id: p.id || '', src: p.src || '', said: false };
+      next = {
+        name: p.name, artist: p.artist || '', id: p.id || '',
+        hash: p.hash || '', albumId: p.albumId || '', mixSongId: p.mixSongId || '',
+        src: p.src || '', said: false,
+      };
     }
 
     if (!next) {

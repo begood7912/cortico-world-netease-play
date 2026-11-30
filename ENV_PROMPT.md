@@ -7,6 +7,7 @@
 - 问「这首点过几次」「最近常点什么」→ `netease_ledger`
 - 他回应「放吧」「就你说的那首」却没说歌名 → 先 `netease_quiet` 取那首，再 `netease_play`（不传 `auto`）
 - 「换一批」「再推几首」→ `netease_reco` 传 `refresh: true`；它会立刻返回，不要再调第二次等结果
+- 「停止播放」「别放了」「先停一下」→ `netease_ctl` 传 `action: "stop"`；stop 按暂停处理，不退出客户端、不关 MPV
 
 ## 点歌前先把名字认准
 

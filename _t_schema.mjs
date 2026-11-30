@@ -16,6 +16,8 @@ const EXPECT = {
   quietStart: '23:00', quietEnd: '07:00', quietOn: false,
   chainPick: true, chainSpeak: true, chainSource: 'reco', chainPlaylist: false, chainClearDaily: true,
   chainClearHour: 6, chainCharts: '3778678,19723756',
+  // 0.2.40：MPV 播放列表模式与上限
+  mpvListMode: 'clear', mpvListLimit: 20,
   // 0.1.37：酷狗那套榜单独一个键；播放器四选一另存一个 id
   chainChartsKg: '8888,6666', playerBackend: 'netease-client', kugouTier: '320',
   playlist: '', autoFav: true, favThreshold: 2, allowRestart: true, clientExe: '',
@@ -26,10 +28,10 @@ const EXPECT = {
   promptHearHead: '', promptHearTail: '', promptFeelHead: '', promptFeelTail: '', promptCommentHead: '', promptCommentTail: '',
 };
 check('默认值与旧表逐项一致', eq(DEFAULTS, EXPECT), JSON.stringify(Object.keys(EXPECT).filter((k) => DEFAULTS[k] !== EXPECT[k])));
-check('键数 57（0.1.30 去 cdpPort / 0.1.36 加 playerBackend / 0.1.37 加 chainChartsKg / 0.1.38 加 kugouTier / 0.1.47 加 cardCommentPic）', Object.keys(SETTING_SCHEMA).length === 57, String(Object.keys(SETTING_SCHEMA).length));
-check('白名单 22 布尔 + 6 数字 + 29 文本', BOOL_KEYS.length === 22 && INT_KEYS.length === 6 && STR_KEYS.length === 29, `${BOOL_KEYS.length}/${INT_KEYS.length}/${STR_KEYS.length}`);
+check('键数 59（0.1.30 去 cdpPort / 0.1.36 加 playerBackend / 0.1.37 加 chainChartsKg / 0.1.38 加 kugouTier / 0.1.47 加 cardCommentPic / 0.2.40 加 mpvListMode、mpvListLimit）', Object.keys(SETTING_SCHEMA).length === 59, String(Object.keys(SETTING_SCHEMA).length));
+check('白名单 22 布尔 + 7 数字 + 30 文本', BOOL_KEYS.length === 22 && INT_KEYS.length === 7 && STR_KEYS.length === 30, `${BOOL_KEYS.length}/${INT_KEYS.length}/${STR_KEYS.length}`);
 check('六段提示词齐全', PROMPT_KEYS.length === 6);
-check('范围表 6 项', Object.keys(RANGES).length === 6, String(Object.keys(RANGES).join(',')));
+check('范围表 7 项', Object.keys(RANGES).length === 7, String(Object.keys(RANGES).join(',')));
 check('schema 自检通过', lintSchema(AFFECTS).length === 0, lintSchema(AFFECTS).join('; '));
 check('反查：改 cards 面涉及 6 个键', keysAffecting('cards').length > 0, String(keysAffecting('cards').length));
 

@@ -70,6 +70,12 @@ export function kugouUserid(cfg) {
   return str(cfg && cfg.kugouUserid);
 }
 
+/** 陪听世界启动时把宿主 persist 挂进来，自动刷新 token 时才能真正写回配置。 */
+let kugouPersistHook = null;
+export function setKugouPersist(fn) {
+  kugouPersistHook = typeof fn === 'function' ? fn : null;
+}
+
 /** 页面第一屏要的全部信息。token 只回尾号，不把明文送到前端去。 */
 export function kugouSnapshot(cfg) {
   const c = cfg || {};
@@ -141,6 +147,54 @@ export async function kugouProbeToken(cfg, timeoutMs = 8000) {
   } catch (e) {
     return { ok: false, reason: 'net', error: String((e && e.message) || e) };
   }
+}
+
+/* ------------------------------------------------------------------ */
+/* 自动续登录态：播放取链碰到 30020 时，先用现有浏览器登录态重取一次 token。 */
+/* ------------------------------------------------------------------ */
+
+let kugouAutoRefreshPromise = null;
+let kugouAutoRefreshFailUntil = 0;
+let kugouAutoRefreshLastFail = null;
+
+/**
+ * 自动刷新一次酷狗 token。
+ * - 成功：新 token 已验活并写回配置，返回 { ok:true }；
+ * - 失败：返回 { ok:false, needLogin, error }，并在 15 分钟内不再重复开浏览器。
+ */
+export async function kugouAutoRefresh(cfg, opts = {}) {
+  const now = Date.now();
+  if (now < kugouAutoRefreshFailUntil && kugouAutoRefreshLastFail) return kugouAutoRefreshLastFail;
+  if (kugouAutoRefreshPromise) return kugouAutoRefreshPromise;
+
+  const waitMs = Math.min(Math.max(Number(opts.waitMs) || 6000, 3000), 30000);
+  kugouAutoRefreshPromise = (async () => {
+    try {
+      const ctx = kugouPersistHook ? { persist: kugouPersistHook } : null;
+      const r = await kugouFetchToken(ctx, cfg, { waitMs, headless: true });
+      if (r && r.ok) {
+        kugouAutoRefreshFailUntil = 0;
+        kugouAutoRefreshLastFail = null;
+        return { ok: true, saved: Boolean(r.saved), probe: r.probe };
+      }
+      const out = {
+        ok: false,
+        needLogin: Boolean(r && r.needLogin),
+        error: String((r && (r.hint || r.error)) || '自动刷新 token 失败'),
+      };
+      kugouAutoRefreshLastFail = out;
+      kugouAutoRefreshFailUntil = Date.now() + 15 * 60 * 1000;
+      return out;
+    } catch (e) {
+      const out = { ok: false, needLogin: false, error: String((e && e.message) || e) };
+      kugouAutoRefreshLastFail = out;
+      kugouAutoRefreshFailUntil = Date.now() + 15 * 60 * 1000;
+      return out;
+    } finally {
+      kugouAutoRefreshPromise = null;
+    }
+  })();
+  return kugouAutoRefreshPromise;
 }
 
 /* ------------------------------------------------------------------ */
@@ -221,7 +275,7 @@ function parseAuth(urls) {
  * 启动（或复用）带调试端口的浏览器。
  * 失败返回 { ok:false, error }，成功返回 { ok:true, launched }。
  */
-export async function kugouOpenBrowser(url = HOME_URL) {
+export async function kugouOpenBrowser(url = HOME_URL, opts = {}) {
   if (await debugUp(KUGOU_DEBUG_PORT)) {
     if (url) {
       const t = await listTargets(KUGOU_DEBUG_PORT);
@@ -235,10 +289,12 @@ export async function kugouOpenBrowser(url = HOME_URL) {
   const exe = findBrowser();
   if (!exe) return { ok: false, error: '没找到 Edge 或 Chrome' };
   ensureDir(KUGOU_PROFILE);
+  let launchedPid = 0;
   try {
     const child = spawn(
       exe,
       [
+        ...(opts.headless === true ? ['--headless=new', '--disable-gpu'] : []),
         `--remote-debugging-port=${KUGOU_DEBUG_PORT}`,
         `--user-data-dir=${KUGOU_PROFILE}`,
         '--no-first-run',
@@ -248,13 +304,14 @@ export async function kugouOpenBrowser(url = HOME_URL) {
       ],
       { detached: true, stdio: 'ignore' },
     );
+    launchedPid = Number(child.pid) || 0;
     child.unref();
   } catch (e) {
     return { ok: false, error: String((e && e.message) || e) };
   }
   for (let i = 0; i < 20; i += 1) {
     await sleep(400);
-    if (await debugUp(KUGOU_DEBUG_PORT)) return { ok: true, launched: true, exe };
+    if (await debugUp(KUGOU_DEBUG_PORT)) return { ok: true, launched: true, exe, pid: launchedPid };
   }
   return { ok: false, error: '浏览器起来了但调试口没通（可能被别的进程占用）' };
 }
@@ -292,13 +349,19 @@ export async function kugouOpenLogin() {
  */
 export async function kugouFetchToken(ctx, cfg, opts = {}) {
   const waitMs = Math.min(Math.max(Number(opts.waitMs) || 14000, 3000), 30000);
-  const open = await kugouOpenBrowser(SONG_URL);
+  const open = await kugouOpenBrowser(SONG_URL, { headless: opts.headless === true });
   if (!open.ok) return { ok: false, error: open.error, ...kugouSnapshot(cfg) };
+  const closeHeadless = () => {
+    if (opts.headless === true && open.launched && open.pid) {
+      try { process.kill(open.pid); } catch { /* 已经退了 */ }
+    }
+  };
 
   const targets = await listTargets(KUGOU_DEBUG_PORT);
   const page = targets.find((t) => t.type === 'page' && /kugou\.com/.test(String(t.url || ''))) ||
     targets.find((t) => t.type === 'page');
   if (!page || !page.webSocketDebuggerUrl) {
+    closeHeadless();
     return { ok: false, error: '浏览器里没找到酷狗页面', ...kugouSnapshot(cfg) };
   }
 
@@ -319,11 +382,12 @@ export async function kugouFetchToken(ctx, cfg, opts = {}) {
   }
 
   if (!auth.token) {
+    closeHeadless();
     return {
       ok: false,
       needLogin: true,
       sawRequests: urls.length,
-      hint: '没抓到登录态。请在刚打开的浏览器窗口里登录酷狗（扫码或手机号），登录后点「重新获取」。',
+      hint: '没抓到登录态。请在刚打开的浏览器窗口里登录酷狗（扫码或手机号），登录后点「登录并获取 ID」。',
       ...kugouSnapshot(cfg),
     };
   }
@@ -335,13 +399,18 @@ export async function kugouFetchToken(ctx, cfg, opts = {}) {
     kugouDfid: auth.dfid || str(cfg && cfg.kugouDfid),
     kugouTokenAt: Date.now(),
   };
-  persist(ctx, cfg, patch);
-  Object.assign(cfg || {}, patch);
-
-  const probe = await kugouProbeToken(cfg);
+  // 先拿新 token 做一次验活；验活通过才写配置。
+  // 之前是先存再验，30020 的坏 token 也会落盘，面板还显示成功。
+  const trialCfg = { ...(cfg || {}), ...patch };
+  const probe = await kugouProbeToken(trialCfg);
+  if (probe.ok) {
+    persist(ctx, cfg, patch);
+    Object.assign(cfg || {}, patch);
+  }
+  closeHeadless();
   return {
     ok: Boolean(probe.ok),
-    saved: true,
+    saved: Boolean(probe.ok),
     probe,
     error: probe.ok ? '' : `token 取到了，但验证没过（err_code=${probe.errCode || probe.reason}）`,
     ...kugouSnapshot(cfg),
@@ -530,6 +599,9 @@ export async function kugouSearch(keyword, opts = {}) {
     singer: (x.Singers || []).map((s) => strip(s.name)).filter(Boolean).join(' / '),
     album: strip(x.AlbumName),
     albumId: String(x.AlbumID || ''),
+    // 酷狗没有独立的 live 布尔字段；OriOtherName / Suffix 会给出 "(Live)" 这类版本备注。
+    otherName: strip(x.OriOtherName),
+    suffix: strip(x.Suffix),
     duration: Number(x.Duration) || 0,
     hash: String(x.FileHash || ''),
     sqHash: String(x.SQFileHash || ''),

@@ -9,7 +9,7 @@
  * 合计封顶 300；某榜不够配额时从别的榜续进来补满 —— bge-m3 实测 47ms/条，300 条约 14 秒。
  *
  * 榜单本身一天更新几次，取一次缓存 6 小时就够，别每个面板刷新都去 spawn 一个进程。
- * 取数走 `py/chart.js`（在客户端页面里同源 fetch，不用签名、不用抠 cookie）。
+ * 取数走 `py/chart.js`（直接请求 music.163.com 的公开榜单接口，不依赖客户端）。
  */
 import { cachePath } from './store.js';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
@@ -82,14 +82,13 @@ export function peekChartAny(ids, source = 'netease') {
  * 外壳（spawn / 40 秒 / 末行 JSON / 失败留现场）都在 proc.js 的 `netease.chart` 里；
  * 这里只管「参数怎么拼、失败怎么回话」。
  */
-async function runChart(cdpPort, ids) {
+async function runChart(ids) {
   const payload = payloadOf({
-    cdpPort: Number(cdpPort) || 9229,
     ids,
     take: FETCH_TAKE,
   });
   const msg = msgOf('chart');
-  const r = await runProc('chart', { payload, cdpPort });
+  const r = await runProc('chart', { payload });
   if (r.spawnError) return { ok: false, error: `${msg.spawn}：${r.spawnError}` };
   if (r.timedOut) return { ok: false, error: msg.timeout };
   const j = parseLastJson(r.out);
@@ -228,7 +227,7 @@ export async function ensureChart(cfg, { force = false } = {}) {
     if (bad && !bad.ok && matchesIds(bad, ids) && Date.now() - (bad.at || 0) < FAIL_TTL_MS) return bad;
   }
   if (inflight) return inflight;
-  inflight = runChart(cfg && cfg.cdpPort, ids)
+  inflight = runChart(ids)
     .then((r) => {
       // 这一轮没取到，但手里有同一批榜的旧缓存 → 用旧的，别把候选池清空
       if (!r.ok) {

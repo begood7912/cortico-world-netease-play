@@ -4,4 +4,5 @@ py/__pycache__/
 py/*.log
 py/.pidcache.json
 py/_probe_*
+native/
 *.tgz

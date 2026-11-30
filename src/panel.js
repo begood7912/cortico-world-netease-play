@@ -12,6 +12,9 @@
 import { readLedger, playSongs } from './python.js';
 import { logPath } from './store.js';
 import { playSong, logPlay } from './play.js';
+import { playOnBackend } from './playerplay.js';
+import { setKugouQueue, clearKugouQueue } from './kgqueue.js';
+import { artistMatches, artistParts, UNKNOWN } from './artists.js';
 import { nameById } from './playlists.js';
 // 0.17.52（B3）：当前曲目走 track.js（CDP 优先，PowerShell 只兜底）
 import { currentTrack } from './track.js';
@@ -56,6 +59,133 @@ import { applyPick } from './recoPick.js';
 import { remember, resolveMany, cachedId } from './songid.js';
 
 
+/**
+ * 点歌手名 → 已记录曲目。
+ * 用全量 rankSnapshot（临时把歌曲上限拉高），再按歌手精确过滤；
+ * 不能只过滤快照里的前 100 首，否则小众歌手会被截断，数字看着就不对。
+ */
+async function rankArtistTracks(artistName) {
+  const raw = String(artistName || '').trim();
+  if (!raw) return { ok: false, error: '没给歌手', artist: '', count: 0, tracks: [] };
+  const unknown = raw === UNKNOWN;
+  const snap = await rankSnapshot({ rankTracks: 100000, rankArtists: 1 });
+  const byKey = new Map();
+  const keyOfSong = (s) => `${String(s.title || '').trim()}|${String(s.artist || '').trim()}`.toLowerCase();
+  for (const s of [...(snap.tracks || []), ...(snap.tracksByListen || [])]) {
+    const k = keyOfSong(s);
+    const old = byKey.get(k);
+    byKey.set(k, old ? { ...old, ...s } : { ...s });
+  }
+  const tracks = [...byKey.values()]
+    // 0.2.39：`陈奕迅/王菲` 点陈奕迅或王菲都能命中；完整串也照样能点。
+    .filter((s) => (unknown ? !String(s.artist || '').trim() : artistMatches(s.artist, raw)))
+    .sort((a, b) => (b.listens || 0) - (a.listens || 0)
+      || (b.count || 0) - (a.count || 0)
+      || String(b.lastListenAt || b.lastAt || '').localeCompare(String(a.lastListenAt || a.lastAt || '')))
+    .map((s, i) => ({ ...s, artists: artistParts(s.artist), rank: i + 1 }));
+  return {
+    ok: true,
+    artist: unknown ? UNKNOWN : raw,
+    count: tracks.length,
+    tracks,
+    totalRequests: tracks.reduce((n, s) => n + (Number(s.count) || 0), 0),
+    totalListens: tracks.reduce((n, s) => n + (Number(s.listens) || 0), 0),
+    totalListenSec: tracks.reduce((n, s) => n + (Number(s.listenSec) || 0), 0),
+  };
+}
+
+/** 榜单里这条记录算哪个音源；和前端 sourceOf 同一套判断。 */
+function sourceOfTrack(s) {
+  if (s && s.source) return String(s.source);
+  const cs = [...new Set((s && s.clients) || [])];
+  const kg = cs.some((c) => /kugou/i.test(c));
+  const ne = cs.some((c) => /netease/i.test(c));
+  if (kg && !ne) return 'kugou';
+  if (ne) return 'netease';
+  if (kg) return 'kugou';
+  return '';
+}
+
+/**
+ * 「播放全部」：按当前展开框这份列表（听歌次数降序）入队。
+ *   · MPV：第一首 play，其余 enqueue；
+ *   · 酷狗客户端：第一首交给酷狗，其余放进插件内存队列，下一首时接上；
+ *   · 网易云客户端：走 playSongs 批量加歌单并从第一首连播。
+ */
+async function rankArtistPlayAll(cfg, artistName) {
+  const r = await rankArtistTracks(artistName);
+  if (!r.ok) return r;
+  const tracks = Array.isArray(r.tracks) ? r.tracks : [];
+  if (!tracks.length) return { ok: false, error: '这个歌手还没有记录歌曲', count: 0 };
+  const needs = playerNeeds(cfg);
+  const songs = tracks.map((t) => ({
+    name: t.title,
+    title: t.title,
+    artist: t.artist,
+    id: t.songId || t.id || '',
+    songId: t.songId || t.id || '',
+    hash: t.hash || '',
+    albumId: t.albumId || '',
+    mixSongId: t.mixSongId || '',
+    source: sourceOfTrack(t),
+  }));
+
+  if (needs.id === 'mpv-kugou' || needs.id === 'mpv-netease') {
+    clearKugouQueue();
+    const first = await playOnBackend(cfg, songs[0], 'user', needs.id, { enqueue: false });
+    if (!first || first.ok === false) {
+      return { ok: false, error: (first && (first.message || first.reason)) || '第一首没放成', count: tracks.length };
+    }
+    const rest = [];
+    for (const song of songs.slice(1)) {
+      const one = await playOnBackend(cfg, song, 'user', needs.id, { enqueue: true });
+      rest.push(one);
+    }
+    const failed = rest.filter((x) => !x || x.ok === false).length;
+    return {
+      ok: true,
+      count: tracks.length,
+      queued: songs.length - 1,
+      failed,
+      message: failed
+        ? `正在播放第 1 首，后面 ${songs.length - 1 - failed} 首已入队，${failed} 首没入成`
+        : `正在播放第 1 首，后面 ${songs.length - 1} 首已入队`,
+    };
+  }
+
+  if (needs.id === 'kugou-client') {
+    clearKugouQueue();
+    const first = await playOnBackend(cfg, songs[0], 'user', needs.id);
+    if (!first || first.ok === false) {
+      return { ok: false, error: (first && (first.message || first.reason)) || '第一首没放成', count: tracks.length };
+    }
+    const queued = setKugouQueue(songs.slice(1), 'user');
+    return {
+      ok: true,
+      count: tracks.length,
+      queued,
+      message: `正在播放第 1 首，后面 ${queued} 首已排进队列`,
+    };
+  }
+
+  // 网易云客户端：走它自己的「加进歌单 + 从第一首连播」。
+  const out = await playSongs({
+    playlist: (cfg && cfg.playlist) || '',
+    songs: songs.map((s) => ({ name: s.name, artist: s.artist, id: s.id })),
+    auto: false,
+    dryRun: false,
+    cdpPort: cfg && cfg.cdpPort,
+    favAt: cfg && cfg.favThreshold,
+    autoFav: !(cfg && cfg.autoFav === false),
+    allowRestart: !!(cfg && cfg.allowRestart === true),
+  });
+  const j = out && out.result;
+  if (!j) return { ok: false, error: '播放脚本没给结果', count: tracks.length };
+  if (!j.ok) return { ok: false, error: j.error || '没放成', count: tracks.length };
+  if (!j.played) return { ok: false, error: '加进歌单了，但没放起来', count: tracks.length };
+  return { ok: true, count: tracks.length, queued: tracks.length, message: `正在播放第 1 首，后面 ${tracks.length - 1} 首已加入歌单` };
+}
+
 /** 账本里的时间格式是 "YYYY-MM-DD HH:MM"，浏览器解析不保证，统一转 ISO。 */
 function toIso(savedAt) {
   const raw = String(savedAt || '').trim();
@@ -90,6 +220,7 @@ async function rankSnapshot(limits = { rankTracks: 100, rankArtists: 30 }) {
       client,
       title: String(v.name || '').trim(),
       artist: String(v.artist || '').trim(),
+      artists: artistParts(v.artist),
       count: Number(v.count) || 0,
       lastAt: toIso(v.last),
     };
@@ -140,6 +271,10 @@ async function rankSnapshot(limits = { rankTracks: 100, rankArtists: 30 }) {
     const hit = takeFor(s);
     s.listens = hit ? hit.listens : 0;
     s.listenSec = hit ? hit.sec : 0;
+    // 同一首在两个客户端听过时，各端累计时长分开留（统计用）；
+    // 表里那两列是「歌曲本身时长」，用 durByClient，不用这两个累计秒数。
+    s.byClient = hit ? { ...(hit.byClient || {}) } : {};
+    s.durByClient = hit ? { ...(hit.durByClient || {}) } : {};
     s.lastListenAt = hit ? hit.lastAt : '';
     s.clients = [...new Set([...(s.clients || []), ...((hit && hit.clients) || [])])];
   }
@@ -150,11 +285,14 @@ async function rankSnapshot(limits = { rankTracks: 100, rankArtists: 30 }) {
       songId: String(it.id || cachedId(it.title, it.artist) || ''),
       title: it.title,
       artist: it.artist,
+      artists: artistParts(it.artist),
       count: 0,
       lastAt: '',
       versions: 0,
       listens: it.listens,
       listenSec: it.sec,
+      byClient: { ...(it.byClient || {}) },
+      durByClient: { ...(it.durByClient || {}) },
       lastListenAt: it.lastAt,
       clients: [...new Set(it.clients || [])],
     });
@@ -188,7 +326,7 @@ async function rankSnapshot(limits = { rankTracks: 100, rankArtists: 30 }) {
   const aggArtists = (sortFn) => {
     const byArtist = new Map();
     for (const s of songs) {
-      const name = s.artist || '未知歌手';
+      const name = s.artist || UNKNOWN;
       const cur = byArtist.get(name);
       if (cur) {
         cur.count += s.count;
@@ -197,7 +335,7 @@ async function rankSnapshot(limits = { rankTracks: 100, rankArtists: 30 }) {
         if (s.lastAt > cur.lastAt) cur.lastAt = s.lastAt;
       } else {
         byArtist.set(name, {
-          name, count: s.count, listens: s.listens, lastAt: s.lastAt, tracks: 1,
+          name, artists: artistParts(name), count: s.count, listens: s.listens, lastAt: s.lastAt, tracks: 1,
         });
       }
     }
@@ -278,7 +416,10 @@ async function nowSnapshot(cfg, ctx) {
     const baseTitle = String(now.title || '').trim();
     const ctlArtist = String(ctlNow.artist || '').trim();
     // 只有 currentTrack 也是同一首时才拿它的歌手兜底，别把网易云/上一首的歌手借过来。
-    artist = ctlArtist || (baseTitle === title ? String(now.artist || '').trim() : '');
+    // 0.2.16：MPV 下同名歌很多（《斑马，斑马》就有宋冬野/石岩等版本），标题一样也不能借；
+    // MPV 的歌手由 mpvio 落盘的当前曲目给，读不到就留空，绝不再从 SMTC 凑。
+    const smtcArtist = needsNow.backend === 'mpv' ? '' : (baseTitle === title ? String(now.artist || '').trim() : '');
+    artist = ctlArtist || smtcArtist;
     playing = ctlNow.playing === true;
   }
 
@@ -791,7 +932,13 @@ const playTrack = async (c, a, fromPanel) => {
     // 只决定这一轮播报垫什么；自动接力挑哪一路看设置里的 chainSource。
     // 0.17.43（A1）：这里仍要先立一轮 —— 快/慢路径 1.4~10 秒里播放条还是上一首，
     // 不先挂 pending 的话闸门会把它判成「他切歌了」。但**失败要回滚**（见下面）。
-    markOrigin(origin, a && (a.title || a.name) ? { name: a.title || a.name, artist: a.artist || '' } : null, a && a.source);
+    markOrigin(origin, a && (a.title || a.name)
+      ? {
+        name: a.title || a.name, artist: a.artist || '',
+        id: a.songId || a.id || '', hash: a.hash || '',
+        albumId: a.albumId || '', mixSongId: a.mixSongId || '',
+      }
+      : null, a && a.source);
     // 0.17.43（A8）：面板点歌也是用户动作
     markUserAction('play', String((a && (a.title || a.name)) || '').slice(0, 80));
   } catch { /* 标记失败就当 user-ask，宁可不接也不乱接 */ }
@@ -837,6 +984,10 @@ export async function panelInvoke(cfg, panel, method, args, ctx, worldIn) {
     }
     // 榜单上点歌名就播那一首 —— 实现见 playTrack()，跟「此刻」页的推荐卡是同一套。
     if (method === 'play') return playTrack(c, a, panel);
+    // 点歌手名 → 这个歌手已经记录过的全部曲目与数量。
+    if (method === 'artist') return rankArtistTracks(a.artist);
+    // 展开框旁边「播放全部」：按当前列表顺序整批入队。
+    if (method === 'artistPlayAll') return rankArtistPlayAll(c, a.artist);
     return { error: `rank 没有 ${method} 这个方法` };
   }
 
@@ -872,7 +1023,18 @@ export async function panelInvoke(cfg, panel, method, args, ctx, worldIn) {
       }
       return r;
     }
-    if (method === 'playerCharts') return playerSetCharts(ctx, c, a);
+    if (method === 'playerCharts') {
+      const r = playerSetCharts(ctx, c, a);
+      if (r && r.ok) {
+        /* 0.2.2（用户口径）：改了榜就当场作废旧候选，不能等 3 小时。
+           推荐缓存和天气池都作废；当前哪一路在用就立刻重算。 */
+        invalidateRecommend();
+        resetWxReco(c);
+        if (isWeatherActive(c)) void refreshWxReco(c, { explicit: true }).catch(() => { /* 失败落 state.error */ });
+        else if (isHistoryActive(c)) void generateRecommend(c).catch(() => { /* 失败落到负缓存 */ });
+      }
+      return r;
+    }
     if (method === 'set') return settingsSet(ctx, c, a);
     if (method === 'weatherNow') return weatherNow(c, { force: a.force === true });
     /* 0.17.43（D2，用户口径）：「天气面板只看缓存，另给一个刷新按钮，点了才去抓远端，
@@ -961,7 +1123,11 @@ export async function panelInvoke(cfg, panel, method, args, ctx, worldIn) {
       try { const nw = await currentTrack(); playing = String((nw && nw.playing && nw.title) || ''); } catch { playing = ''; }
       const s = await nextWxSong(c, { exclude: playing ? [playing] : [] });
       if (!s) return { ok: false, error: '这一轮没有可播的下一首' };
-      const rr = await playTrack(c, { title: s.name, artist: s.artist, songId: s.id, source: 'wx' }, panel);
+      const rr = await playTrack(c, {
+        title: s.name, artist: s.artist, songId: s.id,
+        hash: s.hash, albumId: s.albumId, mixSongId: s.mixSongId,
+        source: 'wx',
+      }, panel);
       // 0.1.20：点了没放出来 → 这次投递撤回去，这句/这首留着重试（不再「没放成还少一首」）
       if (!rr || rr.ok === false) {
         const back = undoWxPick(c, { name: s.name, artist: s.artist });
@@ -981,7 +1147,11 @@ export async function panelInvoke(cfg, panel, method, args, ctx, worldIn) {
         exclude: playing ? [playing] : [],
       });
       if (!s) return { ok: false, error: '这一句没有可选的歌了' };
-      const rr = await playTrack(c, { title: s.name, artist: s.artist, songId: s.id, source: 'wx' }, panel);
+      const rr = await playTrack(c, {
+        title: s.name, artist: s.artist, songId: s.id,
+        hash: s.hash, albumId: s.albumId, mixSongId: s.mixSongId,
+        source: 'wx',
+      }, panel);
       if (!rr || rr.ok === false) {
         const back = undoWxPick(c, { name: s.name, artist: s.artist });
         return { ...(rr || { ok: false, error: '没放出来' }), undone: back };

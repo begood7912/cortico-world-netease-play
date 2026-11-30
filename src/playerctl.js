@@ -11,14 +11,255 @@
  *   · MPV 全都是我们自己的，进度、拖动、队列都有。
  */
 import { join } from 'node:path';
+import { appendFileSync } from 'node:fs';
 import { runProc, parseLastJson, PY_DIR, POWERSHELL } from './proc.js';
 import { playerNeeds, playerMeta, playerCaps } from './playerpanel.js';
 import * as mpvio from './mpvio.js';
 // 0.1.39（测试3）：酷狗「下一首」先消耗插件小队列，队列空了才交给酷狗自己
 import { playOnBackend } from './playerplay.js';
 import { takeKugouQueue } from './kgqueue.js';
+import { neteaseResolve, kugouResolve } from './playlink.js';
+import { getTrack, ensureTrack } from './trackdb.js';
+import { state, ensureDir } from './store.js';
 
 const str = (v) => String(v == null ? '' : v).trim();
+
+/* 0.2.24：MPV 标签优先；标签和队列冲突时，按标签的歌名+歌手反查 ID，绝不直接借队列 ID。
+   反查失败也不拿队列 ID 凑数 —— 宁可空着，也不再出现「Track5 挂着《大小孩》的 hash」。
+   缓存正结果 24 小时、负结果 5 分钟，避免面板每 3 秒重复搜。 */
+const IDENT_OK_MS = 24 * 60 * 60 * 1000;
+const IDENT_FAIL_MS = 5 * 60 * 1000;
+const identCache = new Map();
+const identPending = new Map();
+const looseName = (v) => str(v).toLowerCase().replace(/[\s/、,，.·_-]/g, '');
+const artistParts = (v) => str(v).toLowerCase().split(/[/、,，&]+/).map(looseName).filter(Boolean);
+/** 0.2.33：歌手按分隔符拆开比；只要求队列里的歌手都能在官方里找到，允许官方多列。 */
+const sameArtist = (a, b) => {
+  const A = artistParts(a);
+  const B = artistParts(b);
+  if (!A.length || !B.length) return false;
+  return A.every((x) => B.some((y) => x === y || x.includes(y) || y.includes(x)));
+};
+
+/* 0.2.33：官方和本地曲库对不上时记一条错误流水 —— 单独文件，绝不污染主曲库。 */
+const IDENTITY_ERR_FILE = state('identity-errors.jsonl');
+const identErrSeen = new Set();
+function logIdentityError(obj) {
+  const key = [
+    obj.source, obj.id, obj.hash, obj.mpvTitle, obj.mpvArtist,
+    obj.queueTitle, obj.queueArtist, obj.officialTitle, obj.officialArtist,
+    (obj.mismatch || []).join(','),
+  ].join('|');
+  if (identErrSeen.has(key)) return;
+  if (identErrSeen.size > 500) identErrSeen.clear();
+  identErrSeen.add(key);
+  try {
+    ensureDir(state(''));
+    appendFileSync(IDENTITY_ERR_FILE, `${JSON.stringify({ at: new Date().toISOString(), ...obj })}\n`, 'utf8');
+  } catch { /* 记错误不能影响播放/面板 */ }
+}
+
+/** 先读缓存；没有就起一次后台反查，本次先返回 known:false，绝不让面板卡在网络上。
+ *  下一次 tick（3 秒后）就能拿到结果。 */
+function identityFor(title, artist, source, timeoutMs = 6000) {
+  const t = str(title);
+  const a = str(artist);
+  const src = str(source);
+  if (!t || !a || !src) return { known: true, val: null };
+  const key = `${src}|${t}|${a}`;
+  const hit = identCache.get(key);
+  if (hit && Date.now() - hit.at < (hit.val ? IDENT_OK_MS : IDENT_FAIL_MS)) {
+    return { known: true, val: hit.val };
+  }
+  if (identPending.has(key)) return { known: false, val: null };
+  const p = (async () => {
+    try {
+      if (src === 'kugou') {
+        const r = await kugouResolve(t, a);
+        if (r && r.ok) {
+          return {
+            id: str(r.mixSongId),
+            hash: str(r.hash).toUpperCase(),
+            title: str(r.name) || t,
+            artist: str(r.artist) || a,
+          };
+        }
+        return null;
+      }
+      if (src === 'netease') {
+        const r = await neteaseResolve({ name: t, artist: a }, timeoutMs);
+        if (r && r.ok) {
+          return {
+            id: str(r.id),
+            hash: '',
+            title: str(r.name) || t,
+            artist: str(r.artist) || a,
+          };
+        }
+        return null;
+      }
+    } catch {
+      return null;
+    }
+    return null;
+  })().catch(() => null);
+  identPending.set(key, p);
+  p.then((val) => {
+    identPending.delete(key);
+    identCache.set(key, { at: Date.now(), val });
+  });
+  return { known: false, val: null };
+}
+
+/** 0.2.29：MPV metadata 先定「歌名/歌手」，ID 只做账本和补齐，不能反盖 MPV 的标题。
+ *  - 标签同时有歌名+歌手：两样都绝对信 MPV；ID 用队列/曲库/反查核对，但不改标题和歌手。
+ *  - 只有歌名：先按 MPV 歌名显示；用队列 hash/ID 查曲库（没有才查官方）补歌手；
+ *    再核歌手、时长（按秒取整，允许 ±1 秒），最后回判歌名 —— 三项都对才用官方歌名反盖，
+ *    有任何一项不对就保留 MPV 当前歌名，并单独记一条 identity-errors。
+ *  - 只有歌手：歌手信 MPV；歌名按队列 ID 查曲库/官方更正。
+ *  - 标签全缺：整条用队列，ID 也来自同一条。
+ *  - 返回 titleFromMpv / artistFromMpv，采集器据此决定哪些字段能落库、哪些不能反盖。
+ */
+export async function mpvIdentity(md, cur, fallbackSource, cfg, mpvDurSec = 0) {
+  const mdTitle = str(md && md.title);
+  const mdArtist = str(md && md.artist);
+  const qTitle = str(cur && cur.title);
+  const qArtist = str(cur && cur.artist);
+  const qId = str(cur && cur.id);
+  const qHash = str(cur && cur.hash);
+  const qAlbumId = str(cur && cur.albumId);
+  const source = str(cur && cur.source) || str(fallbackSource);
+  const sameTitle = (a, b) => !!a && !!b && looseName(a) === looseName(b);
+
+  /* 分支一：MPV 同时有歌名 + 歌手 —— 标题、歌手都以 MPV 为准。
+     ID/hash 只用于对账/落库：按队列 hash/ID 查曲库（没有才查官方）补齐；
+     不再要求队列标题和 MPV 标题完全一致，但绝不拿官方标题反盖 MPV。 */
+  if (mdTitle && mdArtist) {
+    let id = '';
+    let hash = '';
+    // 0.2.33：标题/歌手仍以 MPV 为准，但 ID/hash 和曲库记录要按 hash 补齐；
+    // 不再要求队列标题和 MPV 标题完全一致（英文歌差一个 (Explicit) 也要能入库）。
+    const known = getTrack(source, { id: qId, hash: qHash });
+    if (known) {
+      id = str(known.id) || qId || qHash;
+      hash = str(known.hash) || qHash;
+    }
+    if (!id && (qId || qHash)) {
+      const verified = await ensureTrack(cfg, {
+        source, id: qId, hash: qHash, albumId: qAlbumId,
+        title: qTitle, artist: qArtist, timeoutMs: 3000,
+      });
+      if (verified) {
+        id = str(verified.id) || qId || qHash;
+        hash = str(verified.hash) || qHash;
+      }
+    }
+    if (!id) {
+      const got = identityFor(mdTitle, mdArtist, source);
+      const hit = got.known ? got.val : null;
+      if (hit) {
+        id = str(hit.id) || str(hit.hash);
+        hash = str(hit.hash);
+      }
+    }
+    return { title: mdTitle, artist: mdArtist, id, hash, source, titleFromMpv: true, artistFromMpv: true };
+  }
+
+  /* 分支二：MPV 只有歌名 —— 标题先按 MPV 显示；先查曲库/官方补歌手，
+     再核歌手、时长，最后回判歌名。只有三项都对得上，才允许用官方歌名反盖。
+     0.2.33（用户口径）：曲库优先；曲库没有才查官方，查到写回曲库。
+     标题不同不再阻止按 hash/ID 查库 —— 否则 yongye1_2 永远查不到歌手，也永远纠正不了。 */
+  if (mdTitle) {
+    let artist = '';
+    let id = '';
+    let hash = '';
+    let officialTitle = '';
+    let officialDurMs = 0;
+    let db = getTrack(source, { id: qId, hash: qHash });
+    if (!db && (qId || qHash)) {
+      // 曲库没有就查官方；queueTitle 只当提示，标题不一致也照样按 hash/ID 查。
+      db = await ensureTrack(cfg, {
+        source, id: qId, hash: qHash, albumId: qAlbumId,
+        title: qTitle, artist: qArtist, timeoutMs: 3000,
+      });
+    }
+    if (db) {
+      officialTitle = str(db.title);
+      officialDurMs = Number(db.durationMs) || 0;
+      artist = str(db.artist);
+      id = str(db.id) || qId || qHash;
+      hash = str(db.hash) || qHash;
+    }
+    // 曲库/官方没给歌手时，队列歌手兜底。
+    if (!artist) artist = qArtist;
+
+    /* 0.2.33 核对：歌手、时长（官方只精确到秒，按秒取整，允许 ±1 秒边界）。
+       任何一项对不上，就不改 MPV 当前歌名，只记错误流水。 */
+    const artistBad = !!(artist && qArtist && !sameArtist(artist, qArtist));
+    const officialSec = officialDurMs > 0 ? Math.round(officialDurMs / 1000) : 0;
+    const mpvSec = Number(mpvDurSec) > 0 ? Math.round(Number(mpvDurSec)) : 0;
+    const durBad = !!(officialSec && mpvSec && Math.abs(officialSec - mpvSec) > 1);
+    const titleBad = !!(officialTitle && !sameTitle(officialTitle, mdTitle));
+
+    if (db && titleBad && !artistBad && !durBad) {
+      // ID/hash、歌手、时长都对，只是 MPV 标题不对 → 用曲库/官方歌名。
+      return {
+        title: officialTitle, artist, id, hash, source,
+        titleFromMpv: false, artistFromMpv: false,
+      };
+    }
+    if (db && (artistBad || durBad)) {
+      logIdentityError({
+        source, id, hash,
+        mpvTitle: mdTitle, mpvArtist: mdArtist,
+        queueTitle: qTitle, queueArtist: qArtist,
+        officialTitle, officialArtist: str(db.artist),
+        mpvDurationSec: mpvSec, officialDurationSec: officialSec,
+        mismatch: [artistBad ? 'artist' : '', durBad ? 'duration' : ''].filter(Boolean),
+      });
+    }
+    return { title: mdTitle, artist, id, hash, source, titleFromMpv: true, artistFromMpv: false };
+  }
+
+  /* 分支三：MPV 只有歌手 —— 歌手信 MPV，歌名按队列 ID 从曲库/官方更正。 */
+  if (mdArtist) {
+    let title = '';
+    let id = '';
+    let hash = '';
+    const known = getTrack(source, { id: qId, hash: qHash });
+    if (known && str(known.title)) {
+      title = str(known.title);
+      id = str(known.id) || qId || qHash;
+      hash = str(known.hash) || qHash;
+    }
+    if (!title && (qId || qHash)) {
+      const verified = await ensureTrack(cfg, {
+        source, id: qId, hash: qHash, albumId: qAlbumId,
+        title: qTitle, artist: mdArtist, timeoutMs: 3000,
+      });
+      if (verified && str(verified.title)) {
+        title = str(verified.title);
+        id = str(verified.id) || qId || qHash;
+        hash = str(verified.hash) || qHash;
+      }
+    }
+    if (!title && qTitle) {
+      const got = identityFor(qTitle, mdArtist, source);
+      const hit = got.known ? got.val : null;
+      if (hit && str(hit.title)) {
+        title = str(hit.title);
+        id = str(hit.id) || str(hit.hash);
+        hash = str(hit.hash);
+      }
+    }
+    return { title: title || qTitle, artist: mdArtist, id, hash, source, titleFromMpv: false, artistFromMpv: true };
+  }
+
+  return {
+    title: qTitle, artist: qArtist, id: qId || qHash, hash: qHash, source,
+    titleFromMpv: false, artistFromMpv: false,
+  };
+}
 
 /* 「这首是从哪认出来的」—— 用户要能一眼看到识别来源，不能只写个播放器名字。
    via 是给人看的中文短句，detected 是给代码/日志看的标记。 */
@@ -91,8 +332,11 @@ export async function ctlState(cfg, nowIn) {
     caps,
     playing: false,
     title: '', artist: '',
+    trackId: '', trackHash: '', trackSource: '',
+    trackTitleFromMpv: false, trackArtistFromMpv: false,
     posSec: null, durSec: null,
     volume: null, muted: false,
+    mode: 'off', queue: [], queueIndex: -1,
     detected: '',
     via: '',
     viaEn: '',
@@ -102,7 +346,21 @@ export async function ctlState(cfg, nowIn) {
   if (needs.backend === 'mpv') {
     const s = await mpvio.status();
     if (!s) return { ...base, detected: 'mpv', via: VIA.mpv, viaEn: VIA_EN.mpv, error: mpvio.mpvExists() ? 'MPV 没在跑' : '本机还没有 mpv' };
-    const cur = mpvio.current();
+    const cur = mpvio.current(s.playlistPos);
+    const q = mpvio.queueSnapshot(s.playlistPos);
+    const md = (s.metadata && typeof s.metadata === 'object') ? s.metadata : {};
+    /* 0.2.29：MPV 的标签先定歌名/歌手。
+       MPV 有歌名 → 标题绝对以 MPV 为准；有歌手 → 歌手也以 MPV 为准。
+       队列/曲库/官方只补 ID 和缺的那一项，不能反盖 MPV 已经给出的字段。 */
+    const ident = await mpvIdentity(md, cur, needs.source, cfg, s.duration);
+    // 播放列表里当前这一行也按同一条身份结果显示；其它行没有 MPV 标签，保留队列原值。
+    const shownTitle = ident.title || s.title || '';
+    const shownArtist = ident.artist;
+    const queueNow = q.queue.map((it, i) => (
+      i === q.index
+        ? { ...it, title: shownTitle || it.title, artist: shownArtist || it.artist }
+        : it
+    ));
     return {
       ...base,
       ok: true,
@@ -110,11 +368,19 @@ export async function ctlState(cfg, nowIn) {
       via: VIA.mpv,
       viaEn: VIA_EN.mpv,
       playing: s.playing,
-      title: s.title || (cur && cur.title) || '',
-      artist: (cur && cur.artist) || '',
+      title: shownTitle,
+      artist: shownArtist,
+      trackId: ident.id,
+      trackHash: ident.hash,
+      trackSource: ident.source,
+      trackTitleFromMpv: ident.titleFromMpv === true,
+      trackArtistFromMpv: ident.artistFromMpv === true,
       posSec: caps.progress ? s.timePos : null,
       durSec: caps.progress ? s.duration : null,
       volume: Math.round(s.volume || 0),
+      mode: s.mode || 'off',
+      queue: queueNow,
+      queueIndex: q.index,
     };
   }
 
@@ -190,6 +456,9 @@ export async function ctlActual(cfg, nowIn) {
       case 'prev': return mpvio.prev();
       case 'volume': return mpvio.setVolume(a.volume);
       case 'seek': return mpvio.seekTo(a.sec);
+      case 'mode': return mpvio.setMode(a.mode || a.value);
+      case 'jump': return mpvio.jumpToIndex(a.index);
+      case 'remove': return mpvio.removeAt(a.index);
       case 'stop': return mpvio.stop();
       default: return { ok: false, error: `MPV 不知道怎么执行「${act}」` };
     }

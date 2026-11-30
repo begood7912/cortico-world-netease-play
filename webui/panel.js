@@ -52,6 +52,11 @@ export default {
         let last = null;
         let draw = () => {};
         let busyPlay = false;
+        let activeArtist = '';
+        /** 0.2.40：行内歌手框的锚点；openWrap 记住被拉高的榜单外层。 */
+        let openWrap = null;
+        let openWrapMax = '';
+        let detailAnchor = null;
         /** 0.16.63：起播途中被点掉的那一下，排队等这一趟结束再补。 */
         let pendingPlay = null;
 
@@ -79,17 +84,16 @@ export default {
         const bar = ui.rowbar();
         bar.append(tabs.el, metrics.el);
 
-        const podiumHost = ui.h('div');
-
         // 四张表：歌曲×2 / 歌手×2。列头不同只能建两份。
         const tSongReq = ui.table({
           head: zh ? ['#', '歌曲', '歌手', '点歌', '最近'] : ['#', 'Song', 'Artist', 'Requests', 'Last'],
           maxHeight: '38vh',
         });
         const tSongListen = ui.table({
-          head: zh ? ['#', '歌曲', '歌手', '听歌', '时长'] : ['#', 'Song', 'Artist', 'Listens', 'Time'],
+          head: zh ? ['#', '歌曲', '歌手', '网易云', '酷狗', '总时长', '听歌次数'] : ['#', 'Song', 'Artist', 'NetEase', 'Kugou', 'Total', 'Listens'],
           maxHeight: '38vh',
         });
+        tSongListen.el.classList.add('np-rank-listen');
         const tArtistReq = ui.table({
           head: zh ? ['#', '歌手', '点歌', '曲目', '最近'] : ['#', 'Artist', 'Requests', 'Tracks', 'Last'],
           maxHeight: '30vh',
@@ -99,11 +103,130 @@ export default {
           maxHeight: '30vh',
         });
 
+        /** 点歌手后，在下面单独列出这个歌手已经记录过的所有歌。 */
+        const nodeOf = (x) => (x && x.el ? x.el : x);
+        const artistSection = ui.section(
+          zh ? '歌手记录' : 'Artist history',
+          zh ? '点歌名直接播放；再点同一个歌手收起。' : 'Click a title to play; click the same artist again to close.',
+        );
+        // 0.2.39：这个框和上面的榜单不同色，括号也单独上色。
+        nodeOf(artistSection).classList.add('np-artist-box');
+        const artistNote = ui.msgline('');
+        artistNote.classList.add('np-artist-note');
+        let artistTracks = [];
+        let artistPlayAllBusy = false;
+        const artistPlayAll = ui.button(zh ? '播放全部' : 'Play all', {
+          variant: 'primary',
+          size: 'sm',
+          onClick: () => void playAllArtist(),
+        });
+        artistPlayAll.disabled = true;
+        const artistClose = ui.button(zh ? '收起' : 'Close', {
+          variant: 'plain',
+          size: 'sm',
+          onClick: () => closeArtist(),
+        });
+        const artistBar = ui.rowbar();
+        artistBar.append(nodeOf(artistNote), artistPlayAll, nodeOf(artistClose));
+        const artistTable = ui.table({
+          head: zh ? ['#', '歌曲', '歌手', '点歌', '听歌', '总时长', '最近'] : ['#', 'Song', 'Artist', 'Requests', 'Listens', 'Total', 'Last'],
+          // 0.2.40：框内首屏约 5 首歌；数据不截断，超出用鼠标滚轮看全部。
+          maxHeight: '390px',
+        });
+        artistSection.append(artistBar, nodeOf(artistTable));
+        nodeOf(artistSection).hidden = true;
+        // 0.2.40：不再固定挂在四张表下面，改为插到被点歌手那行下面的一行里。
+        const artistDetailTr = document.createElement('tr');
+        artistDetailTr.className = 'np-artist-detail-row';
+        artistDetailTr.hidden = true;
+        const artistDetailTd = document.createElement('td');
+        artistDetailTd.className = 'np-artist-detail-cell';
+        artistDetailTr.append(artistDetailTd);
+        artistDetailTd.append(nodeOf(artistSection));
+
+        /** 独立框的标题：左右括号 + 歌手名，括号和名字都参与配色。 */
+        const paintArtistNote = (name, extra = '') => {
+          const bracketL = document.createElement('span');
+          bracketL.className = 'np-artist-bracket';
+          bracketL.textContent = '（';
+          const nameEl = document.createElement('span');
+          nameEl.className = 'np-artist-name';
+          nameEl.textContent = name || (zh ? '未知歌手' : 'Unknown');
+          const bracketR = document.createElement('span');
+          bracketR.className = 'np-artist-bracket';
+          bracketR.textContent = '）';
+          const meta = document.createElement('span');
+          meta.className = 'np-artist-meta';
+          meta.textContent = extra ? ` · ${extra}` : '';
+          artistNote.replaceChildren(bracketL, nameEl, bracketR, meta);
+        };
+
+        const closeArtist = () => {
+          activeArtist = '';
+          artistTracks = [];
+          artistPlayAll.disabled = true;
+          nodeOf(artistSection).hidden = true;
+          artistDetailTr.hidden = true;
+          artistDetailTr.remove();
+          if (openWrap) {
+            openWrap.style.maxHeight = openWrapMax || '';
+            openWrap = null;
+            openWrapMax = '';
+          }
+          detailAnchor = null;
+          artistTable.clear();
+        };
+
+        /** 把详情行插到被点那一行下面；外层表格临时不再被固定高度截断。 */
+        const placeArtistDetail = (row) => {
+          if (!row) return false;
+          const table = row.closest('table');
+          const wrap = row.closest('.tablewrap') || (table && table.parentElement);
+          const cols = (table && table.tHead && table.tHead.rows && table.tHead.rows[0]
+            && table.tHead.rows[0].cells.length) || 4;
+          if (openWrap && openWrap !== wrap) {
+            openWrap.style.maxHeight = openWrapMax || '';
+            openWrap = null;
+            openWrapMax = '';
+          }
+          if (wrap && !openWrap) {
+            openWrap = wrap;
+            openWrapMax = wrap.style.maxHeight || '';
+            wrap.style.maxHeight = 'none';
+          }
+          artistDetailTd.colSpan = cols;
+          row.after(artistDetailTr);
+          artistDetailTr.hidden = false;
+          nodeOf(artistSection).hidden = false;
+          detailAnchor = row;
+          return true;
+        };
+
+        /** 榜单每 5 秒重画一次：按 data-artists 找回原来那一行，重新挂上。 */
+        const reattachArtistDetail = () => {
+          if (!activeArtist) return;
+          const tables = [tSongReq, tSongListen, tArtistReq, tArtistListen];
+          let row = null;
+          for (const t of tables) {
+            if (!t || t.el.hidden) continue;
+            for (const r of [...(t.body.children || [])]) {
+              const names = String((r.dataset && r.dataset.artists) || '').split('|');
+              if (names.includes(activeArtist)) { row = r; break; }
+            }
+            if (row) break;
+          }
+          if (!row) {
+            closeArtist();
+            return;
+          }
+          placeArtistDetail(row);
+        };
+
         const section = ui.section(
           zh ? '榜单' : 'Ranking',
-          zh ? '点歌名就放那一首；前三名单独展示，第 4 名起进表格' : 'Click a title to play it. Top 3 highlighted.',
+          zh ? '点歌名就放那一首' : 'Click a title to play it.',
         );
-        section.append(podiumHost, tSongReq.el, tSongListen.el, tArtistReq.el, tArtistListen.el);
+        section.append(tSongReq.el, tSongListen.el, tArtistReq.el, tArtistListen.el);
 
         ctx.root.append(statsHost, bar, section, note);
 
@@ -114,16 +237,24 @@ export default {
 
         const dur = (sec) => {
           const n = Math.max(0, Math.round(Number(sec) || 0));
-          if (n < 60) return `${n} ${zh ? '秒' : 's'}`;
           const h = Math.floor(n / 3600);
           const m = Math.floor((n % 3600) / 60);
-          if (!h) return `${m} ${zh ? '分' : 'm'}`;
-          return `${h} ${zh ? '小时' : 'h'} ${m} ${zh ? '分' : 'm'}`;
+          const s = n % 60;
+          /* 0.2.32（用户口径）：时间要带秒，不能只显示分钟。 */
+          if (!h) return `${m} ${zh ? '分' : 'm'} ${s} ${zh ? '秒' : 's'}`;
+          return `${h} ${zh ? '小时' : 'h'} ${m} ${zh ? '分' : 'm'} ${s} ${zh ? '秒' : 's'}`;
         };
 
-        const current = (s) => {
-          if (view === 'tracks') return metric === 'request' ? (s.tracks || []) : (s.tracksByListen || []);
-          return metric === 'request' ? (s.artists || []) : (s.artistsByListen || []);
+        /** 榜单条目带来源：只有酷狗自己的条目才把 songId 当 MixSongID 用。 */
+        const sourceOf = (t) => {
+          if (t && t.source) return String(t.source);
+          const cs = [...new Set((t && t.clients) || [])];
+          const kg = cs.some((c) => /kugou/i.test(c));
+          const ne = cs.some((c) => /netease/i.test(c));
+          if (kg && !ne) return 'kugou';
+          if (ne) return 'netease';
+          if (kg) return 'kugou';
+          return '';
         };
 
         /** 歌名 → 可点的按钮（表格里用）。 */
@@ -137,26 +268,6 @@ export default {
             ? `点播《${item.title}》${item.artist ? ` — ${item.artist}` : ''}（会记一次点歌）`
             : `Play ${item.title}`;
           return btn;
-        };
-
-        /**
-         * 前三名的卡片：整张卡都能点，不指望用户点中那行标题。
-         * 手型光标走内联样式 —— 万一 webUiStyle 没被注入，也还能看出能点。
-         */
-        const clickableCard = (card, item) => {
-          const h3 = card.el.querySelector('h3');
-          card.el.classList.add('np-clickable');
-          card.el.style.cursor = 'pointer';
-          const why = zh
-            ? `点一下播这首《${item.title}》${item.artist ? ` — ${item.artist}` : ''}（会记一次点歌）`
-            : `Play ${item.title}`;
-          card.el.title = why;
-          if (h3) {
-            h3.style.cursor = 'pointer';
-            // 给个看得见的提示，否则没人知道这里能点
-            h3.appendChild(ui.h('span', 'np-play-hint', zh ? '▷ 播放' : '▷ play'));
-          }
-          card.el.addEventListener('click', () => void play(item, card.el));
         };
 
         const play = async (item, target) => {
@@ -179,6 +290,7 @@ export default {
               title: item.title,
               artist: item.artist,
               songId: item.songId || item.id,
+              source: sourceOf(item),
             }]);
             ui.toast(r.message || (r.ok ? (zh ? '已开始播放' : 'Playing') : (zh ? '播放失败' : 'Failed')), r.ok ? 'ok' : 'bad');
             if (r.ok) void tick();
@@ -204,41 +316,132 @@ export default {
         };
         const tagOf = (t) => [...new Set(t && t.clients || [])]
           .map((c) => CLIENT_TAG[c] || c).filter(Boolean).join(' + ');
-        const artistCell = (t) => `${t.artist || '-'}${tagOf(t) ? ` · ${tagOf(t)}` : ''}`;
 
-        const podium = (items, nameOf, descOf, countOf, unit) => {
-          podiumHost.replaceChildren();
-          if (!items.length) {
-            const empty = metric === 'listen'
-              ? (zh ? '还没有听歌记录 —— 采集器要放着歌才会记。' : 'No listening data yet.')
-              : (zh ? '还没有点歌记录。' : 'No request records yet.');
-            podiumHost.append(ui.msgline(empty));
+        /** 点歌手：在被点的那一行下面展开记录；再点同一个收起。 */
+        const showArtist = async (artistName, trigger) => {
+          const want = String(artistName || '').trim() || (zh ? '未知歌手' : 'Unknown');
+          const clickedRow = trigger && typeof trigger.closest === 'function'
+            ? trigger.closest('tr') : null;
+          const fromDetail = !!(clickedRow && artistTable.body
+            && clickedRow.closest('table') === artistTable.body.parentElement);
+          const anchor = (fromDetail ? detailAnchor : clickedRow) || detailAnchor || null;
+          // 0.2.39：同一个歌手再点一次 = 收起；每次重新打开都重新查一次。
+          if (activeArtist === want && !artistDetailTr.hidden) {
+            closeArtist();
             return;
           }
-          const host = ui.statgrid();
-          for (const item of items.slice(0, 3)) {
-            const card = ui.sheet({ title: `#${item.rank} ${nameOf(item)}`, desc: descOf(item) });
-            card.body.append(ui.stat({
-              k: metric === 'request' ? (zh ? '点歌' : 'Requests') : (zh ? '听歌' : 'Listens'),
-              v: countOf(item),
-              unit,
-              accent: item.rank === 1,
-            }));
-            // 只有歌曲卡片能点播（歌手不是单曲）
-            if (view === 'tracks') clickableCard(card, item);
-            host.append(card.el);
+          activeArtist = want;
+          artistTracks = [];
+          artistPlayAll.disabled = true;
+          if (anchor && !placeArtistDetail(anchor)) {
+            nodeOf(artistSection).hidden = true;
           }
-          podiumHost.append(host);
+          paintArtistNote(want, zh ? '读取中…' : 'loading…');
+          artistTable.clear();
+          try {
+            const r = await ctx.invoke('artist', [{ artist: want }]);
+            if (activeArtist !== want) return;
+            if (!r || !r.ok) {
+              paintArtistNote(want, (r && r.error) || (zh ? '读取失败' : 'Failed'));
+              artistTable.clear(zh ? '暂无' : 'None');
+              return;
+            }
+            const count = Number(r.count) || 0;
+            const listens = Number(r.totalListens) || 0;
+            const sec = Number(r.totalListenSec) || 0;
+            const req = Number(r.totalRequests) || 0;
+            artistTracks = Array.isArray(r.tracks) ? r.tracks : [];
+            artistPlayAll.disabled = artistTracks.length === 0;
+            paintArtistNote(r.artist || want,
+              zh
+                ? `已记录 ${count} 首 · 点歌 ${req} 次 · 听歌 ${listens} 次（${dur(sec)}）`
+                : `${count} songs · ${req} requests · ${listens} listens (${dur(sec)})`);
+            fill(artistTable, artistTracks, (t) => [
+              playBtn(t), artistCell(t), t.count || 0, t.listens || 0,
+              dur(t.listenSec), date(t.lastListenAt || t.lastAt),
+            ]);
+          } catch (e) {
+            if (activeArtist === want) {
+              paintArtistNote(want, e instanceof Error ? e.message : String(e));
+              artistTable.clear(zh ? '暂无' : 'None');
+            }
+          }
         };
 
-        const fill = (table, items, cells) => {
-          table.clear(items.length === 0
-            ? (zh ? '暂无' : 'None')
-            : items.length <= 3
-              ? (zh ? '没有更多名次' : 'No more ranks')
-              : (zh ? '前三名已在上方展示' : 'Top 3 shown above'));
-          for (const item of items.slice(3)) {
-            table.addRow([ui.chip(String(item.rank), 'plain'), ...cells(item)]);
+        /** 展开框旁「播放全部」：不另取歌单，按当前这份 artistTracks 的顺序。 */
+        const playAllArtist = async () => {
+          if (artistPlayAllBusy || !activeArtist || !artistTracks.length) return;
+          artistPlayAllBusy = true;
+          artistPlayAll.disabled = true;
+          const oldText = artistPlayAll.textContent;
+          artistPlayAll.textContent = zh ? '起播中…' : 'starting…';
+          try {
+            const r = await ctx.invoke('artistPlayAll', [{ artist: activeArtist }]);
+            ui.toast(
+              (r && (r.message || r.error)) || (r && r.ok ? (zh ? '已开始播放' : 'Playing') : (zh ? '播放失败' : 'Failed')),
+              r && r.ok ? 'ok' : 'bad',
+            );
+            if (r && r.ok) void tick();
+          } catch (e) {
+            ui.toast(e instanceof Error ? e.message : String(e), 'bad');
+          } finally {
+            artistPlayAllBusy = false;
+            artistPlayAll.textContent = oldText;
+            artistPlayAll.disabled = !artistTracks.length;
+          }
+        };
+
+        /** 歌手名做成按钮；多歌手拆成多个按钮，点任意一个都能查到同一首。 */
+        const artistCell = (t, tagged = false) => {
+          const names = Array.isArray(t && t.artists) && t.artists.length
+            ? t.artists
+            : [String((t && t.artist) || '').trim() || (zh ? '未知歌手' : 'Unknown')];
+          const wrap = document.createElement('span');
+          wrap.className = 'np-artist-parts';
+          names.forEach((name, i) => {
+            if (i) {
+              const sep = document.createElement('span');
+              sep.className = 'np-artist-sep';
+              sep.textContent = ' / ';
+              wrap.append(sep);
+            }
+            const btn = ui.button(name, {
+              variant: 'plain',
+              size: 'sm',
+              onClick: () => void showArtist(name, btn),
+            });
+            btn.title = zh ? `查看 ${name} 已记录的歌曲` : `Show recorded songs by ${name}`;
+            wrap.append(btn);
+          });
+          const tag = tagged && tagOf(t);
+          if (tag) {
+            const tail = document.createElement('span');
+            tail.className = 'np-artist-tag';
+            tail.textContent = ` · ${tag}`;
+            wrap.append(tail);
+          }
+          return wrap;
+        };
+
+        /** 网易云 / 酷狗两列是「这首歌在该客户端的歌曲时长」，不是累计听歌时间。 */
+        const clientTrackDur = (t, kind) => {
+          const d = Number((t && t.durByClient && t.durByClient[kind] && t.durByClient[kind].sec) || 0);
+          return d > 0 ? dur(d) : '—';
+        };
+
+        /**
+         * 0.2.27：前三名卡片整块去掉，表格直接从第 1 名开始列。
+         * 点歌名仍走同一套 play()，不再有「前三名单独展示」的空档。
+         */
+        const fill = (table, items, cells, rowOf) => {
+          table.clear(items.length === 0 ? (zh ? '暂无' : 'None') : null);
+          for (const item of items) {
+            const row = table.addRow([ui.chip(String(item.rank), 'plain'), ...cells(item)]);
+            const mark = rowOf ? rowOf(item) : null;
+            if (mark && row.dataset) {
+              if (mark.artist) row.dataset.artist = mark.artist;
+              if (mark.artists) row.dataset.artists = mark.artists;
+            }
           }
         };
 
@@ -276,29 +479,21 @@ export default {
           ]));
 
           showTables();
-          const items = current(s);
+
+          const artistsOf = (x) => (Array.isArray(x && x.artists) && x.artists.length
+            ? x.artists
+            : [String((x && (x.artist || x.name)) || '').trim()])
+            .filter(Boolean).join('|');
 
           if (view === 'tracks') {
-            podium(
-              items,
-              (t) => t.title,
-              (t) => `${t.artist || '-'}${tagOf(t) ? ` · ${tagOf(t)}` : ''} · ${date(metric === 'request' ? t.lastAt : (t.lastListenAt || t.lastAt))}`,
-              (t) => (metric === 'request' ? t.count : t.listens),
-              zh ? '次' : '',
-            );
-            fill(tSongReq, s.tracks || [], (t) => [playBtn(t), artistCell(t), t.count, date(t.lastAt)]);
-            fill(tSongListen, (s.tracksByListen || []), (t) => [playBtn(t), artistCell(t), t.listens, dur(t.listenSec)]);
+            fill(tSongReq, s.tracks || [], (t) => [playBtn(t), artistCell(t, true), t.count, date(t.lastAt)], (t) => ({ artists: artistsOf(t) }));
+            fill(tSongListen, (s.tracksByListen || []), (t) => [playBtn(t), artistCell(t), clientTrackDur(t, 'netease'), clientTrackDur(t, 'kugou'), dur(t.listenSec), t.listens], (t) => ({ artists: artistsOf(t) }));
           } else {
-            podium(
-              items,
-              (a) => a.name,
-              (a) => `${date(a.lastAt)} · ${a.tracks ?? 0} ${zh ? '首' : 'songs'}`,
-              (a) => (metric === 'request' ? a.count : a.listens),
-              zh ? '次' : '',
-            );
-            fill(tArtistReq, s.artists || [], (a) => [a.name, a.count, a.tracks ?? 0, date(a.lastAt)]);
-            fill(tArtistListen, (s.artistsByListen || []), (a) => [a.name, a.listens, a.tracks ?? 0, date(a.lastAt)]);
+            fill(tArtistReq, s.artists || [], (a) => [artistCell({ artist: a.name, artists: a.artists }), a.count, a.tracks ?? 0, date(a.lastAt)], (a) => ({ artists: artistsOf(a) }));
+            fill(tArtistListen, (s.artistsByListen || []), (a) => [artistCell({ artist: a.name, artists: a.artists }), a.listens, a.tracks ?? 0, date(a.lastAt)], (a) => ({ artists: artistsOf(a) }));
           }
+
+          reattachArtistDetail();
 
           if (s.status === 'unavailable') {
             note.classList.add('bad');
@@ -526,6 +721,14 @@ export default {
         const btnPrev = el('button', 'np-ctl-btn', zh ? '上一首' : 'Prev');
         const btnToggle = el('button', 'np-ctl-btn np-ctl-main', zh ? '播放' : 'Play');
         const btnNext = el('button', 'np-ctl-btn', zh ? '下一首' : 'Next');
+        /* 0.2.19：播放列表 + 单枚播放模式按钮，放在「下一首」和「音量」中间。
+           模式按钮只显示当前状态，点一下按 关闭→循环→随机→单曲→关闭 轮转。 */
+        const btnList = el('button', 'np-ctl-btn', zh ? '播放列表' : 'List');
+        const btnMode = el('button', 'np-ctl-btn np-ctl-mode', zh ? '关闭' : 'Off');
+        btnMode.type = 'button';
+        btnMode.title = zh ? '点一下切换：关闭 → 循环 → 随机 → 单曲' : 'Click to cycle: Off → Loop → Shuffle → Single';
+        const queueBox = el('div', 'np-queue');
+        queueBox.hidden = true;
         const volWrap = el('div', 'np-ctl-vol');
         const volLabel = el('span', 'np-ctl-k', zh ? '音量' : 'Vol');
         const vol = doc.createElement('input');
@@ -540,9 +743,9 @@ export default {
         prog.className = 'np-ctl-range np-ctl-progrange';
         const progVal = el('span', 'np-ctl-v', '—');
         progWrap.append(progLabel, prog, progVal);
-        ctl.append(ctlSrc, ctlVia, btnPrev, btnToggle, btnNext, volWrap, progWrap);
+        ctl.append(ctlSrc, ctlVia, btnPrev, btnToggle, btnNext, btnList, btnMode, volWrap, progWrap);
 
-        head.append(eyebrow, line, ctl);
+        head.append(eyebrow, line, ctl, queueBox);
 
         /* ---------------- 三块卡 ---------------- */
         const hearCard = el('section', 'np-card');
@@ -601,6 +804,10 @@ export default {
               title: item.title,
               artist: item.artist,
               songId: item.songId || item.id,
+              // 0.2.14：榜单/候选里自带的酷狗字段，能省一次搜索，也避免付费歌搜错版本。
+              hash: item.hash || '',
+              albumId: item.albumId || '',
+              mixSongId: item.mixSongId || '',
               // 0.17.33：这次点的是哪张卡（'reco' 卡① / 'wx' 卡片5）—— 后端只拿它记这一轮
               // 的播报口径，自动接力挑哪一路仍按设置里的二选一开关。
               source: source || '',
@@ -735,8 +942,20 @@ export default {
         /* 控制条动作回包时还要用「实际在出声」那一行；st 是 draw() 里的局部变量，
            这里必须自己留一份最近快照，否则会抛 st is not defined。 */
         let lastActual = [];
+        let lastCtl = null;
+        let queueOpen = false;
+        let queueSig = '';
+        let queueScrollPending = false;
+        let queueScrollTop = 0;
+        let queueFocusKey = '';
+        let ctlMode = 'off';
+        const MODE_TEXT = zh
+          ? { off: '关闭', loop: '循环', shuffle: '随机', single: '单曲' }
+          : { off: 'Off', loop: 'Loop', shuffle: 'Shuffle', single: 'Single' };
+        const MODE_NEXT = { off: 'loop', loop: 'shuffle', shuffle: 'single', single: 'off' };
         const ctlPaint = (pcIn, actualIn) => {
           const pc = pcIn || {};
+          lastCtl = pc;
           const caps = pc.caps || {};
           const label = String(pc.label || '');
           const playing = pc.playing === true;
@@ -758,6 +977,38 @@ export default {
           btnNext.disabled = !caps.next;
           btnToggle.disabled = !caps.playpause;
           btnToggle.textContent = playing ? (zh ? '暂停' : 'Pause') : (zh ? '播放' : 'Play');
+          /* 播放列表 / 播放模式：只有 MPV 有这些队列；客户端后端按钮禁用但位置留着（变灰不可点）。 */
+          if (!caps.list) { queueOpen = false; queueSig = ''; queueScrollPending = false; queueFocusKey = ''; }
+          btnList.disabled = !caps.list;
+          btnList.textContent = queueOpen ? (zh ? '收起列表' : 'Hide list') : (zh ? '播放列表' : 'List');
+          btnList.title = caps.list ? '' : (zh ? '客户端播放没有插件队列，只在 MPV 后端可用' : 'Only available with the MPV backend');
+          btnMode.style.display = '';
+          ctlMode = String(pc.mode || 'off');
+          if (!MODE_TEXT[ctlMode]) ctlMode = 'off';
+          btnMode.disabled = !caps.mode;
+          btnMode.textContent = caps.mode ? MODE_TEXT[ctlMode] : (zh ? '模式' : 'Mode');
+          btnMode.classList.toggle('np-ctl-on', caps.mode && ctlMode !== 'off');
+          btnMode.setAttribute('aria-pressed', caps.mode && ctlMode !== 'off' ? 'true' : 'false');
+          btnMode.title = caps.mode
+            ? (zh
+              ? `当前：${MODE_TEXT[ctlMode]}，点一下切到${MODE_TEXT[MODE_NEXT[ctlMode]]}`
+              : `Now: ${MODE_TEXT[ctlMode]}, click for ${MODE_TEXT[MODE_NEXT[ctlMode]]}`)
+            : (zh ? '客户端播放不支持随机/循环，只在 MPV 后端可用' : 'Only available with the MPV backend');
+          queueBox.hidden = !queueOpen;
+          if (queueOpen) {
+            /* 0.2.31：列表开着时，当前歌一变（标题或下标变）就重新定位到当前行；
+               手动滚过之后，只要歌没变就保留原滚动位置。 */
+            const focusKey = `${String(pc.title || '').trim()}|${Number.isInteger(Number(pc.queueIndex)) ? Number(pc.queueIndex) : -1}`;
+            if (focusKey !== queueFocusKey) {
+              queueFocusKey = focusKey;
+              queueScrollPending = true;
+              queueSig = ''; // 标题变了就重建列表，确保当前行文本和滚动位置一起刷新
+            }
+            renderQueue(pc);
+          } else {
+            queueSig = '';
+            queueFocusKey = '';
+          }
           volWrap.style.display = caps.volume ? '' : 'none';
           if (pc.volume != null) {
             vol.value = String(Math.round(Number(pc.volume) || 0));
@@ -779,6 +1030,81 @@ export default {
             progVal.textContent = `${fmtClock(pc.posSec)} / ${fmtClock(pc.durSec)}`;
           }
         };
+        const SRC_TEXT = {
+          kugou: zh ? '酷狗' : 'Kugou',
+          netease: zh ? '网易云' : 'NetEase',
+          qq: zh ? 'QQ音乐' : 'QQ Music',
+          migu: zh ? '咪咕' : 'Migu',
+          kuwo: zh ? '酷我' : 'Kuwo',
+        };
+        const srcOf = (v) => {
+          const s = String(v || '').trim().toLowerCase();
+          if (SRC_TEXT[s]) return { key: s, text: SRC_TEXT[s] };
+          return { key: 'other', text: s ? (zh ? '其他' : s) : (zh ? '未知' : 'Unknown') };
+        };
+        const renderQueue = (pc) => {
+          const q = Array.isArray(pc && pc.queue) ? pc.queue : [];
+          const idx = Number(pc && pc.queueIndex);
+          const sig = `${q.map((x) => `${x.title}|${x.artist || ''}|${x.source || ''}`).join('§')}#${idx}`;
+          if (sig === queueSig) return;
+          queueSig = sig;
+          const oldList = queueBox.querySelector('.np-queue-list');
+          if (oldList) queueScrollTop = oldList.scrollTop;
+          queueBox.innerHTML = '';
+          const top = el('div', 'np-queue-head');
+          top.append(el('span', 'np-queue-title', zh ? `播放列表 · ${q.length} 首` : `Queue · ${q.length}`));
+          if (q.length) top.append(el('span', 'np-queue-now-label', zh ? `正在放第 ${idx + 1} 首` : `Playing #${idx + 1}`));
+          queueBox.append(top);
+          if (!q.length) {
+            queueBox.append(el('p', 'np-queue-empty', zh ? '队列是空的。' : 'Queue is empty.'));
+            return;
+          }
+          const ul = el('ul', 'np-queue-list');
+          q.forEach((it, i) => {
+            const row = el('div', 'np-queue-item');
+            if (i === idx) row.classList.add('np-queue-current');
+            row.append(el('span', 'np-queue-idx', String(i + 1)));
+            const main = el('button', 'np-queue-main');
+            main.type = 'button';
+            main.append(
+              el('span', 'np-queue-name', `《${it.title || ''}》`),
+              el('span', 'np-queue-artist', it.artist || ''),
+            );
+            main.title = zh ? `切到第 ${i + 1} 首` : `Play #${i + 1}`;
+            main.addEventListener('click', () => { void ctlSend('jump', { index: i }); });
+            const src = srcOf(it.source);
+            const badge = el('span', `np-queue-src np-queue-src-${src.key}`, src.text);
+            badge.title = zh ? `来源：${src.text}` : `Source: ${src.text}`;
+            const del = el('button', 'np-queue-del', '×');
+            del.type = 'button';
+            del.title = zh ? `从列表删掉第 ${i + 1} 首` : `Remove #${i + 1}`;
+            del.setAttribute('aria-label', zh ? '从播放列表删除' : 'Remove from queue');
+            del.addEventListener('click', () => { void ctlSend('remove', { index: i }); });
+            row.append(main, badge, del);
+            ul.append(row);
+          });
+          queueBox.append(ul);
+          /* 0.2.31：展开列表时把当前播放行滚进可视区；只动内部 ul，不滚整页。
+             手动滚过之后，下一次 tick 若只是数据变化，保留原滚动位置，不再强行拉回当前行。 */
+          if (queueScrollPending) {
+            queueScrollPending = false;
+            const curRow = ul.querySelector('.np-queue-current');
+            if (curRow) {
+              const rowRect = curRow.getBoundingClientRect();
+              const boxRect = ul.getBoundingClientRect();
+              const pad = 2;
+              if (rowRect.top < boxRect.top + pad) {
+                ul.scrollTop += rowRect.top - boxRect.top - pad;
+              } else if (rowRect.bottom > boxRect.bottom - pad) {
+                ul.scrollTop += rowRect.bottom - boxRect.bottom + pad;
+              }
+            }
+          } else if (queueScrollTop > 0) {
+            ul.scrollTop = Math.min(queueScrollTop, Math.max(0, ul.scrollHeight - ul.clientHeight));
+          }
+          queueScrollTop = ul.scrollTop;
+        };
+
         const fmtClock = (sec) => {
           const s = Math.max(0, Math.round(Number(sec) || 0));
           return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
@@ -802,6 +1128,17 @@ export default {
         };
         btnPrev.addEventListener('click', () => { if (!btnPrev.disabled) void ctlSend('prev'); });
         btnNext.addEventListener('click', () => { if (!btnNext.disabled) void ctlSend('next'); });
+        btnList.addEventListener('click', () => {
+          if (btnList.disabled) return;
+          const opening = !queueOpen;
+          queueOpen = opening;
+          if (opening) queueScrollPending = true;
+          if (lastCtl) ctlPaint(lastCtl, lastActual);
+        });
+        btnMode.addEventListener('click', () => {
+          if (btnMode.disabled) return;
+          void ctlSend('mode', { mode: MODE_NEXT[ctlMode] || 'loop' });
+        });
         btnToggle.addEventListener('click', () => { if (!btnToggle.disabled) void ctlSend('toggle'); });
         /* 音量：松开才发（拖动过程发几十次会把 PowerShell 打满） */
         vol.addEventListener('input', () => {
@@ -1010,7 +1347,16 @@ export default {
               nm.title = zh
                 ? `点一下播这首《${it.name}》${it.artist ? ` — ${it.artist}` : ''}（会记一次点歌）`
                 : `Play ${it.name}`;
-              nm.addEventListener('click', () => void playOne({ title: it.name, artist: it.artist, songId: it.id }, nm, 'reco'));
+              nm.addEventListener('click', () => void playOne({
+                title: it.name,
+                artist: it.artist,
+                songId: it.id,
+                // 0.2.14：酷狗点击必须把榜单里的专辑 ID / MixSongID 一起带上，
+                // 只传 songId 会重新搜一次，付费歌就会报「取链失败（）」。
+                hash: it.hash || '',
+                albumId: it.albumId || '',
+                mixSongId: it.mixSongId || '',
+              }, nm, 'reco'));
               row.append(nm);
               if (it.artist) row.append(el('span', 'np-rc-artist', it.artist));
               // 0.16.86：专辑名。快照里一直带着 album，只是前端一直没画出来。
@@ -1216,6 +1562,8 @@ export default {
               cn.addEventListener('click', () => void wxTakeCand(cn, cd));
               row.append(cn);
               if (cd.artist) row.append(el('span', 'np-rc-artist', cd.artist));
+              // 0.2.2（用户口径）：先标来源榜，再给榜内排名，避免只剩一个看不懂的 #16
+              if (cd.from) row.append(el('span', 'np-rc-from', cd.from));
               if (cd.rank) row.append(el('span', 'np-rc-from', `#${cd.rank}`));
               if (cd.sim) row.append(el('span', 'np-rc-sim', `${Math.round(cd.sim * 100)}%`));
               clist.append(row);
@@ -1764,7 +2112,7 @@ export default {
            只干一件事：从本机浏览器的登录态里把酷狗的 userid / token 取出来存进本机配置。
            方法是后端起一个独立 profile 的 Edge（带调试口），从那个窗口自己发出的
            play/songinfo 请求地址里抠参数 —— 不碰 cookie、不碰 localStorage。
-           两个按钮：先「登录」（自动把登录弹窗点出来），再「确认登录并获取 ID」。 */
+           只有一个按钮「登录并获取 ID」：打开窗口、登录后取 token，验活通过才保存。 */
         function buildKugouCard() {
           const k = zh
             ? {
@@ -1780,9 +2128,9 @@ export default {
               tokTail: '已保存 · 尾号 ',
               login: '登录',
               loggingIn: '正在打开登录窗口…',
-              confirm: '确认登录并获取 ID',
+              confirm: '登录并获取 ID',
               fetching: '正在取…（最多等十几秒）',
-              guide: '第一步点「登录」：会弹出一个独立窗口的酷狗页面，在那里扫码或手机号登录。登录完回到这里点「确认登录并获取 ID」。',
+              guide: '点「登录并获取 ID」会打开酷狗窗口；在窗口里扫码或手机号登录，没取到就再点一次。验活通过后才会保存。',
               ok: '拿到了，并且已经验证可用',
               okTail: ' · 该窗口下次还能复用，不用每次登录',
               fail: '没取到',
@@ -1816,9 +2164,9 @@ export default {
               tokTail: 'saved · tail ',
               login: 'Sign in',
               loggingIn: 'Opening the sign-in window…',
-              confirm: 'Confirm & fetch ID',
+              confirm: 'Sign in & fetch ID',
               fetching: 'Fetching… (up to ~15s)',
-              guide: 'First hit "Sign in": a separate kugou window pops up — sign in there (QR or phone). Then come back and hit "Confirm & fetch ID".',
+              guide: 'Hit "Sign in & fetch ID" to open the kugou window, then sign in there (QR or phone). Try again if it misses. The token is saved only after it verifies.',
               ok: 'Got it, and it verified',
               okTail: ' · that window can be reused next time',
               fail: 'Not found',
@@ -1859,9 +2207,8 @@ export default {
           let searchBusy = false;
           let kgPlayBusy = false;
 
-          const loginBtn = ui.button(k.login, { size: 'sm', onClick: () => void kgLogin() });
           const confirmBtn = ui.button(k.confirm, { size: 'sm', variant: 'primary', onClick: () => void kgFetch() });
-          kgActs.append(loginBtn, confirmBtn);
+          kgActs.append(confirmBtn);
           guide.hidden = true;
 
           /* ---------- 0.1.35：MPV 一行 + 进度条（下载在后台跑，前端轮询） ---------- */
@@ -2060,7 +2407,7 @@ export default {
             kgPaintNote();
             try {
               const r = await call('kugouFetchToken');
-              if (r && r.ready) {
+              if (r && r.ok && r.ready) {
                 kgSnap = r;
                 kgNote = { text: k.ok + k.okTail };
               } else if (r && r.needLogin) {
@@ -2078,21 +2425,6 @@ export default {
             } finally {
               kgBusy = false;
               confirmBtn.disabled = false;
-            }
-          }
-
-          async function kgLogin() {
-            kgNote = { text: k.loggingIn };
-            kgPaintNote();
-            try {
-              const r = await call('kugouLogin');
-              if (!r || !r.ok) kgNote = { text: (r && r.error) || '打不开浏览器', bad: true };
-              else kgNote = { text: r.note || k.loggingIn };
-              guide.hidden = false;
-              kgPaintNote();
-            } catch (e) {
-              kgNote = { text: e instanceof Error ? e.message : String(e), bad: true };
-              kgPaintNote();
             }
           }
 
@@ -2128,6 +2460,10 @@ export default {
               max: (n) => `最多勾 ${n} 个榜，再多算推荐就慢得没法用了。`,
               keep: '至少要留一个榜 —— 全不勾就按默认两个榜算。',
               dimKugou: '当前选的不是酷狗，下面那张「酷狗账号」用不到，已变灰。',
+              listTitle: 'MPV 播放列表',
+              listNote: '这只是 MPV 后台的队列，不影响客户端播放。永久保留：点新歌只往队尾加；固定上限：超过这个数就删最早的；每次清空：每次从新点的第一首开始。',
+              listLimit: '上限',
+              listUnit: '首',
               tierTitle: '音质（只对 MPV·酷狗有效）',
               tierNote: '选中即保存，下一次取链就按这一档；拿不到就自动降一档。酷狗客户端那条不处理音质。',
               loading: '正在读配置…',
@@ -2145,6 +2481,10 @@ export default {
               max: (n) => `Up to ${n} charts.`,
               keep: 'Keep at least one chart.',
               dimKugou: 'Not using Kugou, so the Kugou card below is dimmed.',
+              listTitle: 'MPV playlist',
+              listNote: 'Only the headless MPV queue. Keep forever appends new songs; fixed limit removes the oldest when over; clear each time starts a fresh queue.',
+              listLimit: 'Limit',
+              listUnit: 'songs',
               tierTitle: 'Quality (MPV · Kugou only)',
               tierNote: 'Saved as soon as you pick; the next link uses this tier, falling back one step if unavailable.',
               loading: 'Reading config…',
@@ -2160,6 +2500,27 @@ export default {
           const selHost = el('div', 'np-pl-sel');
           let sel = null;
           const descLine = el('p', 'np-muted np-kg-note', '');
+          /* 0.2.20：MPV 播放列表保留策略 —— 只在 MPV 后端显示。 */
+          const listLabel = el('div', 'np-kg-label', p.listTitle);
+          const listRow = el('div', 'np-list-row');
+          const listModeHost = el('div', 'np-pl-sel');
+          const listLimitWrap = el('div', 'np-list-limit');
+          const listLimitInput = doc.createElement('input');
+          listLimitInput.type = 'number';
+          listLimitInput.min = '1';
+          listLimitInput.max = '500';
+          listLimitInput.step = '1';
+          listLimitInput.className = 'np-list-num';
+          listLimitWrap.append(
+            el('span', 'np-ctl-k', p.listLimit),
+            listLimitInput,
+            el('span', 'np-ctl-k', p.listUnit),
+          );
+          listRow.append(listModeHost, listLimitWrap);
+          const listNote = el('p', 'np-muted np-kg-note', p.listNote);
+          listLabel.hidden = true;
+          listRow.hidden = true;
+          listNote.hidden = true;
           /* #38：音质下拉只对 MPV·酷狗 露出来 —— 其他后端整行不显示（不是灰掉） */
           const tierLabel = el('div', 'np-kg-label', p.tierTitle);
           const tierHost = el('div', 'np-pl-sel');
@@ -2177,7 +2538,7 @@ export default {
           chartPanel.hidden = true;
           const plNote = el('p', 'np-model-status');
           chartWrap.append(chartBtn);
-          c.body.append(selLabel, selHost, descLine, tierLabel, tierHost, tierNote, chartLabel, chartWrap, chartPanel, chartNote, plNote);
+          c.body.append(selLabel, selHost, descLine, listLabel, listRow, listNote, tierLabel, tierHost, tierNote, chartLabel, chartWrap, chartPanel, chartNote, plNote);
 
           let pData = null;
           let chartGroups = [];
@@ -2278,6 +2639,74 @@ export default {
             }
           }
 
+          async function pickListMode(v) {
+            if (plBusy || !v || (pData && pData.list && pData.list.mode === v)) return;
+            plBusy = true;
+            setNote(p.saving);
+            try {
+              pData = toPlayer(await call('playerSet', { listMode: v }));
+              paintPlayer();
+              setNote(p.saved);
+            } catch (e) {
+              setNote(e instanceof Error ? e.message : String(e), true);
+            } finally {
+              plBusy = false;
+            }
+          }
+
+          async function saveListLimit() {
+            const n = Math.round(Number(listLimitInput.value));
+            const list = (pData && pData.list) || {};
+            const min = Number(list.min) || 1;
+            const max = Number(list.max) || 500;
+            if (!Number.isFinite(n)) {
+              listLimitInput.value = String(list.limit || 20);
+              return;
+            }
+            const clamped = Math.max(min, Math.min(max, n));
+            listLimitInput.value = String(clamped);
+            if (plBusy || clamped === Number(list.limit)) return;
+            plBusy = true;
+            setNote(p.saving);
+            try {
+              pData = toPlayer(await call('playerSet', { listLimit: clamped }));
+              paintPlayer();
+              setNote(p.saved);
+            } catch (e) {
+              setNote(e instanceof Error ? e.message : String(e), true);
+            } finally {
+              plBusy = false;
+            }
+          }
+
+          listLimitInput.addEventListener('change', () => { void saveListLimit(); });
+
+          let listSel = null;
+          function paintList() {
+            if (!pData) return;
+            const show = Boolean(pData.needs && pData.needs.backend === 'mpv');
+            const list = pData.list || {};
+            listLabel.hidden = !show;
+            listRow.hidden = !show;
+            listNote.hidden = !show;
+            if (!show) return;
+            const modes = Array.isArray(list.modes) && list.modes.length ? list.modes : [{ id: 'clear', label: '每次清空', labelEn: 'Clear each time' }];
+            if (!listSel) {
+              listSel = ui.select({
+                cls: 'np-sel',
+                options: modes.map((one) => ({ value: one.id, label: zh ? one.label : (one.labelEn || one.label) })),
+                value: list.mode || 'clear',
+                onChange: (v) => void pickListMode(v),
+              });
+              listModeHost.append(listSel);
+            }
+            if (listSel) listSel.value = list.mode || 'clear';
+            listLimitWrap.hidden = String(list.mode || 'clear') !== 'limit';
+            listLimitInput.value = String(Number(list.limit) || 20);
+            listLimitInput.min = String(Number(list.min) || 1);
+            listLimitInput.max = String(Number(list.max) || 500);
+          }
+
           let tierSel = null;
           function paintTier() {
             if (!pData) return;
@@ -2313,6 +2742,7 @@ export default {
             }
             if (sel && list.length) sel.value = pData.backend;
             paintTier();
+            paintList();
             const meta = list.find((x) => x.id === pData.backend) || null;
             descLine.textContent = meta ? (zh ? meta.desc : (meta.descEn || meta.desc)) : '';
 
@@ -2377,6 +2807,7 @@ export default {
             ready: r.ready || {},
             tier: r.tier || '320',
             tiers: r.tiers || [],
+            list: r.list || { mode: 'clear', limit: 20, modes: [], min: 1, max: 500 },
           };
         }
 

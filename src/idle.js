@@ -219,12 +219,22 @@ export async function pickIdleSong(cfg, { exclude = [] } = {}) {
   //（「好想好想古巨基」）→ 精确比漏掉，同一首又挑回来。统一走 sameKey（允许包含）。
   const skip = exclude.map((x) => String(x || '').trim()).filter(Boolean);
   const isSkip = (name) => skip.some((s) => sameKey(s, name));
+  const shape = (it) => ({
+    name: String(it.name),
+    artist: String(it.artist || ''),
+    // 0.2.17：接力不是只有 id —— 酷狗要 hash/albumId/MixSongID 才能稳定取链；
+    // 以前这里只回 id，榜单里同名同歌手的条目就会在接力时又掉回候选。
+    id: String(it.id || ''),
+    hash: String(it.hash || ''),
+    albumId: String(it.albumId || ''),
+    mixSongId: String(it.mixSongId || ''),
+  });
   const take = (pool) => {
     const rest = pool.filter((x) => x && x.name && !isSkip(x.name));
     if (!rest.length) return null;
     const sub = rest.slice(0, Math.min(PICK_TOP, rest.length));
     const it = sub[Math.floor(Math.random() * sub.length)];
-    return { name: String(it.name), artist: String(it.artist || ''), id: String(it.id || '') };
+    return shape(it);
   };
 
   /* 0.17.40：来源是「按天气」时，先挑**下一句会配的那首**（0.1.19 起列表里是"已投过的"，
@@ -233,7 +243,7 @@ export async function pickIdleSong(cfg, { exclude = [] } = {}) {
   if (isWeatherActive(cfg)) {
     let nx = null;
     try { nx = await peekNextWx(cfg, { exclude: skip }); } catch { nx = null; }
-    if (nx && nx.name && !isSkip(nx.name)) return { name: nx.name, artist: nx.artist || '', id: nx.id || '' };
+    if (nx && nx.name && !isSkip(nx.name)) return { name: nx.name, artist: nx.artist || '', id: nx.id || '', hash: nx.hash || '', albumId: nx.albumId || '', mixSongId: nx.mixSongId || '' };
     const w = peekWxReco(cfg, { kick: false });
     const wxItems = (w && w.ok && Array.isArray(w.items)) ? w.items.filter((x) => x && x.name) : [];
     const fromWx = take(wxItems);
