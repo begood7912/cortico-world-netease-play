@@ -20,17 +20,14 @@ import { chartOptions, MAX_CHARTS, parseChartIds, chartNames, joinChartIds } fro
 import { kugouChartOptions, kugouParseIds, kugouChartNames, kugouJoinIds, KUGOUS_MAX } from './kugoucharts.js';
 import { existsSync } from 'node:fs';
 import { kugouToken } from './kugoupanel.js';
+import { NETEASE_TIERS, neteaseTierOf } from './neteasepanel.js';
 import { clearKugouQueue } from './kgqueue.js';
 
 /** mpv 的默认落点（0.1.36 起可改，这里只是「还没填」时用的默认值）。 */
 export const MPV_DEFAULT_HOME = 'D:\\Dev\\mpvx';
 
-/** #38：MPV·酷狗三档音质 —— 选中即写即生效，下一次取链按档走，拿不到降一档。 */
-export const TIERS = [
-  { id: 'sq', label: '无损 SQ', labelEn: 'Lossless (SQ)' },
-  { id: '320', label: '高品质 320k', labelEn: 'High (320k)' },
-  { id: '128', label: '标准 128k', labelEn: 'Standard (128k)' },
-];
+/** #38：MPV 三档音质 —— 酷狗/网易云共用同一套档位；选中即写即生效，下一次取链按档走。 */
+export const TIERS = NETEASE_TIERS;
 
 /** 0.2.20：MPV 播放列表保留策略。
  *  clear = 每次点歌清空重来（旧行为）；keep = 往队尾加、不主动清；limit = 加但超过 N 首删最早的。 */
@@ -78,8 +75,8 @@ export const PLAYERS = [  {
     labelEn: 'MPV · NetEase',
     source: 'netease',
     backend: 'mpv',
-    desc: '从网易云取直链，交给 MPV 在后台放。零窗口、零抢焦点；音质只有标准 mp3，VIP 歌取不到。',
-    descEn: 'Fetch the NetEase direct link and play it in a headless MPV.',
+    desc: '从网易云取直链，交给 MPV 在后台放。零窗口、零抢焦点；有保存的会员登录态时能取 320k / 无损，没有就回退 128k。',
+    descEn: 'Fetch the NetEase direct link and play it in a headless MPV. 320k/lossless when the local member cookie works.',
   },
   {
     id: 'mpv-kugou',
@@ -116,6 +113,7 @@ export function playerNeeds(cfg) {
     source: m.source,
     backend: m.backend,
     needsKugou: m.source === 'kugou',
+    needsNetease: m.source === 'netease',
     needsMpv: m.backend === 'mpv',
     needsNeteaseClient: m.backend === 'client' && m.source === 'netease',
     needsKugouClient: m.backend === 'client' && m.source === 'kugou',
@@ -204,8 +202,11 @@ export function playerSnapshot(cfg) {
       source: p.source, backend: p.backend,
     })),
     charts: cat,
-    /* #38：音质三档，只在 MPV·酷狗 露出来（客户端那条不处理音质，不是灰掉是根本不显示） */
-    tier: TIERS.some((t) => t.id === c.kugouTier) ? c.kugouTier : '320',
+    /* #38：音质三档，只在 MPV 后端露出来（客户端那条不处理音质，不是灰掉是根本不显示）；
+       0.2.48：MPV·网易云 也按同一套档位，各自存 neteaseTier / kugouTier。 */
+    tier: needs.source === 'kugou'
+      ? (TIERS.some((t) => t.id === c.kugouTier) ? c.kugouTier : '320')
+      : neteaseTierOf(c),
     tiers: TIERS.map((t) => ({ ...t })),
     /* 0.2.20：MPV 播放列表保留策略；面板只在 MPV 后端显示这一行。 */
     list: {
@@ -219,9 +220,14 @@ export function playerSnapshot(cfg) {
     /* 这一页里其他卡要不要灰掉，全看这几个布尔 —— 前端不自己算规则。 */
     dim: {
       kugouCard: !needs.needsKugou,
+      neteaseCard: !needs.needsNetease,
       mpvBlock: !needs.needsMpv,
       /* 设置页「听歌设置」卡只对网易云客户端有效：歌单/加喜欢/重启客户端都走它 */
       listeningCard: !needs.needsNeteaseClient,
+      /* 0.2.52（用户口径）：接力卡里「AI 推荐歌单」那一组也一样 ——
+         它写的是网易云账号里的歌单，跟着客户端那条链路走，别的播放器选了也白选。
+         只灰这三个框，不灰整张接力卡（接力本身、来源、播报、此刻设置都还有用）。 */
+      chainPlaylistGroup: !needs.needsNeteaseClient,
     },
     ready: {
       kugouToken: Boolean(kugouToken(c)),
@@ -255,7 +261,10 @@ export function playerSet(ctx, cfg, a) {
   const tier = str(a && a.tier);
   if (tier) {
     if (!TIERS.some((t) => t.id === tier)) return { ...playerSnapshot(cfg), ok: false, error: `不认识的音质档：${tier}` };
-    persist(ctx, cfg, { kugouTier: tier });
+    const needs = playerNeeds(cfg);
+    if (needs.backend !== 'mpv') return { ...playerSnapshot(cfg), ok: false, error: '只有 MPV 后端才有音质档' };
+    const key = needs.source === 'kugou' ? 'kugouTier' : 'neteaseTier';
+    persist(ctx, cfg, { [key]: tier });
     return { ok: true, saved: true, ...playerSnapshot(cfg) };
   }
   const id = str(a && a.backend);

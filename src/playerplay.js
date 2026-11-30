@@ -14,6 +14,7 @@ import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { neteaseUrl, neteaseResolve, kugouUrl, kugouClientUrl } from './playlink.js';
 import { resolveIdentity } from './identity.js';
+import { fillTrackDuration, getTrack } from './trackdb.js';
 import * as mpvio from './mpvio.js';
 import { markIdleAnswered } from './idle.js';
 import { clearQuiet } from './quiet.js';
@@ -21,6 +22,35 @@ import { recordPick } from './fastplay.js';
 import { logPlay } from './play.js';
 
 const str = (v) => String(v == null ? '' : v).trim();
+
+/**
+ * 0.2.51：歌名只做「写法」归一（全角括号→半角、全角空格→半角、收掉多余空白）。
+ * **不动 (Live) / (伴奏) / (Cover) 这类版本标记** —— 版本不同就是两首歌，不能互相顶替。
+ */
+function normSongName(t) {
+  return str(t)
+    .replace(/（/g, '(')
+    .replace(/）/g, ')')
+    .replace(/／/g, '/')
+    .replace(/\u3000/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/**
+ * 0.2.51：纯数字 id 不等于「网易云 id」——酷狗的 MixSongID 也是纯数字。
+ * 只信曲库：曲库里有这条网易云记录才算数，曲库说它是酷狗的就不算。
+ * 两边都没有记录时沿用旧行为（可能误判，但取链失败后还有一次重查兜底）。
+ */
+function neteaseIdTrusted(id) {
+  const sid = str(id);
+  if (!/^\d{4,}$/.test(sid)) return false;
+  try {
+    if (getTrack('netease', { id: sid })) return true;
+    if (getTrack('kugou', { id: sid })) return false;
+  } catch { /* 曲库读不了就按旧规矩 */ }
+  return true;
+}
 
 const KUGOU_EXE_CANDIDATES = [
   'D:\\Program Files\\KuGou\\KGMusic\\KuGou.exe',
@@ -68,6 +98,7 @@ export async function playOnBackend(cfg, s, by, backendId, opts = {}) {
   const t0 = Date.now();
   const c = cfg || {};
   const enqueue = opts.enqueue === true;
+  const wantDur = s.needDuration === true;
   /* 0.2.20：MPV 队列保留策略随每次播放传下去，mpvio 不直接读配置。 */
   const listOpts = {
     listMode: str(c.mpvListMode) || 'clear',
@@ -142,6 +173,12 @@ export async function playOnBackend(cfg, s, by, backendId, opts = {}) {
         })),
       } : {}),
     };
+    /* 0.2.44：只在榜单点歌要求补时长时带回；查不到就不带，前端保持原样。 */
+    const durMs = Number(r.durationMs) || 0;
+    if (durMs > 0) {
+      out.durationMs = Math.round(durMs);
+      out.durationSource = str(r.durationSource) || (backendId === 'kugou-client' || backendId === 'mpv-kugou' ? 'kugou' : 'netease');
+    }
     logPlay({ ev: 'backend', backend: backendId, title: out.title, ok: out.ok, reason: out.reason || out.message });
     if (r.pick) {
       // #42：挑版本的分和理由进播放日志，事后能对账（fast:id / fast:hash-resolved / search）
@@ -166,54 +203,126 @@ export async function playOnBackend(cfg, s, by, backendId, opts = {}) {
       let ar = artist;
       let mid = mixSongId;
       let pick = null;
+      let meta = null;
       if (!h) {
-        const meta = await kugouUrl(c, song, 10000, { tier: false });
+        meta = await kugouUrl(c, song, 10000, { tier: false });
         h = meta.hash || '';
         nm = meta.name || title;
         ar = meta.artist || artist;
         mid = str(meta.mixSongId) || mid || str(meta.pick && meta.pick.mixSongId);
         pick = meta.pick || null;
       }
-      if (!h) return finish({ ok: false, error: '搜不到这首歌的 hash，酷狗放不了', candidates: meta.candidates });
+      if (!h) {
+        const dm = wantDur
+          ? await fillTrackDuration(c, { source: 'kugou', id: mid, hash: '', title: nm, artist: ar, albumId: str(meta && meta.albumId) }, 5000)
+          : 0;
+        return finish({ ok: false, error: '搜不到这首歌的 hash，酷狗放不了', candidates: meta && meta.candidates, durationMs: dm, durationSource: 'kugou' });
+      }
       const exe = resolveKugouExe(c);
-      if (!exe) return finish({ ok: false, error: '找不到酷狗客户端 KuGou.exe（配置里可填 kugouExe，或确认装在 D:\\Program Files\\KuGou\\KGMusic）' });
+      const dm = wantDur
+        ? await fillTrackDuration(c, {
+          source: 'kugou', id: mid, hash: h, title: nm, artist: ar, albumId: str(meta && meta.albumId), durationMs: Number(meta && meta.durationMs) || 0,
+        }, 5000)
+        : 0;
+      if (!exe) return finish({ ok: false, error: '找不到酷狗客户端 KuGou.exe（配置里可填 kugouExe，或确认装在 D:\\Program Files\\KuGou\\KGMusic）', durationMs: dm, durationSource: 'kugou' });
       const url = kugouClientUrl({ hash: h, name: nm, artist: ar });
       const r = await openKugou(exe, url);
-      if (!r.ok) return finish({ ok: false, error: r.error });
+      if (!r.ok) return finish({ ok: false, error: r.error, durationMs: dm, durationSource: 'kugou' });
       // sid 必须是酷狗自己的 MixSongID；拿不到就退 hash，绝不能把网易云数字 id 记成酷狗 id
-      return finish({ ok: true, title: nm, artist: ar, message: `已经交给酷狗：${nm}`, sid: mid || h, pick });
+      return finish({ ok: true, title: nm, artist: ar, message: `已经交给酷狗：${nm}`, sid: mid || h, pick, durationMs: dm, durationSource: 'kugou' });
     }
 
     if (backendId === 'mpv-kugou') {
       const meta = await kugouUrl(c, song, 10000, { autoRefresh: true });
-      if (!meta.ok) return finish({ ok: false, error: meta.error || '取不到酷狗的直链', pick: meta.pick, candidates: meta.candidates });
+      if (!meta.ok) {
+        const dm = wantDur
+          ? await fillTrackDuration(c, { source: 'kugou', id: str(meta.mixSongId) || mixSongId, hash: str(meta.hash) || hash, title, artist, albumId: albumId }, 5000)
+          : 0;
+        return finish({ ok: false, error: meta.error || '取不到酷狗的直链', pick: meta.pick, candidates: meta.candidates, durationMs: dm, durationSource: 'kugou' });
+      }
+      const dm = wantDur
+        ? await fillTrackDuration(c, {
+          source: 'kugou', id: str(meta.mixSongId) || mixSongId, hash: str(meta.hash) || hash,
+          title: meta.name || title, artist: meta.artist || artist, albumId: str(meta.albumId) || albumId,
+          durationMs: Number(meta.durationMs) || 0,
+        }, 5000)
+        : 0;
       const now = { title: meta.name || title, artist: meta.artist || artist, hash: meta.hash, albumId: meta.albumId, mixSongId: meta.mixSongId, source: 'kugou', ...listOpts };
       const r = enqueue ? await mpvio.enqueueUrl(meta.url, now) : await mpvio.playUrl(meta.url, now);
-      if (!r.ok) return finish({ ok: false, error: r.error || 'MPV 没放起来', reason: r.reason || '' });
+      if (!r.ok) return finish({ ok: false, error: r.error || 'MPV 没放起来', reason: r.reason || '', durationMs: dm, durationSource: 'kugou' });
       return finish({
         ok: true, title: meta.name || title, artist: meta.artist || artist,
         message: enqueue ? `已加入队列：${meta.name || title}` : `MPV 正在放：${meta.name || title}`,
         sid: str(meta.mixSongId) || str(meta.hash) || mixSongId, pick: meta.pick,
+        durationMs: dm, durationSource: 'kugou',
       });
     }
 
     if (backendId === 'mpv-netease') {
       // #41：ID 属于别家（带了 hash / MixSongID）就丢掉，按歌名+歌手搜；只有数字 id 才走快路径
-      const foreign = hash || mixSongId;
+      // 0.2.51：光看「有没有带 hash/MixSongID」不够 —— 只传了一个裸 id 时也要用曲库验一下它是谁的
+      const foreign = hash || mixSongId || !neteaseIdTrusted(id);
+      // 0.2.51：脏 id 不许进曲库（否则下次 neteaseIdTrusted 反而被自己写脏的记录骗过）
+      const durId = foreign ? '' : str(id);
       const got = foreign ? { ok: true, id: '', via: 'search' } : await neteaseResolve(song);
-      if (!got.ok) return finish({ ok: false, error: got.error || '搜不到这首歌', candidates: got.candidates });
+      if (!got.ok) {
+        const dm = wantDur
+          ? await fillTrackDuration(c, { source: 'netease', id: durId, hash: '', title, artist }, 5000)
+          : 0;
+        return finish({ ok: false, error: got.error || '搜不到这首歌', candidates: got.candidates, durationMs: dm, durationSource: 'netease' });
+      }
       let sid = got.id;
       if (!sid) {
         const hit = await neteaseResolve({ name: title, artist }, 8000);
-        if (!hit.ok) return finish({ ok: false, error: hit.error || '搜不到这首歌', candidates: hit.candidates });
+        if (!hit.ok) {
+          const dm = wantDur
+            ? await fillTrackDuration(c, { source: 'netease', id: durId, hash: '', title, artist }, 5000)
+            : 0;
+          return finish({ ok: false, error: hit.error || '搜不到这首歌', candidates: hit.candidates, durationMs: dm, durationSource: 'netease' });
+        }
         sid = hit.id;
       }
-      const meta = await neteaseUrl(sid);
-      if (!meta.ok) return finish({ ok: false, error: meta.error || '取不到网易云直链', sid });
-      const now = { title, artist, source: 'netease', id: sid, ...listOpts };
+
+      let meta = await neteaseUrl(c, sid);
+      let nm = str(got.name) || title;
+      let ar2 = str(got.artist) || artist;
+      let durMs = Number(got.duration) > 0 ? Number(got.duration) * 1000 : 0;
+      // 0.2.51（用户口径）：取链失败 → 用「已经确定的歌名+歌手」重查一次 id 再试一次。
+      // 名字带 (Live) 就必须搜到 (Live)，版本不同不算命中；重查还是失败就如实报错，绝不拿别的版本顶。
+      if (!meta.ok) {
+        const rn = normSongName(title || (song && song.name) || '');
+        const ra = str(artist || (song && song.artist) || '');
+        if (rn) {
+          const again = await neteaseResolve({ name: rn, artist: ra }, 8000);
+          if (again.ok && again.id && str(again.id) !== str(sid)) {
+            const meta2 = await neteaseUrl(c, again.id);
+            if (meta2.ok) {
+              meta = meta2;
+              sid = str(again.id);
+              nm = str(again.name) || nm;
+              ar2 = str(again.artist) || ar2;
+              durMs = Number(again.duration) > 0 ? Number(again.duration) * 1000 : 0;
+            }
+          }
+        }
+      }
+      if (!meta.ok) {
+        const dm = wantDur
+          ? await fillTrackDuration(c, { source: 'netease', id: str(sid), hash: '', title, artist }, 5000)
+          : 0;
+        return finish({ ok: false, error: meta.error || '取不到网易云直链', sid, durationMs: dm, durationSource: 'netease' });
+      }
+      const finalTitle = nm || title;
+      const dm = wantDur
+        ? await fillTrackDuration(c, {
+          source: 'netease', id: str(sid), hash: '',
+          title: finalTitle, artist: ar2 || artist, durationMs: durMs,
+        }, 5000)
+        : 0;
+      const now = { title: finalTitle, artist: ar2 || artist, source: 'netease', id: str(sid), ...listOpts };
       const r = enqueue ? await mpvio.enqueueUrl(meta.url, now) : await mpvio.playUrl(meta.url, now);
-      if (!r.ok) return finish({ ok: false, error: r.error || 'MPV 没放起来', reason: r.reason || '' });
-      return finish({ ok: true, message: enqueue ? `已加入队列：${title}` : `MPV 正在放：${title}`, sid });
+      if (!r.ok) return finish({ ok: false, error: r.error || 'MPV 没放起来', reason: r.reason || '', sid, durationMs: dm, durationSource: 'netease' });
+      return finish({ ok: true, message: enqueue ? `已加入队列：${finalTitle}` : `MPV 正在放：${finalTitle}`, sid, durationMs: dm, durationSource: 'netease' });
     }
   } catch (e) {
     return finish({ ok: false, error: String((e && e.message) || e) });

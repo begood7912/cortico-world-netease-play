@@ -8,7 +8,7 @@ import { PROFILES, profileTable, payloadOf, parseLastJson, parseResultJson, runP
 let n = 0;
 const ok = (m) => { n += 1; console.log(`  ✓ ${m}`); };
 
-// 1) 参数表：10 个键，超时与旧实现一致
+// 1) 参数表：13 个键，超时与旧实现一致
 const expect = {
   'netease.chart': 40000,
   'netease.daily': 20000,
@@ -20,6 +20,10 @@ const expect = {
   'netease.recoPlaylist': 40000,
   'netease.addplay': 180000,
   'netease.nowplaying': 15000,
+  // 0.2.x 新增：ncm-cli 取链、酷狗控制、系统音频输出
+  'netease.ncm': 12000,
+  'kugou.ctl': 15000,
+  'system.audioout': 10000,
 };
 const table = profileTable();
 assert.equal(table.length, Object.keys(expect).length);
@@ -28,7 +32,7 @@ for (const [k, v] of Object.entries(expect)) {
   assert.ok(PROFILES[k], `缺 ${k}`);
   assert.equal(PROFILES[k].timeout, v, `${k} 超时被改了`);
 }
-ok('10 个超时与旧实现逐一相等');
+ok(`${Object.keys(expect).length} 个超时与旧实现逐一相等`);
 
 // 2) 失败文案与旧实现逐字相同
 assert.equal(msgOf('chart').timeout, '读榜单超时');

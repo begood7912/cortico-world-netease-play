@@ -2,6 +2,9 @@ import { event, external, externalOk, LOG_PATHS } from './src/log.js';
 import { readFileSync, existsSync } from 'node:fs';
 import { readdirSync } from 'node:fs';
 
+// 0.17.43 起 test.* 默认不写生产事件流（进 test-events.log），跑这条测试前先打开
+process.env.NCM_LOG_TEST = '1';
+
 let bad = 0;
 const eq = (n, a, b) => { const ok = a === b; if (!ok) { bad++; console.log('  ×', n, a, '!=', b); } else console.log('  ✓', n); };
 

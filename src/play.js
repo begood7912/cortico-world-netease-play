@@ -16,6 +16,7 @@ import { cdpAlive, ensureClient } from './client.js';
 import { clearQuiet } from './quiet.js';
 import { playerNeeds } from './playerpanel.js';
 import { playOnBackend } from './playerplay.js';
+import { fillTrackDuration } from './trackdb.js';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 
@@ -45,6 +46,7 @@ export async function playSong(c, a, by = 'user') {
   if (!title) return { ok: false, message: '没给歌名' };
   const artist = String((a && a.artist) || '').trim();
   const id = String((a && (a.songId || a.id)) || '').trim();
+  const wantDur = !!(a && a.needDuration === true);
 
   /* 0.1.37（用户口径）：点歌按**当前选的播放器**触发 ——
      只有「网易云客户端」这一档继续走下面那套 CDP 链路，其余三种交给 playerplay。 */
@@ -102,9 +104,12 @@ export async function playSong(c, a, by = 'user') {
       if (by === 'user') recordPick({ songId: id, name: title, artist });
       markIdleAnswered();
       clearQuiet('played');
+      const dm = wantDur
+        ? await fillTrackDuration(c, { source: 'netease', id, hash: '', title, artist }, 5000)
+        : 0;
       return {
         ok: true, message: `正在放：${title}（${Date.now() - t0}ms）`, title, artist, fast: true,
-        ms: Date.now() - t0, attempts: 1,
+        ms: Date.now() - t0, attempts: 1, durationMs: dm, durationSource: 'netease',
       };
     }
     // 三次都没放出来 → 直接报失败（不再等 20 秒慢路径）
@@ -173,6 +178,11 @@ export async function playSong(c, a, by = 'user') {
   const cnt = added[0] && j.ledger ? j.ledger.counts?.[String(added[0].id)] : undefined;
   markIdleAnswered();
   clearQuiet('played');
+  const dm = wantDur
+    ? await fillTrackDuration(c, {
+      source: 'netease', id: String((added[0] && added[0].id) || id).trim(), hash: '', title: nm, artist,
+    }, 5000)
+    : 0;
   return {
     ok: true,
     message: `正在放：${nm}${cnt ? `（第 ${cnt} 次点）` : ''}`,
@@ -182,5 +192,6 @@ export async function playSong(c, a, by = 'user') {
     count: cnt,
     fast: false,
     ms: Date.now() - t0,
+    durationMs: dm, durationSource: 'netease',
   };
 }

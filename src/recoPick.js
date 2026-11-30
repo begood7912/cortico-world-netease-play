@@ -19,6 +19,7 @@
  */
 
 import { RECO_PLAYLIST_NAME } from './recoPlaylist.js';
+import { playerNeeds } from './playerpanel.js';
 
 /** 「此刻」页（推荐卡那一页）在宿主里的 panel 名。 */
 export const PANEL_NOW = 'now';
@@ -49,6 +50,11 @@ export function pickTargetPlaylist(cfg, fromPanel) {
   // 于是总闸关着、歌单勾着的时候，面板点歌还会往 AI 推荐歌单里加，和口径不符。
   if (cfg.chainPick !== true) return '';
   if (cfg.chainPlaylist !== true) return '';
+  /* 0.2.52（用户口径）：这三项只在「网易云客户端」这条路上有意义 ——
+     歌单在网易云账号里，加歌/清空都是客户端那条链路带过去的；MPV / 酷狗
+     根本没有这一步，勾了也只是个空勾。设置页已经把这组灰掉，这里再兜一道：
+     万一配置里还留着旧勾，也不要把歌单名塞给别的后端。 */
+  if (playerNeeds(cfg).needsNeteaseClient !== true) return '';
   return RECO_PLAYLIST_NAME;
 }
 

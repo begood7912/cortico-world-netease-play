@@ -1,5 +1,229 @@
 # Changelog
 
+## 0.2.57 — 2026-11-30
+
+「换播放源」要能被一句话叫出来 —— 不用他追问三轮。
+
+起因是他问「你会不会换播放源」，答的是「我这边的点歌工具就那几个，放歌、账本、推荐、暂停、音量，里面没有换播放器这一项」——
+工具其实早就有（0.2.53 的 `netease_source`），是她照着自己的旧印象答的，没去翻手上真正的工具清单；
+最后被提醒「好像有命令」才切成功。问题不在能力，在**入口不够显眼**。
+
+- `ENV_PROMPT.md`：「换源」从「用哪个工具」列表里的一条，升成独立一节 **「换播放源（换音源）」**。
+- 触发说法补全：换播放器 / 换音源 / 换个来源 / 换到酷狗 / 用酷狗放 / 用 MPV 放 / 切回网易云 / 切到网易云客户端 / MPV 放网易云的歌。
+- 加一条硬规矩：**别凭记忆说「没有换源这一项」**，拿不准先在工具清单里翻一遍再说。
+- 四档写法、含糊时只回清单、问「现在用的哪个源」只报现状、切完要问「重放一遍吗」、没切成要如实说 —— 都收进这一节。
+- `src/tools.js`：`netease_source` 的工具描述补「换音源 / 换个来源」两个说法（工具声明每轮都进上下文，只加关键词，不加长句）。
+- **真因：`describe.json` 从 0.2.43 就没再生成过** —— 里面只有 5 个工具，没有 `netease_source`，envPrompt 也是旧的。
+  重新跑 `_gen_describe.mjs`：现在 6 工具，envPrompt 全文与新 `ENV_PROMPT.md` 一致（`_t_describe.mjs` 复验通过）。
+  以后改工具声明或 ENV_PROMPT，发版前必须重跑一次 `_gen_describe.mjs`。
+- 顺手把三条过期断言对齐现状（只改测试，不动产品逻辑）：`_t_proc` 参数表 10→13、`_t_log` 自己打开 `NCM_LOG_TEST=1`、
+  `_t_wx` 按「一次 5 句 / 纯文本兜底成一句」。全量 28 条回归全绿。
+
+同版本一起发布的还有今天前三次改动：0.2.54 音量默认 100 且落盘、0.2.55 复用对齐 + 空闲 10 分钟收掉、0.2.56 清点 mpv 不再调 PowerShell。
+
+## 0.2.56 — 2026-11-30
+
+清点/结束 mpv 不再调 PowerShell —— 改成「自己记 PID + 原生杀」。
+
+0.2.55 用 `Get-CimInstance` 读命令行来认「哪只 mpv 是我们起的」，实测每次调用约
+**480ms CPU / 380–420ms 墙钟 / 60MB 峰值**，是全流程里最重的一步，而它只为了回答一个
+我们自己早就知道答案的问题：pid。
+
+实测对比（同一台机，各 3 次）：
+
+| 方式 | CPU | 墙钟 | 是否新起进程 |
+|---|---|---|---|
+| PowerShell + CIM | 470–500 ms | 380–420 ms | 是（≈60MB） |
+| tasklist 查一个 PID | 15.6 ms | ~40 ms | 是（几 MB） |
+| 管道 `status()` | 3–8 ms | 3–8 ms | **否** |
+| `process.kill(pid, 0)` | 0.002 ms/次 | – | **否** |
+| IPC `quit` | 复用已有连接 | – | **否** |
+
+改动：
+
+- spawn 时把 `child.pid` 记进 `data\mpv-pid.json`；进程退出（`exit`/`error`）自动清掉。
+- 放歌前判断「能不能用」只看 `status()`（管道，3–8ms）：能连上就直接复用，**不杀、不查进程**。
+- 需要结束时先 IPC `quit`（同一根连接，零新进程）；1.2 秒还不退，才 `process.kill(pid)`。
+- 强杀前用一次原生 `tasklist /FI "PID eq N"`（15ms）确认还是 `mpv.exe`，防 PID 被系统回收后误杀别的程序。
+- 删掉 `py/mpvprocs.ps1` 与 `netease.mpvprocs` 这条 profile —— 全流程不再起任何 PowerShell。
+- 只剩一个兜底：管道不通、而盘上记的 pid 还活着且确实是 mpv.exe 时，才强杀后重启（仍然不用 PS）。
+
+## 0.2.55 — 2026-11-30
+
+MPV 进程的生死：活着就复用（拉回当前世界），空闲 10 分钟就收掉。
+
+### 复用对齐（不再「新开一只」也不「带着旧状态跑」）
+
+以前 `ensureRunning()` 只做一件事：`status()` 通就 `return true`。结果是——
+旧 MV 上的随机模式、20% 音量、上一轮队列原样带进新世界；而管道不通时又直接 spawn，
+偏偏 Windows 命名管道不是独占的（实测两只 mpv 能同时活着），于是会「开两个」。
+
+- 复用前对齐三样：音量按盘上记着的值（状态条标准）、模式按 `readMode()`、
+  队列只在 `idle` 且条数与 `mpv-list.json` 对不上时按盘上重建（`alignQueue`，只由 `playUrl` 传）。
+- 管道先连三次（每次 350ms）再判「没在跑」——单次失败可能只是 mpv 刚起、还没挂上管道。
+- 管道不通但进程还在：先 `reapOurMpv()` 清掉命令行带我们那条管道的（卡死的 / 多出来的），再起一只。
+- 判定「是我们那只」只认命令行里的 `--input-ipc-server=\\.\pipe\netease-play-mpv`，
+  你自己开的 mpv 不会被误杀。清点走 `py/mpvprocs.ps1`（CIM 读命令行，`netease.mpvprocs`）。
+
+### 空闲 10 分钟收掉
+
+- `startIdleWatch()` 挂在 `world.start()`，每 30 秒看一次：**`idle === true`（真的没加载任何文件）**
+  且距最后一次操作超 10 分钟，就 `quitMpv()`。
+- 暂停在中途的不算空闲 —— 那还算在听，杀了会丢位置。
+- 退出先走 IPC `quit`，1.2 秒还不退再按 PID 强杀（同样只杀我们那只）。
+- 起播、入队、暂停、切歌、调音量、切模式都会刷新「最后活动时间」，所以正常听歌不会被误杀。
+- 代价：下次点歌要重建管道（约 0.2–0.6 秒）+ 恢复队列，实测总延迟 1 秒内。
+
+## 0.2.54 — 2026-11-30
+
+MPV 的音量：默认改成 100，并且调过就记住。
+
+以前 `state.volume` 写死 20，只在 spawn mpv 时用一次（`--volume=20`），手动调到 45 只改了当前进程 ——
+MPV 一重启或被杀后重建就回 20，听感就是「有点小」，而且面板上的数字和实际起步音量对不上。
+
+- `data\mpv-vol.json` 记音量：模块加载时读一次，`setVolume()` 成功就落盘。
+- 文件不存在 = **默认 100**（用户口径：「把默认音量调到 100%」）。
+- 与 `mpv-mode.json` 同一套路：盘上有值就照盘上的来，没有才用默认。
+- 状态条就是唯一标准（用户口径）：
+  - MPV 没在跑时，状态条的 `volume` 显示盘上记着的值（`mpvio.savedVolume()`），不再是空；
+    这个值同时就是下次起播时的 `--volume`。
+  - 没放歌时拖状态条，只记盘（`saved:true, started:false`），**不再为了一个音量把 mpv 拉起来**。
+  - 放着歌时拖 → 立即设到 MPV 并落盘；此后一直保持，除非再手调。
+
+## 0.2.53 — 2026-11-30
+
+两件事：她能自己换播放器了；MPV 的播放模式默认改成「随机」。
+
+### 新工具 `netease_source`：她真的能把歌换到酷狗 / MPV
+
+以前说「切换到酷狗 MPV」，她只能嘴上答应 —— 配置里只有面板「模型」页那张卡能改，
+模型侧根本没有切源的工具，歌照旧从网易云出。
+
+- `src/tools.js` 新增 `SOURCE_DECL` + 处理函数：`target` 四选一
+  （`netease-client` / `kugou-client` / `mpv-netease` / `mpv-kugou`），走的是和面板同一个
+  `playerSet()` —— 写 `playerBackend`、清酷狗小队列，改完立刻回读。
+- 不传 `target` 只报「现在用的是哪个 + 可以换到哪些」，供她问一句「切哪个」。
+- 中文 / 简写兜一层别名（`酷狗MPV`、`mpv·网易云` 之类），语音转写歪了也认得。
+- 切 MPV 前先看 `ready.mpv`：没装 mpv.exe 就直接回一句人话，不会切到放不出声的源。
+- 切换**不搬歌**：返回值里明说「要接着听就再 `netease_play` 放一遍」；
+  `ENV_PROMPT.md` 也加了一条 —— 切完先问「要重放吗」，别自己宣布「已经在酷狗放了」。
+- `src/index.js` 的 `describe.tools` 补上这条（少写会被宿主 `check:extension` 报红）。
+
+### MPV 播放模式：默认「随机」，并且记住手动切过的
+
+- `src/mpvio.js` 新增 `data\mpv-mode.json`：`setMode()` 成功就落盘，
+  MPV 管道刚建好时（`ensureRunning`）把上次的模式设回去。
+- 文件不存在 = 从没选过 → **默认「随机」**（用户口径：「播放列表后面那个默认选择是随机」）。
+  以前不落盘也不设，MPV 每次重启都回落到它自己的默认值，面板上一直显示「关闭」。
+- 另加 `ensureMode()`：插件一启动就探一下 MPV，在跑就按盘上的模式设一遍。
+  MPV 是常驻进程，关了 Coopanion 也不退出 —— 只挂在 `ensureRunning` 上的话，
+  一直在跑的那个永远轮不到「默认随机」（实测就是这个情况：MPV 19:09 起的，模式还是「关闭」）。
+
+## 0.2.52 — 2026-11-30
+
+接力卡里「接力落进『AI 推荐歌单』」那一组，改成跟播放器绑死：只有选「网易云客户端」时才能用。
+
+- 设置页那三个框（接力点歌歌单 / 这张歌单每天清零 / 几点清零）原来不管选哪个播放器都亮着，
+  可这张歌单只有「网易云客户端」在用：MPV 放的是自己的播放队列、根本不读客户端歌单，
+  酷狗客户端也管不了歌单。现在整组一起灰掉：`.np-dim` + 三个控件真 `disabled`（数字框也认 `enabled` 了），
+  鼠标点不了、Tab 也进不去，hover 直接说明上面这个原因。
+  只灰这一组，**整张接力卡不动** —— 接力开关、来源、播报、此刻设置照旧能用。
+- 判据仍由后端 `playerSnapshot().dim.chainPlaylistGroup` 给（`!needsNeteaseClient`），前端不自己算。
+- 后端兜一道：`pickTargetPlaylist()` 与 `dailyClearReco()` 在非网易云客户端时直接返回空 /
+  `reason:'not-netease-client'`，旧配置里残留的勾不会再把歌单名塞给别的后端。
+
+## 0.2.51 — 2026-11-30
+
+修「点《消愁 (Live)》报不能播放，队列里却进了原版《消愁》」；同时把「带 Live / 不带 Live」定死为两首歌。
+
+- 根因：`chain.json` 的 `base.id` 存的是酷狗 MixSongID（如 `192317280`），而 `neteaseResolve()` 只要看到 `/^\d{4,}$/` 就当网易云 songId 直接用，于是压根没搜索就去取链，必失败。
+- `src/playerplay.js` 新增 `neteaseIdTrusted()`：纯数字 id 不代表「网易云 id」，先问曲库——曲库里有网易云这条才走 id 快路径；曲库说它是酷狗的（有 `kugou:<id>` 记录）就强制按歌名+歌手搜。脏 id 不再写进曲库，避免下次被自己写脏的记录反向骗过。
+- 取链失败后用「已确认的歌名 + 歌手」**重查一次 id 再试一次**（实测《消愁 (Live)》359ms → 命中 `1400244294` → 320k 直链）；重查仍失败就如实报错，绝不拿别的版本顶。
+- `src/playlink.js`：`neteaseCandidates()` 先做写法归一（全角括号 `（）`、全角斜杠 `／`、全角空格 `\u3000`）；实测 `消愁（Live）` 以前 exact=0 必失败，现在命中 `1400244294`。
+- 版本标记口径（用户要求）：**带 Live 与不带 Live 是两首歌，不能记成一首**。
+  - 酷狗 `kugouCandidates()` 原来「候选带 LIVE 且去掉标记后同名」就算 exact，且 exact 里优先 LIVE —— 点原版会被现场版顶替；现在改成「只有点歌名自己写了 Live/现场，才认现场版」，优先 LIVE 的规则也只在点 Live 时生效。
+  - `src/trackdb.js` `putTrack()`：同一个 id 被不同来源用不同写法喂进来时（酷狗窗口标题 `消愁 (Live)` vs 搜歌结果 `消愁`），保留带版本标记的那个，不再把 Live 抹掉。
+- 账本与榜单本来就按 `client:id` / `歌名|歌手` 记，版本天然分开，本次未改。
+- 新增（用户要求）：网易云账号卡下面加一个和酷狗一样的「搜歌」框。
+  - `src/neteasepanel.js` 新增 `neteaseSearch()`：只发一次 `api/search/get`，不需要 `MUSIC_U`、不弹窗；返回 歌名 / 歌手 / 专辑 / 时长 / 付费标记。
+  - `src/panel.js` 新增两条方法：`neteaseSearch`、`neteasePlay`（后者要求当前播放器是网易云源，否则拒绝，免得数值 id 被送去酷狗）。
+  - 前端 `webui/panel.js`：账号卡里音质选择下面多了搜索行 + 结果列表，点一条直接播（走 `playSong`，会照常记点歌次数）。
+- 修 0.2.51 自己的两个问题（实测反馈）：
+  - `kugouLookup()` 里用了 `kugouCandidates()` 内部的 `wantLive`，一点酷狗歌就抛 `wantLive is not defined`，整条酷狗点歌全废 —— 已在 `kugouLookup()` 里自己算。
+  - 「网易云卡 / 酷狗卡 互斥变灰」原来只加 `.np-dim`（压暗 + 挡鼠标），现在判定挪到 `paintPlayer()` 最前面，并把卡内 `input/button/select` 真正 `disabled`、`tabindex` 置 -1：变灰就是选不了、也搜不了，键盘 Tab 也进不去。
+  - 此刻页那行「网易云没开 —— 只有真要放歌的时候她才会去打开它」整行删掉（用户口径）：客户端开没开是她的内务，选 MPV 时完全无关，挂着只像报错。「播放器没连上」也不再拿网易云客户端当判据（新增 `clientGate`，只在网易云客户端后端生效）。
+
+## 0.2.50 — 2026-11-30
+
+修复 MPV·网易云会员直链 403 / 不播放 / 跳到别的歌。
+
+- 实测网易云 `song/enhance/player/url/v1` 返回的 `m704` / `m804` 直链在当前网络下返回 `403`（`X-AUTH-MSG: auth failed - origin failed`）；同一串 path/query/authSecret 换到 `m701/m702/m703/m801/m802/m803` 可正常 `206 audio/mpeg`。
+- `src/playlink.js` 新增 `neteaseFastCdnUrl()`：拿链后按码率直接换节点——320k/无损换 `m701` 系，128k 保持 `m8`/`m7`；保留 path/query/authSecret，不发起探测，额外耗时 0ms。
+- 去掉取链后对原链接的 HEAD：原节点 403 时会白等约 80ms，且体积 `d.size` 已由接口返回，实测与可用节点 `Content-Range` 一致。
+- 实测《碎碎念》原链 `m804` 403；换 `m701` 后 MPV 实播成功（`playing=true`、`dur=132.75s`、`trackId=2097443876`）。
+- 多首验证：《后来》《真的爱妳》《予你》《慌啥子嘛》《碎碎念》换 `m701` 后均为 `206`；《平凡之路》128k 原节点 `m8` 本身可用，换 `m701` 会 400，因此按码率分流。
+
+## 0.2.49 — 2026-11-30
+
+网易云 `MUSIC_U` 解密后明文存盘；失效自动重读，读不到再弹登录框。
+
+- `src/neteasepanel.js`：解出的 `MUSIC_U` 明文写入 `data\netease-session.json`（含账号昵称、会员类型、保存时间、有效期）；下次启动优先复用，不再每次起 PowerShell 解密。
+- 取链遇到 `-110` / `-460` / `301`（或账号接口 `200` 但没 profile）时，丢掉旧 session，自动重新读本地 `Cookies` 解密一次，再重试；只重试一次，避免死循环。
+- 本地 Cookies 已过期也会跳过；`neteaseSnapshot` 首次打开时如果没有 session，会自动读一次并保存。
+- 账号卡新增登录提示框：读不到可用 `MUSIC_U` 时显示「需要登录网易云」，可「打开网易云客户端」；打开后每 5 秒自动尝试读取，最多 4 次，登录成功就自动收起。
+- 账号卡文案改为「读取并保存」「清除已保存凭据」，并明确写明 `MUSIC_U` 明文会存到 `data\netease-session.json`、会跟 `data` 备份一起走。
+- `src/playlink.js`：`getNeteaseCookie(cfg)` 改为使用保存的 session；失效时调用 `refreshNeteaseCookie()` 重读并重试。
+- 实测：本地解出 994 字节 `MUSIC_U`；session 文件写入/读回一致；账号 `vipType=110`；《后来》320k 13,658,950 字节、无损 39,218,044 字节。
+
+## 0.2.48 — 2026-11-30
+
+网易云账号卡 + 本地 MUSIC_U 取会员直链，MPV·网易云也能选 320k / 无损。
+
+- 新增 `src/neteasepanel.js`：读 `%LOCALAPPDATA%\NetEase\CloudMusic\webapp*\Cookies` 和同目录 `LocalPrefs.json`，用 Windows DPAPI 解出 AES key，再用 AES-256-GCM 解出 `MUSIC_U`；不需要网易云客户端在线，也不需要浏览器/CDP。
+- `src/playlink.js` 的 `neteaseUrl()` 改成优先用本地 `MUSIC_U` 调 `song/enhance/player/url/v1`，按 `neteaseTier` 取 128k / 320k / 无损；没有登录态或接口失败才回退匿名 `outer/url`。`playerplay.js` 调用时传入当前配置。
+- 「模型」页新增「网易云账号」卡：显示账号昵称/会员、`MUSIC_U` 尾号、本地数据目录、有效期、上次读取；提供「读取本地登录态」「验证账号」「清除内存」，Cookie 明文不回前端、不写配置。
+- 播放器卡音质三档从「只对 MPV·酷狗」改为「MPV·网易云 / MPV·酷狗」都显示；新增 `neteaseTier`，和 `kugouTier` 各存一个键，切音源不互相覆盖。
+- 实测本地 `MUSIC_U` 解出 994 字节；账号 `vipType=110`；《后来》320k 13,658,950 字节、无损 39,218,044 字节；《平凡之路》没有更高档，自动回退 128k。
+
+## 0.2.47 — 2026-11-30
+
+酷狗 MPV 队列行补 MixSongID，不再把 hash 当歌曲 ID。
+
+- `mpvio.playUrl()` / `enqueueUrl()`：写入队列时把 `meta.mixSongId` 一并带上。
+- `mpvio.listEntry()` / `saveNow()`：酷狗行只有 `mixSongId`、没有 `id` 时，统一用 MixSongID 当 `id` 落盘。
+- `playerctl.mpvIdentity()` 最后兜底：MPV 歌名/歌手全缺时，先按 hash 查本地 `trackdb`，本地没有再用 `ensureTrack()`（hash + albumId → `kugouMeta`）补 MixSongID；只有确实补不到才退回 hash。
+- 实测 `mpv-list.json` 里 45 条酷狗行原本 `id` 全为空、只有 hash；同一条 hash+albumId 能查回正确的 `album_audio_id`（MixSongID）。
+
+## 0.2.46 — 2026-11-30
+
+网易云 MPV 乱码标题改为按 songId 回填，不再只靠标题猜歌名。
+
+- `mpvio.resolveNeteaseMeta()`：只给网易云 songId 时，先查本地 `trackdb`；本地没有或字段不全，再查官方 `song/detail`，查到写回曲库（歌名、歌手、时长）。
+- `mpvio.ensureCurrentIdentity()`：当前 MPV 行如果是网易云，按 playlist `filename` 里的 `id=` 取 songId，回填 `title`/`artist`，并写回 `mpv-list.json`、`mpv-now.json`；不是网易云就原样返回。
+- `mpvio.syncQueueWithPlaylist()`：队列行缺 ID/source 时，从当前 MPV 条目的原始 URL 补齐；`obj%2F...` 仍只当无效标题，32 位 hex 不当歌曲 ID。
+- `mpvio.readList()`：保留有 URL、标题为空的行，长驻面板/重启后仍能按 ID 回填。
+- `playerctl.ctlState()`：MPV 后端在身份核对前先跑一次 `ensureCurrentIdentity`，当前网易云曲目的标题/歌手/ID 会一起补齐。
+
+## 0.2.45 — 2026-11-30
+
+修 MPV·网易云播 `outer/url` 直链时，面板把 `obj%2F...mp3` 内部文件名当歌名显示。
+
+- 新增 `mpvio.cleanMpvTitle()`：把 `obj%2f` / `obj/` 开头、`http(s)://`、`%2f` + `.mp3` 结尾、以及超过 96 字符的 MPV `media-title` 判为无效；只作用于 MPV 自己报的标题，队列/用户歌名不受影响。
+- `mpvio.syncQueueWithPlaylist()`：匹配队列时把内存队列和 `mpv-list.json` 一起参与；匹配不到当前 URL 时用 `mpv-now.json` 兜底补歌名/歌手/ID，避免长驻面板因旧内存队列把新歌标题留空。
+- `mpvio.current()`：队列里当前格标题为空时，按 URL 核对后用 `mpv-now.json` 补回，绝不拿上一首顶替。
+- `playerctl.js`：`mpvIdentity()` 和 `shownTitle` 都过滤掉 MPV 的 URL 型标题；面板顶部和播放列表当前行不会再显示编码串。
+
+## 0.2.44 — 2026-11-30
+
+榜单页打开后冻结排序，点歌只补「当前播放器那一列」的旧歌单曲时长。
+
+- `webui/panel.js`：去掉 5 秒自动重画；表格打开期间歌曲行、排序、听歌次数、累计时长全部保持原样。只有切换歌曲榜/歌手榜、切换点歌/听歌口径、或关闭后重新可见时才拉全量快照。
+- 点歌不再 `tick()` 整表重画；只按当前播放器对应的列（网易云/酷狗）判断该列是否缺单曲时长。已有值就完全不动作，缺失才请求补一次，另一列缺不缺都不查。
+- 补到时长后只改那一行的对应格子，不重排、不清表，滚动位置保持不动。
+- 新增 `trackdb.fillTrackDuration()`：按当前源补单曲时长；老记录只差时长时也不会因为“曲库已有歌名”提前返回。歌名/歌手核对、ID/hash 匹配沿用原播放链规则，不跨源、不用时长猜版本。
+- `playerplay.js` / `play.js`：点歌返回里带上 `durationMs` 和实际源；MPV 网易云路径用已解析的 songId 查官方时长，MPV 酷狗/客户端优先复用 `songinfo` 里的 `timelength`。
+- `src/panel.js` 的 rank 快照带上当前播放器 `playerSource`，前端据此决定点歌时要不要补时长。
+
 ## 0.2.43 — 2026-11-30
 
 网易云榜单改成直接走网络，不再依赖网易云客户端；MPV 模式也能正常取榜。

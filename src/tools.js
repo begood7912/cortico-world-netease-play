@@ -25,7 +25,7 @@ import { clearQuiet } from './quiet.js';
 import { cdpAlive, ensureClient } from './client.js';
 // 0.1.38（用户口径）：AI 点的歌也必须走**当前选的播放器**，不能一律塞网易云。
 import { playOnBackend } from './playerplay.js';
-import { playerNeeds, playerMeta } from './playerpanel.js';
+import { playerNeeds, playerMeta, playerSet, playerSnapshot } from './playerpanel.js';
 import { ctlDo } from './playerctl.js';
 // 0.1.39（测试3）：酷狗客户端只弹第一首，其余进插件小队列，按「下一首」依次放
 import { clearKugouQueue, setKugouQueue, kugouQueueLen } from './kgqueue.js';
@@ -201,8 +201,66 @@ export const PLAYER_CTL_DECL = {
   tags: ['act'],
 };
 
-function fmtReco(items, source) {
-  const tag = source === 'weather' ? '（按天气）' : '（按听歌历史）';
+/**
+ * 0.2.53（用户口径，方案 A）：换播放器 —— 歌从哪个音源来（网易云 / 酷狗）× 谁来放（客户端 / MPV）。
+ *
+ * 为什么单独一个工具而不是让 AI 自己动配置：模型碰不到配置，以前说「换到酷狗」只能嘴上答应，
+ * 歌还从网易云出。这个工具只做一件事：把 `playerBackend` 改成一个确定的 id，改完立刻回读。
+ *
+ * 不传 target = 只报现状 + 可选清单（她要问「切哪个」时用这个，不用瞎猜）。
+ * 切换**不会**把正在放的这首搬到新后端 —— 要接着听就再调 netease_play 重放一遍。
+ */
+export const SOURCE_DECL = {
+  name: 'netease_source',
+  description:
+    '换播放器 / 换音源 / 换个来源：歌从哪个音源来（网易云 / 酷狗）× 谁来放（客户端 / MPV），四选一：'
+    + 'netease-client（网易云客户端）、kugou-client（酷狗客户端）、'
+    + 'mpv-netease（MPV 放网易云的歌）、mpv-kugou（MPV 放酷狗的歌）。'
+    + '对方说「换到酷狗」「用 MPV 放」「切回网易云客户端」时用。'
+    + '不传 target 只报现在用的是哪个、有哪些可选，不切换。'
+    + '切源不会把正在放的这首带过去；要接着听就在切完之后再用 netease_play 放一遍同一首。',
+  parameters: {
+    type: 'object',
+    properties: {
+      target: {
+        type: 'string',
+        enum: ['netease-client', 'kugou-client', 'mpv-netease', 'mpv-kugou'],
+        description: '要换到哪一档；不给就只报现状和可选清单',
+      },
+    },
+    required: [],
+  },
+  tags: ['act'],
+};
+
+/** 口语 / 缩写 → 四个正式 id。模型偶尔会把中文或简写塞进 target，这里兜一层。
+ *  比对前统一去空格、连字符和间隔号（「MPV · 酷狗」「酷狗MPV」「mpv-kugou」认成同一个）。 */
+const normSourceKey = (v) => String(v || '').trim().toLowerCase().replace(/[\s·_\-]+/g, '');
+const SOURCE_ALIASES = {
+  netease: 'netease-client',
+  neteaseclient: 'netease-client',
+  clientnetease: 'netease-client',
+  网易云: 'netease-client',
+  网易: 'netease-client',
+  网易云客户端: 'netease-client',
+  客户端网易云: 'netease-client',
+  kugou: 'kugou-client',
+  kugouclient: 'kugou-client',
+  clientkugou: 'kugou-client',
+  酷狗: 'kugou-client',
+  酷狗客户端: 'kugou-client',
+  客户端酷狗: 'kugou-client',
+  mpvnetease: 'mpv-netease',
+  neteasempv: 'mpv-netease',
+  网易云mpv: 'mpv-netease',
+  mpv网易云: 'mpv-netease',
+  mpvkugou: 'mpv-kugou',
+  kugoumpv: 'mpv-kugou',
+  酷狗mpv: 'mpv-kugou',
+  mpv酷狗: 'mpv-kugou',
+};
+
+function fmtReco(items, source) {  const tag = source === 'weather' ? '（按天气）' : '（按听歌历史）';
   if (!items || !items.length) return `现在还没有推荐结果${tag}。`;
   return [`推荐${tag}（前五）：`, ...items.slice(0, 5).map((x, i) => `${i + 1}. ${x.name}${x.artist ? ` / ${x.artist}` : ''}`)].join('\n');
 }
@@ -714,6 +772,32 @@ export function makeTools(world) {
           prev: '已切到上一首。',
         }[action] || '已执行。';
         return label;
+      },
+    },
+    {
+      ...SOURCE_DECL,
+      handler: async (args) => {
+        const c = cfg();
+        const snap = playerSnapshot(c);
+        const curLabel = (snap.meta && snap.meta.label) || snap.backend || '?';
+        const list = (snap.players || [])
+          .map((p) => `${p.label}（${p.id}）`)
+          .join('、');
+        const raw = String((args && args.target) || '').trim().toLowerCase();
+        if (!raw) return `现在用的是「${curLabel}」。可以换到：${list}。要换哪个？`;
+        const id = SOURCE_ALIASES[normSourceKey(raw)] || raw;
+        if (!(snap.players || []).some((p) => p.id === id)) {
+          return `没有这个播放器：${raw}。能选的是：${list}。`;
+        }
+        /* 切 MPV 前先确认 exe 在 —— 切过去才发现没装，会比不切更糟（她还会说「换好了」）。 */
+        if (id.startsWith('mpv-') && snap.ready && snap.ready.mpv === false) {
+          return '这台机器上没找到 mpv.exe，「酷狗账号」卡里有下载入口 —— 先把 MPV 装上，再切 MPV。';
+        }
+        if (id === snap.backend) return `本来就用的「${curLabel}」，没动。`;
+        const r = playerSet((world && world.ctx) || {}, c, { backend: id });
+        if (!r || r.ok === false) return `没切成功：${(r && r.error) || '配置没写进去'}`;
+        const label = (r.meta && r.meta.label) || id;
+        return `已切到「${label}」。正在放的那首不会跟着换播放器 —— 要接着听，我再用 netease_play 放一遍。`;
       },
     },
   ];

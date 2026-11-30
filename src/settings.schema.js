@@ -78,6 +78,8 @@ export const SETTING_SCHEMA = Object.fromEntries([
   /* 0.1.38（用户口径）：音质只管 MPV·酷狗这一个后端（酷狗客户端自己不处理）。
      三档 sq / 320 / 128，选中即写即生效；下一次取链按档走，拿不到降一档。 */
   def('kugouTier', 'str', '320', { group: 'chain', affects: ['chain', 'cards'] }),
+  /* 0.2.48（用户口径）：MPV·网易云也加音质三档；和酷狗各存一个键，切音源不互相覆盖。 */
+  def('neteaseTier', 'str', '320', { group: 'chain', affects: ['chain', 'cards'] }),
   /* 0.2.20（用户口径）：MPV 那一条播放列表怎么留 ——
      clear = 每次点歌清空；keep = 永久保留，只往队尾加；limit = 固定上限，超了删最早的。
      默认 clear，保持 0.2.18 之前的行为。 */

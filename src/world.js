@@ -7,6 +7,8 @@ import { SETTING_SCHEMA } from './settings.schema.js';
 import { DEFAULT_PLAYLIST, PKG_ROOT } from './python.js';
 import { OPTIONS_KIND, nameById, refresh as refreshPlaylists } from './playlists.js';
 import { panelInvoke } from './panel.js';
+// 0.2.53：启动时把 MPV 的播放模式补一遍（默认随机）—— MPV 常驻，光等 ensureRunning 等不到
+import { ensureMode as ensureMpvMode, startIdleWatch, stopIdleWatch } from './mpvio.js';
 import { startSampler, stopSampler, setAnnouncer, setWarmer, setLikeSayer, setCommentSayer, setIdleSayer, setIdleSec, setIdleRepeat, setIdleAnchor, setChainGate, idleSecs, lastPlayedAt, lastTrack } from './listening.js';
 import { refresh as refreshOllama, refreshCloud, setCloudHint, cloudCfgOnDisk, cloudModelNames, EMBED_KIND, CHAT_KIND, MODEL_SOURCE_KIND, VRAM_MODE_KIND, hasModel } from './ollama.js';
 import { peekTake, generateTake } from './take.js';
@@ -341,6 +343,10 @@ export class NeteasePlayWorld {
     // 0.17.36：天气自动查询挂在这里 —— 世界一启动就每 15 分钟查一次并落盘，
     // 面板（模型页那张卡）和卡片5 都只读这一份，谁都不再单独打接口。
     startWeatherAuto(c);
+    // 0.2.53：MPV 一直在跑时，`ensureRunning` 那条路永远轮不到 —— 启动补一次播放模式（默认「随机」）
+    ensureMpvMode().catch(() => {});
+    // 0.2.55（用户口径）：空闲 10 分钟把 MPV 收掉，下次点歌再起（活着就复用，不新开）
+    startIdleWatch();
     // 0.17.76（用户口径）：启动后 4 分钟才预热第一批句子，别和宿主启动抢资源。
     // 这 4 分钟里面板只显示「还没算好」，想立刻看就点「换一批」。
     startWxWarmup(c);
@@ -1438,6 +1444,10 @@ export class NeteasePlayWorld {
    */
   async dailyClearReco(c, keep) {
     if (c.chainClearDaily === false) return { ok: false, reason: 'off' };
+    /* 0.2.52（用户口径）：清的是网易云账号里那张歌单，只有「网易云客户端」这条链路会往里加歌。
+       换成 MPV / 酷狗后歌根本不进这张单，再去清它只是白跑一趟（还可能把别的播放器
+       之前留下的歌清掉）—— 直接当「不生效」处理。 */
+    if (playerNeeds(c).needsNeteaseClient !== true) return { ok: false, reason: 'not-netease-client' };
     // 清空本身要两三秒（300 首要按批删），失败了每 12 秒触发一次太亏 —— 失败后冷却 5 分钟
     const now = Date.now();
     if (this._clearFailAt && now - this._clearFailAt < CLEAR_FAIL_COOLDOWN_MS) {
@@ -1546,6 +1556,7 @@ export class NeteasePlayWorld {
 
   async stop() {
     stopAnswerWatch();
+    stopIdleWatch();
     if (this._clientTimer) {
       clearInterval(this._clientTimer);
       this._clientTimer = null;

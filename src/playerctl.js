@@ -121,7 +121,7 @@ function identityFor(title, artist, source, timeoutMs = 6000) {
  *  - 返回 titleFromMpv / artistFromMpv，采集器据此决定哪些字段能落库、哪些不能反盖。
  */
 export async function mpvIdentity(md, cur, fallbackSource, cfg, mpvDurSec = 0) {
-  const mdTitle = str(md && md.title);
+  const mdTitle = mpvio.cleanMpvTitle(md && md.title);
   const mdArtist = str(md && md.artist);
   const qTitle = str(cur && cur.title);
   const qArtist = str(cur && cur.artist);
@@ -255,8 +255,28 @@ export async function mpvIdentity(md, cur, fallbackSource, cfg, mpvDurSec = 0) {
     return { title: title || qTitle, artist: mdArtist, id, hash, source, titleFromMpv: false, artistFromMpv: true };
   }
 
+  /* 分支四：MPV 歌名/歌手全缺 —— 整条用队列；但酷狗队列可能只有 hash，
+     0.2.47 起先按 hash 查本地/官方把 MixSongID 补回来，不能直接拿 hash 当歌曲 ID。 */
+  let id = qId;
+  let hash = qHash;
+  const known = getTrack(source, { id: qId, hash: qHash });
+  if (known) {
+    id = str(known.id) || qId;
+    hash = str(known.hash) || qHash;
+  }
+  const idIsHash = source === 'kugou' && /^[0-9A-F]{32}$/i.test(id);
+  if ((!id || idIsHash) && (qId || qHash)) {
+    const verified = await ensureTrack(cfg, {
+      source, id: qId, hash: qHash, albumId: qAlbumId,
+      title: qTitle, artist: qArtist, timeoutMs: 3000,
+    });
+    if (verified) {
+      id = str(verified.id) || qId;
+      hash = str(verified.hash) || qHash;
+    }
+  }
   return {
-    title: qTitle, artist: qArtist, id: qId || qHash, hash: qHash, source,
+    title: qTitle, artist: qArtist, id: id || qHash, hash, source,
     titleFromMpv: false, artistFromMpv: false,
   };
 }
@@ -345,8 +365,15 @@ export async function ctlState(cfg, nowIn) {
 
   if (needs.backend === 'mpv') {
     const s = await mpvio.status();
-    if (!s) return { ...base, detected: 'mpv', via: VIA.mpv, viaEn: VIA_EN.mpv, error: mpvio.mpvExists() ? 'MPV 没在跑' : '本机还没有 mpv' };
-    const cur = mpvio.current(s.playlistPos);
+    /* 0.2.54（用户口径）：MPV 没在跑时状态条也别空着 —— 显示盘上记着的音量，
+       它就是要起的那个值；这样「设好就一直保持」在没放歌的时候也看得见。 */
+    if (!s) return { ...base, volume: mpvio.savedVolume(), detected: 'mpv', via: VIA.mpv, viaEn: VIA_EN.mpv, error: mpvio.mpvExists() ? 'MPV 没在跑' : '本机还没有 mpv' };
+    /* 0.2.46：MPV 网易云的 obj%2F 标题里没有 ID；先按 playlist filename 的 songId
+       查本地/官方，回填当前行的标题和歌手，再走后面的身份核对。idle 时没有当前曲目，
+       不拿旧队列去回填。 */
+    const cur = s.idle
+      ? mpvio.current(s.playlistPos)
+      : ((await mpvio.ensureCurrentIdentity(cfg, 3000)) || mpvio.current(s.playlistPos));
     const q = mpvio.queueSnapshot(s.playlistPos);
     const md = (s.metadata && typeof s.metadata === 'object') ? s.metadata : {};
     /* 0.2.29：MPV 的标签先定歌名/歌手。
@@ -354,7 +381,7 @@ export async function ctlState(cfg, nowIn) {
        队列/曲库/官方只补 ID 和缺的那一项，不能反盖 MPV 已经给出的字段。 */
     const ident = await mpvIdentity(md, cur, needs.source, cfg, s.duration);
     // 播放列表里当前这一行也按同一条身份结果显示；其它行没有 MPV 标签，保留队列原值。
-    const shownTitle = ident.title || s.title || '';
+    const shownTitle = ident.title || mpvio.cleanMpvTitle(s.title) || '';
     const shownArtist = ident.artist;
     const queueNow = q.queue.map((it, i) => (
       i === q.index

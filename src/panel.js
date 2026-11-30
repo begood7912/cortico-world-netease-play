@@ -31,6 +31,8 @@ import { hasModel } from './ollama.js';
 import { cloudPanelSnapshot, cloudPanelSetSource, cloudPanelSave, cloudPanelList } from './cloudpanel.js';
 // 0.1.32：酷狗页签 —— 从本机浏览器登录态里取 userid / token
 import { kugouSnapshot, kugouFetchToken, kugouOpenBrowser, kugouOpenLogin, kugouProbeToken, kugouClear, kugouMpvStatus, kugouMpvDownload, kugouSearch } from './kugoupanel.js';
+/* 0.2.48/0.2.49：网易云账号卡 —— 从本机客户端 Cookies 里解 MUSIC_U；明文 session + 失效自动重读。 */
+import { neteaseSnapshot, neteaseFetch, neteaseProbe, neteaseClear, neteaseSetTier, neteaseLogin, neteaseSearch } from './neteasepanel.js';
 import { settingsSnapshot, settingsSet, settingsSetMany, aboutInfo, weatherSnapshot } from './settingspanel.js';
 // 0.1.36：播放器卡 —— 歌从哪来（网易云 / 酷狗）× 谁来放（客户端 / MPV）
 import { playerSnapshot, playerSet, playerSetCharts, playerNeeds } from './playerpanel.js';
@@ -205,7 +207,7 @@ function toIso(savedAt) {
  *
  * 两套排序都排好再交给前端，前端切口径只是换个数组，不用自己重算名次。
  */
-async function rankSnapshot(limits = { rankTracks: 100, rankArtists: 30 }) {
+async function rankSnapshot(limits = { rankTracks: 100, rankArtists: 30 }, cfg = null) {
   const [led, listens] = await Promise.all([readLedger(), readListens()]);
 
   const raw = Object.entries(led.songs || {}).map(([key, v]) => {
@@ -361,6 +363,7 @@ async function rankSnapshot(limits = { rankTracks: 100, rankArtists: 30 }) {
     artists,
     artistsByListen,
     ledgerUpdated: String(led.updated || ''),
+    playerSource: playerNeeds(cfg || {}).source,
     at: Date.now(),
   };
 }
@@ -809,6 +812,10 @@ async function nowSnapshot(cfg, ctx) {
     clientOpen: !!(lastAlive() && lastAlive().ok),
     // 0.16.42：进程在、只是没开调试端口时不能一口咬定「网易云没开」——用户截图那次的困惑就是这个
     clientRunning,
+    /* 0.2.51（用户口径）：上面那两句提示只对「网易云客户端」这条路有意义。
+       选了 MPV·网易云 / MPV·酷狗 / 酷狗客户端时，网易云窗口开没开跟她能不能放歌毫无关系，
+       再挂一行「网易云没开」只会让人以为出故障了 —— 前端据此决定要不要显示。 */
+    clientGate: playerNeeds(cfg || {}).needsNeteaseClient === true,
     // 「一直保持安静」（0.0.1.6.36）：她这会儿不主动开口，面板要写明，并且给一个「恢复」的入口
     quiet: peekQuiet(cfg),
     // 接力点歌：她递过来的下一首（播放中也会出现，这是它的主场景）
@@ -980,7 +987,7 @@ export async function panelInvoke(cfg, panel, method, args, ctx, worldIn) {
       return rankSnapshot({
         rankTracks: Number(a.rankTracks) > 0 ? Number(a.rankTracks) : 100,
         rankArtists: Number(a.rankArtists) > 0 ? Number(a.rankArtists) : 30,
-      });
+      }, c);
     }
     // 榜单上点歌名就播那一首 —— 实现见 playTrack()，跟「此刻」页的推荐卡是同一套。
     if (method === 'play') return playTrack(c, a, panel);
@@ -1067,6 +1074,22 @@ export async function panelInvoke(cfg, panel, method, args, ctx, worldIn) {
       return playTrack(c, a, 'model');
     }
     if (method === 'kugouSearch') return kugouSearch(a.keyword, a);
+    /* 0.2.48/0.2.49：网易云账号卡 —— 本地 Cookies 解密 + 明文 session；失效自动重读。 */
+    if (method === 'neteaseSnapshot') return neteaseSnapshot(c);
+    if (method === 'neteaseFetch') return neteaseFetch(ctx, c);
+    if (method === 'neteaseProbe') return neteaseProbe(c);
+    if (method === 'neteaseClear') return neteaseClear(ctx, c);
+    if (method === 'neteaseLogin') return neteaseLogin(c);
+    if (method === 'neteaseSetTier') return neteaseSetTier(ctx, c, a.tier);
+    /* 0.2.51（用户口径）：网易云账号卡下面加一个和酷狗一样的搜歌框；
+       搜出来的那条点一下直接播 —— 当前播放器必须是网易云源，否则数值 id 会被送去酷狗。 */
+    if (method === 'neteaseSearch') return neteaseSearch(a.keyword, a);
+    if (method === 'neteasePlay') {
+      if (playerNeeds(c).source !== 'netease') {
+        return { ok: false, error: '当前播放器不是网易云，先在「播放器」卡切到网易云客户端或 MPV·网易云' };
+      }
+      return playTrack(c, a, 'model');
+    }
     return { error: `model 没有 ${method} 这个方法` };
   }
 

@@ -52,6 +52,10 @@ export default {
         let last = null;
         let draw = () => {};
         let busyPlay = false;
+        /** 0.2.44：当前播放器对应哪一列（netease/kugou）；表格打开期间冻结，只用来点歌补时长。 */
+        let currentSource = '';
+        /** 面板是否重新变为可见，用于「关闭再打开」的兜底刷新；可见期间不做任何自动刷新。 */
+        let panelVisible = true;
         let activeArtist = '';
         /** 0.2.40：行内歌手框的锚点；openWrap 记住被拉高的榜单外层。 */
         let openWrap = null;
@@ -69,7 +73,7 @@ export default {
         ], {
           value: view,
           size: 'sm',
-          onSelect: (value) => { view = value; savePrefs({ view, metric }); if (last) draw(last); },
+          onSelect: (value) => { view = value; savePrefs({ view, metric }); void tick(); },
         });
 
         const metrics = ui.segmented([
@@ -78,7 +82,7 @@ export default {
         ], {
           value: metric,
           size: 'sm',
-          onSelect: (value) => { metric = value; savePrefs({ view, metric }); if (last) draw(last); },
+          onSelect: (value) => { metric = value; savePrefs({ view, metric }); void tick(); },
         });
 
         const bar = ui.rowbar();
@@ -282,6 +286,13 @@ export default {
           const hint = target.querySelector('.np-play-hint');
           const hintText = hint ? hint.textContent : '';
           if (hint) hint.textContent = zh ? '▷ 起播中…' : '▷ starting…';
+          // 0.2.44：只有「听歌榜」里当前播放器那一列缺时长时，才请后端顺手补一次；
+          // 另一列缺不缺都不管，当前列已经是全的就完全不动作。
+          const row = target.closest('tr');
+          const inListen = !!(row && row.closest && row.closest('.np-rank-listen'));
+          const kind = currentSource === 'kugou' ? 'kugou' : currentSource === 'netease' ? 'netease' : '';
+          const hasDur = !!(kind && item.durByClient && item.durByClient[kind] && Number(item.durByClient[kind].sec) > 0);
+          const needDuration = !!(inListen && kind && !hasDur);
           try {
             // args 必须是 JSON 数组（宿主协议要求），参数对象放第 0 项
             // songId 有就用，没有退回 id —— 推荐项存的是 `id`，早先这里只认 `songId`，
@@ -291,9 +302,16 @@ export default {
               artist: item.artist,
               songId: item.songId || item.id,
               source: sourceOf(item),
+              needDuration,
+              durationSource: kind,
             }]);
             ui.toast(r.message || (r.ok ? (zh ? '已开始播放' : 'Playing') : (zh ? '播放失败' : 'Failed')), r.ok ? 'ok' : 'bad');
-            if (r.ok) void tick();
+            // 只补这一格：不 tick、不清表、不重排、不动滚动位置。
+            if (needDuration && Number(r.durationMs) > 0 && (r.durationSource === kind || !r.durationSource)) {
+              setClientDurCell(row, kind, Number(r.durationMs));
+              item.durByClient = item.durByClient || {};
+              item.durByClient[kind] = { sec: Math.round(Number(r.durationMs) / 1000), at: new Date().toISOString() };
+            }
           } catch (e) {
             ui.toast(e instanceof Error ? e.message : String(e), 'bad');
           } finally {
@@ -430,6 +448,18 @@ export default {
         };
 
         /**
+         * 0.2.44：点歌后只改「当前播放器对应那一列」的单曲时长格子。
+         * 不重画整张表 —— 行序、滚动位置、听歌次数/总时长都保持点下去那一刻的样子。
+         */
+        const setClientDurCell = (row, kind, ms) => {
+          if (!row || !row.cells) return;
+          const idx = kind === 'kugou' ? 4 : kind === 'netease' ? 3 : -1;
+          if (idx < 0 || !(Number(ms) > 0)) return;
+          const cell = row.cells[idx];
+          if (cell) cell.textContent = dur(Math.round(Number(ms) / 1000));
+        };
+
+        /**
          * 0.2.27：前三名卡片整块去掉，表格直接从第 1 名开始列。
          * 点歌名仍走同一套 play()，不再有「前三名单独展示」的空档。
          */
@@ -455,6 +485,7 @@ export default {
 
         draw = (s) => {
           last = s;
+          currentSource = String((s && s.playerSource) || '');
           const limits = s.limits || { rankTracks: 0, rankArtists: 0 };
 
           statsHost.replaceChildren(ui.statgrid([
@@ -517,8 +548,25 @@ export default {
           }
         }
 
+        const panelOnScreen = () => {
+          try {
+            if (!ctx.root || ctx.root.isConnected === false) return false;
+            return !(ctx.root.getClientRects && ctx.root.getClientRects().length === 0);
+          } catch {
+            return true;
+          }
+        };
+
+        panelVisible = panelOnScreen();
         void tick();
-        ctx.interval(() => void tick(), 5000);
+        /* 0.2.44：表格打开期间不再每 5 秒重画。
+           只有「关掉再打开」这种从不可见回到可见的瞬间才拉一次全量快照，
+           切换歌曲榜/歌手榜、点歌/听歌口径在 onSelect 里单独刷新。 */
+        ctx.interval(() => {
+          const nowVisible = panelOnScreen();
+          if (nowVisible && !panelVisible) void tick();
+          panelVisible = nowVisible;
+        }, 2000);
       },
     },
 
@@ -1185,7 +1233,9 @@ export default {
             sub.textContent = t.previewSub(st.preview.title);
           } else {
             /* 客户端进程在着（只是调试端口没开）就别喊「播放器没连上」——那读着像报错 */
-            title.textContent = (st.clientOpen || st.clientRunning) ? t.notPlaying : t.playerOff;
+            /* 0.2.51：选 MPV / 酷狗时网易云窗口开没开跟这页无关，别拿它判「没连上」 */
+            const clientOk = st.clientGate === true ? (st.clientOpen || st.clientRunning) : true;
+            title.textContent = clientOk ? t.notPlaying : t.playerOff;
             sub.textContent = '';
           }
           // 网易云不给播放进度，条已经去掉（见 RUN-REQUIREMENTS 第九节）
@@ -1400,11 +1450,8 @@ export default {
              那句话和「要放歌吗」的三选项都由桌宠气泡（pet_say + pet_ask）负责，
              面板只留「已经安静 N 分钟」这行小字，说明她还没到点开口。
              旧逻辑（橙线卡片 + 就放《X》+ 是/不用了）整块撤掉，见 RUN-REQUIREMENTS 第四十一节。 */
-          if (st.playing === false && st.clientOpen === false) {
-            // 0.0.1.6.34：客户端没开时，安静多久都没意义 —— 她会不开口，用户要知道为什么
-            // 0.16.42：分两种 —— 进程在只是没开调试端口 / 压根没开
-            tailNodes.push(el('p', 'np-muted np-client-off', st.clientRunning ? t.clientNoPort : t.clientOff));
-          }
+          /* 0.2.51（用户口径）：这行「网易云没开」直接去掉 —— 客户端开没开是她的内务，
+             选 MPV 时更是完全无关，挂在面板上只会像报错。 */
           if (!st.playing && Number(st.idleSec) > 0) {
             tailNodes.push(el('p', 'np-muted np-idle-quiet', t.idleHint(Math.round(st.idleSec))));
           }
@@ -2436,6 +2483,433 @@ export default {
           return c;
         }
 
+        /* ---------- 0.2.48（用户口径）：网易云账号卡 ----------
+           样式照「酷狗账号」卡，但内容换成本地 Cookies：
+           不开客户端、不开浏览器，直接读 %LOCALAPPDATA%\\NetEase\\CloudMusic\\webapp*\\Cookies，
+           DPAPI + AES-GCM 解出 MUSIC_U，再验一次账号。
+           0.2.49：MUSIC_U 明文存 data\netease-session.json；失效自动重读，
+           读不到时卡片顶部出登录框，可打开客户端并自动轮询读取。 */
+        function buildNeteaseCard() {
+          const n = zh
+            ? {
+              title: '网易云账号',
+              en: 'NetEase',
+              account: '账号',
+              cookie: '登录凭据',
+              source: '本地数据',
+              expires: '有效期',
+              at: '上次读取',
+              noAccount: '未读取',
+              accountSaved: '已保存（未验证）',
+              noCookie: '未读取',
+              noSource: '没找到本地 Cookies',
+              noExpires: '未知',
+              cookieTail: 'MUSIC_U 尾号 ',
+              read: '读取并保存',
+              reading: '正在读本地 Cookies…',
+              verify: '验证账号',
+              verifying: '正在验证…',
+              clear: '清除已保存凭据',
+              cleared: '已清掉 session 文件和内存里的 MUSIC_U（网易云本地 Cookies 没动）',
+              guide: '不用开客户端或浏览器。点「读取并保存」会读网易云客户端留下的 Cookies，DPAPI + AES 解出 MUSIC_U，并明文存到 data\\netease-session.json；失效会自动重读。',
+              ok: '已读取并保存，账号可用',
+              fail: '读取失败',
+              sourceSession: '已保存（netease-session.json）',
+              loginTitle: '需要登录网易云',
+              loginText: '没有可用的 MUSIC_U。请打开网易云客户端登录，登录后点「读取并保存」；如果本机能自动读到，就不会弹这个框。',
+              openClient: '打开网易云客户端',
+              opening: '正在打开…',
+              loginRead: '我已登录，读取',
+              loginNoClient: '没找到客户端路径，先在「听歌设置」里填客户端 exe',
+              tier: '音质（MPV·网易云）',
+              tierNote: '选中即保存，下一次取直链按这一档；拿不到就自动降一档。',
+              searchTitle: '搜歌（后台接口，不弹窗、不用登录）',
+              searchPh: '歌名，可带歌手',
+              search: '搜索',
+              searching: '正在搜…',
+              needKw: '先填歌名再搜',
+              searchFail: '搜索失败',
+              searchEmpty: '什么都没搜到',
+              searchOk: (n, total) => `共 ${total} 条，显示 ${n} 条`,
+              playHint: '▷ 播放',
+              playStarting: '▷ 起播中…',
+              paidTag: '付费',
+              freeTag: '免费',
+              foot: 'MUSIC_U 明文保存在 data\\netease-session.json，会跟 data 目录一起备份；别把配置或备份发给别人。',
+              loading: '正在读本地状态…',
+            }
+            : {
+              title: 'NetEase account',
+              en: 'NetEase',
+              account: 'Account',
+              cookie: 'Credential',
+              source: 'Local data',
+              expires: 'Expires',
+              at: 'Last read',
+              noAccount: 'not read',
+              accountSaved: 'saved (not verified)',
+              noCookie: 'not read',
+              noSource: 'no local Cookies',
+              noExpires: 'unknown',
+              cookieTail: 'MUSIC_U tail ',
+              read: 'Read & save',
+              reading: 'Reading local Cookies…',
+              verify: 'Verify account',
+              verifying: 'Verifying…',
+              clear: 'Clear saved',
+              cleared: 'Removed the session file and in-memory MUSIC_U; local Cookies untouched',
+              guide: 'No client or browser needed. It reads the Cookies left by the NetEase client, then DPAPI + AES recovers MUSIC_U and saves it as plaintext in data\\netease-session.json. If it expires, it re-reads automatically.',
+              ok: 'Read, saved and verified',
+              fail: 'Read failed',
+              sourceSession: 'saved (netease-session.json)',
+              loginTitle: 'NetEase sign-in needed',
+              loginText: 'No usable MUSIC_U. Open the NetEase client and sign in, then click "Read & save". If this machine can read it automatically, this box will not appear.',
+              openClient: 'Open NetEase client',
+              opening: 'Opening…',
+              loginRead: 'I signed in, read now',
+              loginNoClient: 'Client exe not found; set it in Music settings first',
+              tier: 'Quality (MPV · NetEase)',
+              tierNote: 'Saved as soon as you pick; the next link uses this tier, falling back one step if unavailable.',
+              searchTitle: 'Search (backend only, no popup, no sign-in)',
+              searchPh: 'Song name, artist optional',
+              search: 'Search',
+              searching: 'Searching…',
+              needKw: 'Type a keyword first',
+              searchFail: 'Search failed',
+              searchEmpty: 'Nothing found',
+              searchOk: (n, total) => `${total} hits, showing ${n}`,
+              playHint: '▷ play',
+              playStarting: '▷ starting…',
+              paidTag: 'paid',
+              freeTag: 'free',
+              foot: 'MUSIC_U is stored as plaintext in data\\netease-session.json and will be included in data backups. Do not send configs or backups to others.',
+              loading: 'Reading local state…',
+            };
+
+          const opts = { title: n.title, en: n.en, desc: '', defaultOpen: true };
+          const c = typeof ui.foldSheet === 'function'
+            ? ui.foldSheet.call(ui, 'set-netease', opts)
+            : ui.sheet(opts);
+
+          const rows = el('div', 'np-kg-rows');
+          const acts = el('div', 'np-model-acts');
+          const guide = el('p', 'np-muted', n.guide);
+          const status = el('p', 'np-model-status');
+          const loginBox = el('div', 'np-netease-login');
+          const loginTitle = el('div', 'np-netease-login-title', n.loginTitle);
+          const loginText = el('p', 'np-netease-login-text', n.loginText);
+          const loginActs = el('div', 'np-netease-login-acts');
+          loginBox.append(loginTitle, loginText, loginActs);
+          loginBox.hidden = true;
+          const tierLabel = el('div', 'np-kg-label', n.tier);
+          const tierHost = el('div', 'np-pl-sel');
+          const tierNote = el('p', 'np-muted np-kg-note', n.tierNote);
+
+          /* ---------- 0.2.51：搜歌（和酷狗那张一样的形状） ---------- */
+          const searchLabel = el('div', 'np-kg-label', n.searchTitle);
+          const npKw = { v: '' };
+          const kwIn = ui.input({ placeholder: n.searchPh, onInput: (v) => { npKw.v = v; } });
+          const kwRow = el('div', 'np-kg-search');
+          const searchBtn = ui.button(n.search, { size: 'sm', variant: 'plain', onClick: () => void npSearch() });
+          kwRow.append(kwIn, searchBtn);
+          const results = el('div', 'np-kg-results');
+          const searchNote = el('p', 'np-muted np-kg-note', '');
+          const foot = el('p', 'np-muted np-model-foot', n.foot);
+
+          let snap = null;
+          let note = null;
+          let busy = false;
+          let tierSel = null;
+          let loginPoll = null;
+          let searchBusy = false;
+          let npPlayBusy = false;
+
+          const readBtn = ui.button(n.read, { size: 'sm', variant: 'primary', onClick: () => void readLocal() });
+          const verifyBtn = ui.button(n.verify, { size: 'sm', variant: 'plain', onClick: () => void verify() });
+          const clearBtn = ui.button(n.clear, { size: 'sm', variant: 'plain', onClick: () => void clearMem() });
+          const openBtn = ui.button(n.openClient, { size: 'sm', variant: 'primary', onClick: () => void openClient() });
+          const loginReadBtn = ui.button(n.loginRead, { size: 'sm', variant: 'plain', onClick: () => void readLocal() });
+          acts.append(readBtn, verifyBtn, clearBtn);
+          loginActs.append(openBtn, loginReadBtn);
+          guide.hidden = true;
+
+          c.body.append(loginBox, rows, acts, guide, status, tierLabel, tierHost, tierNote,
+            searchLabel, kwRow, results, searchNote, foot);
+
+          /* ---------- 0.2.51：搜歌 / 点结果直接播 ---------- */
+          const mmss = (s0) => {
+            const s = Number(s0) || 0;
+            return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+          };
+
+          async function npSearch() {
+            if (searchBusy) return;
+            const q = String(npKw.v || '').trim();
+            if (!q) { searchNote.textContent = n.needKw; kwIn.focus?.(); return; }
+            searchBusy = true;
+            searchBtn.disabled = true;
+            searchNote.textContent = n.searching;
+            try {
+              const r = await call('neteaseSearch', { keyword: q, pagesize: 10 });
+              results.replaceChildren();
+              if (!r || !r.ok) { searchNote.textContent = (r && r.error) || n.searchFail; return; }
+              if (!r.list || !r.list.length) { searchNote.textContent = n.searchEmpty; return; }
+              searchNote.textContent = n.searchOk(r.list.length, r.total);
+              for (const s of r.list) {
+                const row = el('div', 'np-kg-hit');
+                const main = el('div', 'np-kg-hit-main', s.name || '-');
+                main.append(el('span', 'np-play-hint', n.playHint));
+                const sub = [s.artist || '-', mmss(s.duration)];
+                if (s.album) sub.push(s.album);
+                sub.push(s.vip ? n.paidTag : n.freeTag);
+                row.append(main, el('div', 'np-kg-hit-sub', sub.join('　·　')));
+                row.title = zh ? `点击播放《${s.name || '-'}》` : `Play ${s.name || '-'}`;
+                row.tabIndex = 0;
+                row.setAttribute('role', 'button');
+                row.addEventListener('click', () => void npPlayHit(row, s));
+                row.addEventListener('keydown', (e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    void npPlayHit(row, s);
+                  }
+                });
+                results.append(row);
+              }
+            } catch (e) {
+              searchNote.textContent = e instanceof Error ? e.message : String(e);
+            } finally {
+              searchBusy = false;
+              searchBtn.disabled = false;
+            }
+          }
+
+          async function npPlayHit(row, s) {
+            if (npPlayBusy) return;
+            npPlayBusy = true;
+            row.classList.add('np-busy');
+            const hint = row.querySelector('.np-play-hint');
+            const hintText = hint ? hint.textContent : '';
+            if (hint) hint.textContent = n.playStarting;
+            try {
+              const r = await call('neteasePlay', {
+                title: s.name,
+                artist: s.artist,
+                songId: s.id,
+                id: s.id,
+                source: 'netease-search',
+              });
+              ui.toast(
+                (r && r.message) || (r && r.ok ? (zh ? '已开始播放' : 'Playing') : (r && r.error) || (zh ? '播放失败' : 'Failed')),
+                r && r.ok ? 'ok' : 'bad',
+              );
+            } catch (e) {
+              ui.toast(e instanceof Error ? e.message : String(e), 'bad');
+            } finally {
+              npPlayBusy = false;
+              row.classList.remove('np-busy');
+              if (hint) hint.textContent = hintText;
+            }
+          }
+
+          function paintNote() {
+            const text = note ? note.text : (snap && snap.error ? snap.error : '');
+            status.textContent = text || '';
+            status.className = 'np-model-status' + ((note && note.bad) || (snap && snap.error) ? ' bad' : '');
+          }
+
+          function addRow(label, value) {
+            const row = el('div', 'np-kg-row');
+            row.append(el('span', 'np-kg-k', label), el('span', 'np-kg-v', value));
+            rows.append(row);
+          }
+
+          function fmtTime(v) {
+            if (!v) return n.noAccount;
+            const d = new Date(v);
+            return Number.isNaN(d.getTime()) ? String(v) : d.toLocaleString();
+          }
+
+          function paintTier() {
+            if (!snap) return;
+            const list = snap.tiers || [];
+            if (!tierSel && list.length) {
+              tierSel = ui.select({
+                cls: 'np-sel',
+                options: list.map((one) => ({ value: one.id, label: zh ? one.label : (one.labelEn || one.label) })),
+                value: snap.tier || '320',
+                onChange: (v) => void pickTier(v),
+              });
+              tierHost.append(tierSel);
+            }
+            if (tierSel) tierSel.value = snap.tier || '320';
+          }
+
+          function paint() {
+            rows.replaceChildren();
+            if (!snap) {
+              loginBox.hidden = true;
+              addRow(n.account, n.loading);
+              return;
+            }
+            const acct = snap.account || null;
+            const vip = acct && Number(acct.vipType) > 0 ? (zh ? ' · 会员' : ' · VIP') : '';
+            const acctText = acct && acct.nickname
+              ? `${acct.nickname}${vip}`
+              : (snap.saved ? n.accountSaved : n.noAccount);
+            addRow(n.account, acctText);
+            addRow(n.cookie, snap.cookieSet ? `${n.cookieTail}${snap.cookieTail}` : n.noCookie);
+            const src = snap.source === 'session'
+              ? n.sourceSession
+              : (snap.profile ? String(snap.profile).split('\\').slice(-2).join('\\') : n.noSource);
+            addRow(n.source, src);
+            addRow(n.expires, snap.expiresAt ? fmtTime(snap.expiresAt) : n.noExpires);
+            addRow(n.at, snap.at ? fmtTime(snap.at) : n.noAccount);
+            loginBox.hidden = !snap.needLogin;
+            openBtn.disabled = !snap.clientFound;
+            if (snap.needLogin && snap.clientFound === false) {
+              loginText.textContent = `${n.loginText} ${n.loginNoClient}`;
+            } else {
+              loginText.textContent = n.loginText;
+            }
+            paintTier();
+            paintNote();
+          }
+
+          function setNote(text, bad) {
+            note = { text, bad: Boolean(bad) };
+            paintNote();
+          }
+
+          function stopLoginPoll() {
+            if (loginPoll) {
+              clearInterval(loginPoll);
+              loginPoll = null;
+            }
+          }
+
+          function startLoginPoll() {
+            stopLoginPoll();
+            let tries = 0;
+            loginPoll = setInterval(() => {
+              tries += 1;
+              if (tries > 4 || !snap || !snap.needLogin) {
+                stopLoginPoll();
+                return;
+              }
+              void readLocal({ quiet: true });
+            }, 5000);
+          }
+
+          async function reload() {
+            try {
+              snap = await call('neteaseSnapshot');
+              paint();
+              /* 0.2.49：有保存的 MUSIC_U 就自动验一次；失效会自动重读本地，
+                 读不到就把登录框露出来。 */
+              if (snap && snap.ready) {
+                const r = await call('neteaseProbe');
+                snap = r || snap;
+                if (r && !r.ok) guide.hidden = false;
+                paint();
+              }
+            } catch (e) {
+              setNote(e instanceof Error ? e.message : String(e), true);
+            }
+          }
+
+          async function readLocal(opts = {}) {
+            if (busy) return;
+            busy = true;
+            readBtn.disabled = true;
+            loginReadBtn.disabled = true;
+            if (!opts.quiet) setNote(n.reading, false);
+            try {
+              const r = await call('neteaseFetch');
+              snap = r || snap;
+              if (r && r.ok) {
+                stopLoginPoll();
+                setNote(n.ok, false);
+              } else {
+                if (!opts.quiet) setNote((r && r.error) || n.fail, true);
+                guide.hidden = false;
+              }
+              paint();
+            } catch (e) {
+              if (!opts.quiet) setNote(e instanceof Error ? e.message : String(e), true);
+            } finally {
+              busy = false;
+              readBtn.disabled = false;
+              loginReadBtn.disabled = false;
+            }
+          }
+
+          async function openClient() {
+            openBtn.disabled = true;
+            setNote(n.opening, false);
+            try {
+              const r = await call('neteaseLogin');
+              if (r && r.ok) {
+                setNote(zh ? '已打开客户端；登录后会自动再读一次' : 'Client opened; it will retry after you sign in', false);
+                startLoginPoll();
+              } else {
+                setNote((r && r.error) || n.loginNoClient, true);
+                guide.hidden = false;
+              }
+            } catch (e) {
+              setNote(e instanceof Error ? e.message : String(e), true);
+            } finally {
+              openBtn.disabled = !(snap && snap.clientFound);
+            }
+          }
+
+          async function verify() {
+            if (busy) return;
+            busy = true;
+            verifyBtn.disabled = true;
+            setNote(n.verifying, false);
+            try {
+              const r = await call('neteaseProbe');
+              snap = r || snap;
+              if (r && r.ok) setNote(n.ok, false);
+              else setNote((r && r.error) || n.fail, true);
+              paint();
+            } catch (e) {
+              setNote(e instanceof Error ? e.message : String(e), true);
+            } finally {
+              busy = false;
+              verifyBtn.disabled = false;
+            }
+          }
+
+          async function clearMem() {
+            stopLoginPoll();
+            try {
+              const r = await call('neteaseClear');
+              snap = r || snap;
+              setNote(n.cleared, false);
+              paint();
+            } catch (e) {
+              setNote(e instanceof Error ? e.message : String(e), true);
+            }
+          }
+
+          async function pickTier(v) {
+            try {
+              const r = await call('neteaseSetTier', { tier: v });
+              snap = r || snap;
+              if (r && r.ok) setNote(zh ? '已保存，立刻生效' : 'Saved, takes effect now', false);
+              else setNote((r && r.error) || n.fail, true);
+              paint();
+            } catch (e) {
+              setNote(e instanceof Error ? e.message : String(e), true);
+            }
+          }
+
+          cardPainters.push(paint);
+          void reload();
+          return c;
+        }
+
         /* ---------- 0.1.36（用户口径）：播放器卡 ----------
            放在「模型来源」下面、「酷狗账号」上面。两件事拼一张卡：
              · 挑播放器 —— 歌从哪来（网易云 / 酷狗）× 谁来放（客户端 / MPV），四选一；
@@ -2444,6 +2918,7 @@ export default {
            选定播放器后，跟它无关的卡整块变灰（.np-dim：压暗 + 不吃点击），
            规则由后端 playerSnapshot().dim 给，前端不自己猜。 */
         let kugouCardRef = null;
+        let neteaseCardRef = null;
 
         function buildPlayerCard() {
           const p = zh
@@ -2460,12 +2935,13 @@ export default {
               max: (n) => `最多勾 ${n} 个榜，再多算推荐就慢得没法用了。`,
               keep: '至少要留一个榜 —— 全不勾就按默认两个榜算。',
               dimKugou: '当前选的不是酷狗，下面那张「酷狗账号」用不到，已变灰。',
+              dimNetease: '当前选的不是网易云，下面那张「网易云账号」用不到，已变灰。',
               listTitle: 'MPV 播放列表',
               listNote: '这只是 MPV 后台的队列，不影响客户端播放。永久保留：点新歌只往队尾加；固定上限：超过这个数就删最早的；每次清空：每次从新点的第一首开始。',
               listLimit: '上限',
               listUnit: '首',
-              tierTitle: '音质（只对 MPV·酷狗有效）',
-              tierNote: '选中即保存，下一次取链就按这一档；拿不到就自动降一档。酷狗客户端那条不处理音质。',
+              tierTitle: '音质（MPV·网易云 / MPV·酷狗）',
+              tierNote: '选中即保存，下一次取链就按这一档；拿不到就自动降一档。客户端那条不处理音质。',
               loading: '正在读配置…',
             }
             : {
@@ -2481,11 +2957,12 @@ export default {
               max: (n) => `Up to ${n} charts.`,
               keep: 'Keep at least one chart.',
               dimKugou: 'Not using Kugou, so the Kugou card below is dimmed.',
+              dimNetease: 'Not using NetEase, so the NetEase card below is dimmed.',
               listTitle: 'MPV playlist',
               listNote: 'Only the headless MPV queue. Keep forever appends new songs; fixed limit removes the oldest when over; clear each time starts a fresh queue.',
               listLimit: 'Limit',
               listUnit: 'songs',
-              tierTitle: 'Quality (MPV · Kugou only)',
+              tierTitle: 'Quality (MPV · NetEase / MPV · Kugou)',
               tierNote: 'Saved as soon as you pick; the next link uses this tier, falling back one step if unavailable.',
               loading: 'Reading config…',
             };
@@ -2710,7 +3187,7 @@ export default {
           let tierSel = null;
           function paintTier() {
             if (!pData) return;
-            const show = pData.backend === 'mpv-kugou';
+            const show = pData.backend === 'mpv-kugou' || pData.backend === 'mpv-netease';
             tierLabel.hidden = !show;
             tierHost.hidden = !show;
             tierNote.hidden = !show;
@@ -2728,8 +3205,42 @@ export default {
             if (tierSel) tierSel.value = pData.tier || '320';
           }
 
+          /* 0.2.51（用户口径）：变灰的卡要**真的不能用** —— 鼠标被 .np-dim 挡住，
+             键盘也不能 Tab 进去搜/选。放在 paintPlayer 最前面，避免后面任何一步抛错把它跳过。 */
+          function setCardDim(ref, on, tip) {
+            if (!ref || !ref.el) return;
+            ref.el.classList.toggle('np-dim', on);
+            ref.el.title = on ? tip : '';
+            const nodes = ref.el.querySelectorAll('input, button, select, textarea, [tabindex]');
+            for (const n of nodes) {
+              if (on) {
+                if (!n.hasAttribute('data-dim-was-disabled')) {
+                  n.setAttribute('data-dim-was-disabled', n.disabled === true ? '1' : '0');
+                }
+                n.disabled = true;
+                if (n.hasAttribute('tabindex') && !n.hasAttribute('data-dim-tabindex')) {
+                  n.setAttribute('data-dim-tabindex', n.getAttribute('tabindex') ?? '');
+                  n.setAttribute('tabindex', '-1');
+                }
+              } else if (n.hasAttribute('data-dim-was-disabled')) {
+                n.disabled = n.getAttribute('data-dim-was-disabled') === '1';
+                n.removeAttribute('data-dim-was-disabled');
+                if (n.hasAttribute('data-dim-tabindex')) {
+                  const ti = n.getAttribute('data-dim-tabindex');
+                  if (ti === '' || ti == null) n.removeAttribute('tabindex');
+                  else n.setAttribute('tabindex', ti);
+                  n.removeAttribute('data-dim-tabindex');
+                }
+              }
+            }
+          }
+
           function paintPlayer() {
             if (!pData) return;
+            /* 变灰规则：只用后端给的 dim，前端不重复判断 */
+            const dimNow = (pData.dim) || {};
+            setCardDim(kugouCardRef, dimNow.kugouCard === true, p.dimKugou);
+            setCardDim(neteaseCardRef, dimNow.neteaseCard === true, p.dimNetease);
             const list = pData.players || [];
             if (!sel && list.length) {
               sel = ui.select({
@@ -2771,12 +3282,7 @@ export default {
             setChartBtn(ids);
             syncBoxes(ids);
 
-            /* 变灰规则：只用后端给的 dim，前端不重复判断 */
-            const dim = (pData.dim) || {};
-            if (kugouCardRef) {
-              kugouCardRef.el.classList.toggle('np-dim', dim.kugouCard === true);
-              kugouCardRef.el.title = dim.kugouCard === true ? p.dimKugou : '';
-            }
+            /* 变灰规则：已经在 paintPlayer 开头统一处理（0.2.51 挪上去的） */
             paintPlNote();
           }
 
@@ -2813,12 +3319,13 @@ export default {
 
         const modelCard = buildModelCard();
         const playerCard = buildPlayerCard();
+        const neteaseCard = buildNeteaseCard();
+        neteaseCardRef = neteaseCard;
         const kugouCard = buildKugouCard();
         kugouCardRef = kugouCard;
 
-        /* 0.1.37（用户口径）：位置调整 —— 「模型来源」卡挪到这一页最下面。
-           新顺序：天气 / 播放器 / 酷狗账号 / 模型来源 / 页脚。 */
-        root.append(qweatherCard.el, playerCard.el, kugouCard.el, modelCard.el, foot);
+        /* 0.2.48：新顺序 —— 天气 / 播放器 / 网易云账号 / 酷狗账号 / 模型来源 / 页脚。 */
+        root.append(qweatherCard.el, playerCard.el, neteaseCard.el, kugouCard.el, modelCard.el, foot);
 
         function paintNote() {
           statusLine.textContent = note ? note.text : '';
@@ -3185,6 +3692,8 @@ export default {
 
         const ctrls = new Map();   // key -> { sync(value, enabled) }
         const cards = [];
+        /* 0.2.52：分组小方框也留个索引（group id -> 框），变灰时要能只灰一组 */
+        const subgroups = new Map();
         const pInputs = new Map(); // 提示词 key -> textarea
         let promptCard = null;     // 第 5 张卡的句柄（摘要单独刷）
         let dirty = false;         // 提示词有没有还没保存的改动
@@ -3269,9 +3778,11 @@ export default {
             });
             if (isFirstAsk) inp.setAttribute('min', String(floor()));
             ctrls.set(it.key, {
-              sync: (v) => {
+              sync: (v, enabled) => {
                 inp.value = v == null ? '' : String(v);
                 if (isFirstAsk) inp.setAttribute('min', String(floor()));
+                /* 0.2.52：数字框也要能真的禁用（「几点清零」跟着播放器变灰） */
+                inp.disabled = enabled === false;
               },
             });
             return inp;
@@ -3700,6 +4211,26 @@ export default {
             if (GATED.includes(key)) continue;
             s.sync(data.values[key], true);
           }
+          /* 0.2.52（用户口径）：接力卡里「接力落进 AI 推荐歌单」那一组，只在选「网易云客户端」时可用 ——
+             它写的是网易云账号里的歌单，走客户端那条链路；换 MPV / 酷狗就是勾了也白勾。
+             只灰这一组（不动整张接力卡），三个控件真禁用，鼠标和 Tab 都进不去。
+             必须放在上面那圈 sync 之后，否则会被 `sync(v, true)` 又点亮。 */
+          {
+            const recoOn = plDim.chainPlaylistGroup === true;
+            const box = subgroups.get('recoList');
+            if (box) {
+              box.classList.toggle('np-dim', recoOn);
+              box.title = recoOn
+                ? (zh
+                  ? '这张歌单只有「网易云客户端」在用：MPV 放的是自己的队列，不读客户端歌单；酷狗客户端也管不了歌单。现在选的播放器上，这三项勾了也不生效。'
+                  : 'Only the NetEase client uses this playlist. MPV plays its own queue and Kugou cannot touch playlists, so these three do nothing here.')
+                : '';
+            }
+            for (const key of ['chainPlaylist', 'chainClearDaily', 'chainClearHour']) {
+              const s = ctrls.get(key);
+              if (s) s.sync(data.values[key], !recoOn);
+            }
+          }
           hint.textContent = note && note.text ? note.text : (zh ? '改一项存一项，存完立刻生效，不用重启。' : 'Each change is saved on the spot.');
           hint.classList.toggle('bad', !!(note && note.bad));
         };
@@ -3807,6 +4338,7 @@ export default {
                 box = el('div', 'np-subgroup');
                 box.append(el('div', 'np-subgroup-tag', it.groupLabel || it.group));
                 boxes.set(it.group, box);
+                subgroups.set(it.group, box);
                 c.body.append(box);
               }
               box.append(line);

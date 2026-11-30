@@ -991,6 +991,17 @@
 .np-kg-bar { height: 6px; margin: 6px 0 2px; border-radius: 3px; background: rgba(255,255,255,.08); overflow: hidden; }
 .np-kg-bar-i { display: block; height: 100%; width: 0; background: #4c9aef; transition: width .25s linear; }
 .np-kg-note { margin: 2px 0 0; font-size: 11px; word-break: break-all; }
+/* 0.2.49：网易云账号卡里的登录提示框（没有可用 MUSIC_U 时出现） */
+.np-netease-login {
+  margin: 6px 0 10px;
+  padding: 10px 12px;
+  border: 1px solid rgba(245, 158, 11, .45);
+  border-radius: 8px;
+  background: rgba(245, 158, 11, .10);
+}
+.np-netease-login-title { margin: 0 0 4px; font-size: 13px; font-weight: 600; }
+.np-netease-login-text { margin: 0 0 8px; font-size: 12px; line-height: 1.6; }
+.np-netease-login-acts { display: flex; gap: 8px; flex-wrap: wrap; }
 .np-kg-search { display: flex; gap: 8px; }
 .np-kg-search > *:first-child { flex: 1; min-width: 0; }
 .np-kg-results { margin: 6px 0 0; }

@@ -12,8 +12,9 @@ const eq = (a, b, m) => (a === b ? ok(`${m}（${JSON.stringify(a)}）`) : fail(`
 eq(_parseLines('{"lines":["一","二","三"]}').join('|'), '一|二|三', '纯 JSON 解析');
 eq(_parseLines('```json\n{"lines":["甲","乙"]}\n```').join('|'), '甲|乙', '带代码块围栏也能解析');
 eq(_parseLines('{"lines":[]}').length, 0, '空数组');
-eq(_parseLines('不是 JSON').length, 0, '乱文本返回空');
-eq(_parseLines('{"lines":["一","二","三","四"]}').length, 3, '最多取 3 句');
+// 0.1.19 起模型一次写 5 句；纯文本（不是 JSON）按「整段一句」兜底，不再丢弃
+eq(_parseLines('不是 JSON').length, 1, '乱文本兜底成一句');
+eq(_parseLines('{"lines":["一","二","三","四","五","六"]}').length, 5, '最多取 5 句');
 eq(_parseLines('{"lines":["  「你好」  "]}')[0], '你好', '清洗引号/空白');
 
 const list = [

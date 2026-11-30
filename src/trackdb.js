@@ -24,6 +24,17 @@ const failAt = new Map();
 const str = (v) => String(v == null ? '' : v).trim();
 const keyOf = (source, id, hash) => `${str(source)}:${str(id) || str(hash).toUpperCase()}`;
 
+/* 0.2.51（用户口径）：带 Live / 伴奏 / Cover 这类版本标记的歌名，和去掉标记的同名歌是**两首歌**。
+   曲库里同一个 id 被不同来源用不同写法喂进来时（酷狗窗口标题 `消愁 (Live)` vs 搜歌结果 `消愁`），
+   以更具体的那个为准，别把版本标记抹掉。 */
+const VERSION_WORDS = 'live|现场|演唱会|伴奏|纯音乐|instrumental|acoustic|remix|混音|dj|cover|翻唱|demo|版';
+const versionMarkRe = () => new RegExp(`[（(][^)）]*(?:${VERSION_WORDS})[^)）]*[)）]`, 'i');
+const hasVersionMark = (t) => versionMarkRe().test(str(t));
+const stripVersionMark = (t) => str(t)
+  .replace(new RegExp(`[（(][^)）]*(?:${VERSION_WORDS})[^)）]*[)）]`, 'gi'), '')
+  .replace(/\s+/g, ' ')
+  .trim();
+
 function load() {
   if (dbCache && typeof dbCache === 'object') return dbCache;
   const raw = readJson(FILE, {});
@@ -75,12 +86,19 @@ export function putTrack(meta = {}) {
   const db = load();
   const old = getTrack(source, { id, hash }) || {};
   const key = keyOf(source, id, hash);
+  // 0.2.51：旧标题带版本标记、新标题不带，且两者是同一底名 → 保留更具体的旧标题（不抹掉 Live）。
+  const oldTitle = str(old.title);
+  let keepTitle = title;
+  if (oldTitle && oldTitle !== title && hasVersionMark(oldTitle) && !hasVersionMark(title)
+    && stripVersionMark(oldTitle) === stripVersionMark(title)) {
+    keepTitle = oldTitle;
+  }
   const next = {
     ...old,
     source,
     id,
     hash,
-    title,
+    title: keepTitle,
     artist: str(meta.artist) || str(old.artist),
     album: str(meta.album || old.album),
     durationMs: Number(meta.durationMs) || Number(old.durationMs) || 0,
@@ -158,6 +176,114 @@ export async function ensureTrack(cfg, { source = '', id = '', hash = '', albumI
   })();
   pending.set(pk, p);
   return p.finally(() => pending.delete(pk));
+}
+
+/**
+ * 0.2.44：只补「当前播放器这一源」的单曲时长。
+ *
+ * 和 ensureTrack() 的区别：ensureTrack 只要曲库里已经有歌名就返回，
+ * 不管时长是不是 0；老歌正好就是「有歌名、没时长」，所以不能用它来补时长。
+ * 这里先看已知时长；没有才按当前源查一次，查到写回曲库。
+ * 不跨源，不拿时长猜版本；歌名/歌手/ID/hash 的核对仍沿用播放链那一套。
+ *
+ * 返回毫秒数；查不到返回 0（调用方保持界面原样）。
+ */
+export async function fillTrackDuration(cfg, meta = {}, timeoutMs = 5000) {
+  const source = str(meta.source);
+  const id = str(meta.id);
+  let hash = str(meta.hash).toUpperCase();
+  const albumId = str(meta.albumId);
+  const title = str(meta.title);
+  const artist = str(meta.artist);
+  if (!source) return 0;
+  if (source === 'kugou' && !/^[0-9A-F]{32}$/.test(hash) && /^[0-9A-F]{32}$/.test(id.toUpperCase())) {
+    hash = id.toUpperCase();
+  }
+
+  const known = getTrack(source, { id, hash });
+  if (known && Number(known.durationMs) > 0) return Number(known.durationMs);
+
+  const given = Number(meta.durationMs) || 0;
+  if (given > 0 && title && (id || hash)) {
+    const rec = putTrack({
+      source, id, hash, title, artist, albumId, durationMs: given,
+    });
+    return Number(rec && rec.durationMs) || given;
+  }
+
+  try {
+    if (source === 'netease') {
+      let sid = id;
+      // 已有数字 songId：直接查官方详情；没有就先按歌名+歌手严格解析。
+      if (!/^\d{4,}$/.test(sid)) {
+        if (!title) return 0;
+        const r = await neteaseResolve({ name: title, artist }, timeoutMs);
+        if (!r || !r.ok || !r.id) return 0;
+        sid = str(r.id);
+        const ms = Number(r.duration) > 0 ? Number(r.duration) * 1000 : 0;
+        if (ms > 0) {
+          const rec = putTrack({
+            source: 'netease', id: sid, hash: '',
+            title: str(r.name) || title, artist: str(r.artist) || artist, durationMs: ms,
+          });
+          return Number(rec && rec.durationMs) || ms;
+        }
+      }
+      if (!/^\d{4,}$/.test(sid)) return 0;
+      const m = await songMeta(sid);
+      if (m && Number(m.durationMs) > 0) {
+        const rec = putTrack({
+          source: 'netease', id: sid, hash: '',
+          title: str(m.title) || title, artist: str(m.artist) || artist,
+          durationMs: Number(m.durationMs),
+        });
+        return Number(rec && rec.durationMs) || Number(m.durationMs);
+      }
+      // 官方详情失败时，最后再按歌名+歌手严格解析一次；对不上就不补。
+      if (!title) return 0;
+      const r = await neteaseResolve({ name: title, artist }, timeoutMs);
+      const ms = r && r.ok && Number(r.duration) > 0 ? Number(r.duration) * 1000 : 0;
+      if (ms > 0) {
+        const rec = putTrack({
+          source: 'netease', id: str(r.id) || sid, hash: '',
+          title: str(r.name) || title, artist: str(r.artist) || artist, durationMs: ms,
+        });
+        return Number(rec && rec.durationMs) || ms;
+      }
+      return 0;
+    }
+
+    if (source === 'kugou') {
+      let mid = id;
+      if (hash) {
+        const m = await kugouMeta(cfg, { hash, albumId, mixSongId: mid }, timeoutMs);
+        if (m && m.ok && Number(m.durationMs) > 0) {
+          const rec = putTrack({
+            source: 'kugou', id: str(m.id) || mid, hash: hash,
+            title: str(m.title) || title, artist: str(m.artist) || artist,
+            album: str(m.album), durationMs: Number(m.durationMs),
+          });
+          return Number(rec && rec.durationMs) || Number(m.durationMs);
+        }
+      }
+      // 没有 hash，或 hash 查不到：按歌名+歌手严格解析一次。
+      if (!title) return 0;
+      const midArg = /^\d{4,}$/.test(mid) ? mid : '';
+      const r = await kugouResolve(title, artist, midArg, hash);
+      const ms = r && r.ok && Number(r.duration) > 0 ? Number(r.duration) * 1000 : 0;
+      if (ms > 0) {
+        const rec = putTrack({
+          source: 'kugou', id: str(r.mixSongId) || midArg, hash: str(r.hash) || hash,
+          title: str(r.name) || title, artist: str(r.artist) || artist, durationMs: ms,
+        });
+        return Number(rec && rec.durationMs) || ms;
+      }
+      return 0;
+    }
+  } catch {
+    return 0;
+  }
+  return 0;
 }
 
 /** 自测/排查用：看当前库里有没有这条。 */

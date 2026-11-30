@@ -1,22 +1,56 @@
 /**
- * 「这首歌到底从哪儿拿音频」—— 两家音源的取链实现（0.1.37）。
+ * 「这首歌到底从哪儿拿音频」—— 两家音源的取链实现（0.2.50）。
  *
- * 网易云：`https://music.163.com/song/media/outer/url?id=<songId>.mp3`
- *   · 免登录、免 cookie、免签名，302 到 m10/m701.music.126.net 的直链；
- *   · 覆盖率实测 8/10：`fee=0/8` 基本都能拿到，`fee=1`（VIP）返回**固定 107,191 字节的 text/html**；
- *   · 音质只有标准 128k，要 320k/无损必须带登录 cookie 打加密 weapi（没做）。
+ * 网易云：保存的 MUSIC_U → `song/enhance/player/url/v1`（会员可 320k/无损）；
+ *   失效（-110/-460/301）时自动丢掉 session、重读本地 Cookies 再试一次。
+ *   0.2.50：会员直链的 CDN 主机节点可能鉴权失败（m704/m804 实测 403），
+ *   拿链后直接换成 m701 等可用节点，保留 path/query/authSecret，不额外探测。
+ *   没有本地登录态时回退 `https://music.163.com/song/media/outer/url?id=<songId>.mp3`
+ *   · outer 免登录、免 cookie、免签名，302 到 m10/m701.music.126.net 的直链；
+ *   · outer 覆盖率实测 8/10：`fee=0/8` 基本都能拿到，`fee=1`（VIP）返回**固定 107,191 字节的 text/html**；
+ *   · outer 音质只有标准 128k，所以会员歌优先走 v1 接口。
  *
  * 酷狗：`https://wwwapi.kugou.com/play/songinfo`（要 userid + token + signature）
  *   · 匿名兜底 `trackercdn.kugou.com/i/v2` 只覆盖约六成；
  *   · 酷狗客户端那条路不用取链，直接给 `kugou://play/?p=<base64>` 让它自己放。
  */
 import { kugouSign, kugouSearch, kugouToken, kugouUserid, kugouAutoRefresh } from './kugoupanel.js';
+import { getNeteaseCookie, refreshNeteaseCookie, neteaseTierOf, neteaseTierParams } from './neteasepanel.js';
 
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)';
 const str = (v) => String(v == null ? '' : v).trim();
 
 /** 网易云坏链的指纹：VIP 歌统一回这一坨 HTML */
 const BAD_BODY_SIZE = 107191;
+
+/* 0.2.50：网易云会员接口返回的 CDN 直链，主机节点不一定可用。
+   实测 m704/m804 在用户当前网络下 403（X-AUTH-MSG: auth failed - origin failed），
+   同一串 path/query/authSecret 换到 m701/m702/m703/m801/m802/m803 就能 206；
+   128k 的 m8 链换到 m701 反而 400，所以按码率分别选节点。
+   这里不做网络探测：拿链后直接换到已知可用节点，额外耗时 0ms；
+   原来那次 HEAD 打在坏节点上只会白等约 80ms，所以一并去掉。 */
+const NETEASE_CDN_HIGH_HOSTS = new Set(['m701', 'm702', 'm703', 'm801', 'm802', 'm803']);
+const NETEASE_CDN_128_HOSTS = new Set(['m7', 'm8']);
+const NETEASE_CDN_PREFERRED_HOST = 'm701';
+const NETEASE_CDN_HOST_RE = /^(https?:\/\/)(m\d+)\.music\.126\.net\//i;
+
+/** 把网易云 CDN 直链的主机换到当前网络可用的节点；path/query/authSecret 全部保留。
+    节点可用性和码率有关：320k/无损走 m701 系（m704/m804 会 403），
+    128k 只能走 m7/m8（m701 对 128k 会 400）。 */
+export function neteaseFastCdnUrl(raw, bitrate = 0) {
+  const u = str(raw);
+  const m = u.match(NETEASE_CDN_HOST_RE);
+  if (!m) return u;
+  const host = String(m[2] || '').toLowerCase();
+  const br = Number(bitrate) || (host === 'm7' || host === 'm8' ? 128000 : 320000);
+  if (br <= 192000) {
+    if (NETEASE_CDN_128_HOSTS.has(host)) return u;
+    return u.replace(NETEASE_CDN_HOST_RE, (_, proto) => `${proto}m8.music.126.net/`);
+  }
+  if (NETEASE_CDN_HIGH_HOSTS.has(host)) return u;
+  return u.replace(NETEASE_CDN_HOST_RE, (_, proto) => `${proto}${NETEASE_CDN_PREFERRED_HOST}.music.126.net/`);
+}
+
 
 /* ============ 挑版本打分（0.1.38，照抄 py/addplay.py score_song） ============
    用户口径：「酷狗搜歌打分照抄网易云那套」。规则一条不改，网易云独有的
@@ -126,12 +160,80 @@ export function scoreSong(cand, want = {}, opts = {}) {
 }
 
 /**
- * 网易云 songId → 可播直链。先用 HEAD 验一次（mpv 收到坏链不会自己退出）。
- * 返回 { ok, url, bytes, error }
+ * 网易云 songId → 可播直链。
+ *
+ * 0.2.48：优先用本地网易云客户端的 MUSIC_U 调会员接口（320k / 无损）；
+ * 0.2.49：MUSIC_U 明文 session 优先；-110/-460/301 自动重读本地 Cookies 再试一次。
+ * 没有本地登录态、接口失败或这首本身没版权时，再回退原来的匿名 outer/url。
+ * 参数顺序改成 (cfg, songId)，因为取链要知道音质档和本地 Cookie。
+ * 返回 { ok, url, bytes, bitrate, level, tier, via, error }
  */
-export async function neteaseUrl(songId, timeoutMs = 8000) {
+export async function neteaseUrl(cfg, songId, timeoutMs = 8000, opts = {}) {
   const id = str(songId);
   if (!/^\d{4,}$/.test(id)) return { ok: false, error: `不是网易云歌曲 id：${id || '(空)'}` };
+  let memberError = '';
+  let cookie = '';
+  try {
+    cookie = await getNeteaseCookie(cfg);
+  } catch (e) {
+    memberError = `读本地登录态失败：${String((e && e.message) || e)}`;
+  }
+
+  if (cookie) {
+    const params = neteaseTierParams(opts.tier || neteaseTierOf(cfg));
+    try {
+      const q = `ids=${encodeURIComponent(JSON.stringify([id]))}`
+        + `&level=${encodeURIComponent(params.level)}`
+        + `&encodeType=${encodeURIComponent(params.encodeType)}`;
+      const r = await fetch(`https://music.163.com/api/song/enhance/player/url/v1?${q}`, {
+        headers: {
+          'User-Agent': UA,
+          Referer: 'https://music.163.com/',
+          Cookie: `MUSIC_U=${cookie}`,
+        },
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+      const j = await r.json();
+      const d = (j && j.data && j.data[0]) || null;
+      if (j && j.code === 200 && d && str(d.url)) {
+        /* 0.2.50：API 返回的主机节点可能 403（m704/m804 实测），直接换成可用节点。
+           `d.size` 已经是完整文件大小（实测和 m701 返回的 Content-Range 一致），
+           不再对原链接做 HEAD，避免白等约 80ms。 */
+        const rawUrl = str(d.url);
+        const url = neteaseFastCdnUrl(rawUrl, Number(d.br) || 0);
+        return {
+          ok: true,
+          url,
+          rawUrl,
+          bytes: Number(d.size) || 0,
+          bitrate: Number(d.br) || 0,
+          level: str(d.level) || params.level,
+          tier: params.tier,
+          via: 'member',
+        };
+      }
+
+      /* 0.2.49：保存的 MUSIC_U 失效 → 丢掉 session，重新从本地 Cookies 解一次，再试一遍。
+         只重试一次，避免接口一直 -110 时递归。 */
+      const authFail = j && (j.code === -110 || j.code === -460 || j.code === 301);
+      if (authFail && !opts.retried) {
+        const fresh = await refreshNeteaseCookie(cfg);
+        if (fresh.ok && fresh.cookie) {
+          return neteaseUrl(cfg, id, timeoutMs, { ...opts, retried: true });
+        }
+        memberError = '保存的 MUSIC_U 已失效，自动重读本地 Cookies 也没拿到新的';
+      } else {
+        memberError = j && j.code === -110
+          ? '本地 MUSIC_U 已失效（-110）'
+          : `会员接口没给直链（code=${str(j && j.code) || '空'}）`;
+      }
+    } catch (e) {
+      memberError = `会员接口请求失败：${String((e && e.message) || e)}`;
+    }
+  } else if (!memberError) {
+    memberError = '没有本地网易云 MUSIC_U';
+  }
+
   const url = `https://music.163.com/song/media/outer/url?id=${id}.mp3`;
   try {
     const r = await fetch(url, {
@@ -150,12 +252,12 @@ export async function neteaseUrl(songId, timeoutMs = 8000) {
       return {
         ok: false,
         vip: true,
-        error: '这首是 VIP / 版权受限：网易云直链只返回试听页/404，换酷狗或客户端播放',
+        error: `这首是 VIP / 版权受限：网易云直链只返回试听页/404${memberError ? `（${memberError}）` : ''}`,
       };
     }
     if (!r.ok) return { ok: false, error: `HTTP ${r.status}` };
     if (!/audio\//.test(type)) return { ok: false, error: `拿到的是 ${type || '未知类型'}` };
-    return { ok: true, url, bytes: len };
+    return { ok: true, url, bytes: len, bitrate: 128, tier: '128', via: 'outer' };
   } catch (e) {
     return { ok: false, error: String((e && e.message) || e) };
   }
@@ -174,6 +276,8 @@ export async function kugouCandidates(name, artist, wantMixId = '') {
       return { ok: false, error: '搜不到这首歌', total: Number(r && r.total) || 0, list: [] };
     }
     const want = { name: nm, artist: ar };
+    // 0.2.51（用户口径）：点歌名自己标了 Live/现场 才要现场版；没标就只要原版。
+    const wantLive = isLiveText(nm);
     const list = r.list.map((it) => {
       const mixId = str(it.mixSongId);
       const live = isLiveText(it.name, it.album, it.otherName, it.suffix);
@@ -198,9 +302,14 @@ export async function kugouCandidates(name, artist, wantMixId = '') {
         idHit,
         // 普通版仍按原来的「去空白后完全一致」；LIVE 版歌名常带 (Live)/现场，
         // 去掉 Live/现场标记后与点歌名一致就算同名，才能进 liveExact 优先池。
-        exact: (exactTitle(it.name, nm) && artistHit(it.singer, ar))
-          || (live && !hasOtherVersionWord(it.name)
-            && liveBaseTitle(it.name) === normTitle(nm) && artistHit(it.singer, ar)),
+        // 0.2.51（用户口径）：带 Live 与不带 Live 是**两首歌**，不许互相顶替 ——
+        //   ① 字面完全一致（版本标记也一致）才算同一首；
+        //   ② 只有点歌名本身就写了 Live/现场时，才允许把名字没写全的现场版认成同名。
+        exact: artistHit(it.singer, ar) && (
+          exactTitle(it.name, nm)
+          || (wantLive && live && !hasOtherVersionWord(it.name)
+            && liveBaseTitle(it.name) === normTitle(nm))
+        ),
       };
     }).sort((a, b) => b.score - a.score);
     return { ok: true, total: Number(r.total) || list.length, list };
@@ -221,14 +330,17 @@ async function kugouLookup(name, artist, wantMixId = '', wantHash = '') {
   const hashHit = want ? r.list.find((c) => str(c.hash).toUpperCase() === want) : null;
   if (hashHit) return { hit: hashHit, candidates: r.list.slice(0, 5) };
   const exact = r.list.filter((c) => c.exact);
+  // 0.2.51：点歌名自己标了 Live/现场 才要现场版（与 kugouCandidates 里 exact 的判定同一条口径）
+  const wantLive = isLiveText(name);
   /* 0.2.32（用户口径）：歌名 + 歌手完全对上就直接放，不再要求「只能有一条」。
      同名同歌手有多个版本时，取时长最长的那条；时长相同保留搜索顺序最前的。
      用户截图里的《后来》刘若英 5:38 会因此排到第一条。 */
   if (exact.length) {
     // 0.2.37（用户口径）：酷狗同名同歌手有 LIVE 标识时，优先 LIVE（现场版通常音质/氛围更好）；
     // LIVE 里再按旧规则取时长最长的那条，时长相同保留搜索顺序最前。
+    // 0.2.51：这条优先只在「点歌名自己要的是 Live」时生效，否则原版就是原版。
     const liveExact = exact.filter((c) => c.live);
-    const pool = liveExact.length ? liveExact : exact;
+    const pool = wantLive && liveExact.length ? liveExact : exact;
     const best = pool.reduce((a, b) => {
       const da = Number(a.duration) || 0;
       const db = Number(b.duration) || 0;
@@ -357,10 +469,11 @@ export async function kugouUrl(cfg, s = {}, timeoutMs = 10000, opts = {}) {
   let pick = null;
   let via = 'songinfo';
   let candidates = [];
+  let hit = null;
 
   if (!hash || !albumId) {
     const look = await kugouLookup(name, artist, str(s.mixSongId), str(hash));
-    const hit = look.hit;
+    hit = look.hit;
     candidates = look.candidates || [];
     if (hit) {
       const h = hashByTier(hit, tier || '320');
@@ -430,6 +543,7 @@ export async function kugouUrl(cfg, s = {}, timeoutMs = 10000, opts = {}) {
           return {
             ok: true, url: str(d.play_url), bitrate: Number(d.bitrate) || 0,
             hash, albumId, name, artist, via, pick, mixSongId, freePart: Number(d.is_free_part) || 0,
+            durationMs: Number(d.timelength) || 0,
           };
         }
         if (attempt === 0) await new Promise((resolve) => setTimeout(resolve, 400));
@@ -451,7 +565,10 @@ export async function kugouUrl(cfg, s = {}, timeoutMs = 10000, opts = {}) {
     const j = await r.json();
     const urls = (j && j.url) || [];
     if (Array.isArray(urls) && urls.length) {
-      return { ok: true, url: str(urls[0]), bitrate: 128, hash, albumId, name, artist, via, pick, mixSongId };
+      return {
+        ok: true, url: str(urls[0]), bitrate: 128, hash, albumId, name, artist, via, pick, mixSongId,
+        durationMs: Number(hit && hit.duration) > 0 ? Number(hit.duration) * 1000 : 0,
+      };
     }
     if (opts.autoRefresh && lastErrCode === 30020) {
       const rf = await kugouAutoRefresh(cfg);
@@ -482,8 +599,21 @@ export async function kugouUrl(cfg, s = {}, timeoutMs = 10000, opts = {}) {
  * 网易云：搜一次，返回排好序的候选（不替 AI 做最终选择）。
  * 0.1.45：AI 先把正式歌名+原唱定准；这里只认「歌名完全一致 + 歌手对得上」的候选。
  */
+/** 0.2.51：歌名只归一「写法」（全角括号/全角空格），**不动 (Live)/(伴奏) 这类版本标记**。 */
+function normTitleText(t) {
+  return str(t)
+    .replace(/（/g, '(')
+    .replace(/）/g, ')')
+    .replace(/／/g, '/')
+    .replace(/\u3000/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 export async function neteaseCandidates(name, artist, timeoutMs = 8000) {
-  const nm = str(name);
+  /* 0.2.51：全角括号/全角空格会让「完全一致」永远对不上（`消愁（Live）` 实测 exact=0）。
+     这里只归一**写法**，版本标记 (Live)/(伴奏) 原样保留 —— 版本不同仍是两首歌。 */
+  const nm = normTitleText(name);
   const ar = str(artist);
   const kw = [nm, ar].filter(Boolean).join(' ');
   if (!kw) return { ok: false, error: '没给歌名', list: [] };
@@ -509,7 +639,7 @@ export async function neteaseCandidates(name, artist, timeoutMs = 8000) {
         id: str(it.id), name: str(it.name), artist: candArtist,
         duration: Number(it.duration) / 1000,
         score: s.score, reasons: s.reasons,
-        exact: exactTitle(it.name, nm) && artistHit(candArtist, ar),
+        exact: exactTitle(normTitleText(it.name), nm) && artistHit(candArtist, ar),
       };
     }).sort((a, b) => b.score - a.score);
     return { ok: true, total: list.length, list };

@@ -1,7 +1,7 @@
 /**
  * 包入口：宿主取 default 导出的 WorldDefinition（cortico world api 6）。
  */
-import { LEDGER_DECL, PLAY_DECL, PLAYER_CTL_DECL, QUIET_DECL, RECO_DECL } from './tools.js';
+import { LEDGER_DECL, PLAY_DECL, PLAYER_CTL_DECL, QUIET_DECL, RECO_DECL, SOURCE_DECL } from './tools.js';
 import { OPTIONS_KIND, options } from './playlists.js';
 import { modelNames, cloudModelNames, cloudCacheState, refreshCloudLazy, cloudHintState, EMBED_KIND, CHAT_KIND, MODEL_SOURCE_KIND, CLOUD_MODEL_KIND, VRAM_MODE_KIND } from './ollama.js';
 import { NeteasePlayWorld } from './world.js';
@@ -114,6 +114,10 @@ export default {
       toDescribe(PLAYER_CTL_DECL, {
         zh: '控制当前播放器：停止按暂停处理，不退出客户端/MPV；也支持暂停、继续、上下首和音量。',
         en: 'Control the current player: stop means pause (does not quit clients/MPV); also pause/play/next/prev/volume.',
+      }),
+      toDescribe(SOURCE_DECL, {
+        zh: '换播放器（网易云/酷狗 × 客户端/MPV）；不给 target 只报现状与可选项。切源后要接着听需再点一遍歌。',
+        en: 'Switch player (NetEase/Kugou x client/MPV); without target it only reports the current one and the options.',
       }),
     ],
     // 0.17.58：补齐 events —— 宿主的 describe-export 会展开 `def.describe.events`，
