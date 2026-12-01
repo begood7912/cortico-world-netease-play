@@ -95,7 +95,9 @@ D:\Dev\node\npm.cmd pack --dry-run     # 末尾看 total files / package size
 ```
 
 `_t_all.mjs` 是全量入口（等价 `npm test`）：**只在这一步跑**，平时改一行只跑相关的那一个，
-别每次改动都全跑一遍（30 个文件，一次一分钟上下）。
+别每次改动都全跑一遍（100 多个文件，一次 4~6 分钟）。
+
+网页探针 / 一次性实验脚本统一用 `_probe_*` 前缀：`_t_all` 只扫 `_t_*.mjs`，`_probe_*` 既不会被跑、也不会进仓库（`.gitignore` 里挡着）。
 
 平时改动按这张表挑（拿不准就 `node _t_all.mjs 关键字`）：
 

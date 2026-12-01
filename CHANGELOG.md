@@ -1,5 +1,15 @@
 # Changelog
 
+## 3.0.1 — 2026-12-02
+
+**换源提示词补齐 QQ 两档**
+
+- `ENV_PROMPT.md` 的「换播放源」一节原来只写四档（`netease-client` / `kugou-client` /
+  `mpv-netease` / `mpv-kugou`），漏了 QQ 音乐的两档，AI 被要求「换到 QQ 音乐」时可能不知道能切。
+  现在补成六档（加 `qq-client` 与 `mpv-qq`），并写明 **QQ 默认走 MPV 那档，只有明确说「用 QQ 客户端放」才落到 `qq-client`**；
+  触发说法也加了「换到 QQ 音乐 / 用 QQ 音乐放 / MPV 放 QQ 的歌」。
+- `describe.json` 里内嵌了提示词全文，跟着重生成（`_t_describe` 靠它比对）。
+- 除这两处外与 3.0.0 完全一致。
 ## 3.0.0 — 2026-12-02
 
 **点歌分流定稿：歌手 only / 只说歌名 / 随便来一首 / 随便来几首**

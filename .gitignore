@@ -8,3 +8,7 @@ _probe_*.ps1
 _probe_*.json
 py/_probe_*.py
 _restore_config.mjs
+_patch_*.mjs
+_bump_*.mjs
+_fix_*.mjs
+_search_samples.json
