@@ -15,12 +15,23 @@ import { cachePath } from './store.js';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { parseChartIds, FETCH_TAKE, POOL_CAP, perChartTake } from './charts.js';
 import { kugouParseIds, kugouChartById } from './kugoucharts.js';
+import { qqParseIds, qqChartById } from './qqcharts.js';
 import { playerNeeds } from './playerpanel.js';
+import { carrySong } from './playspec.js';
 import { runProc, payloadOf, parseLastJson, logParseFail, msgOf } from './proc.js';
 
 const CHART_FILE = cachePath('chart.json');
 /** 0.1.37：酷狗那套榜单独一份缓存 —— 两套榜 id 不同，混在一个文件里必然有一边老是「对不上」 */
 const CHART_KG_FILE = cachePath('chart-kg.json');
+/** 0.2.69：QQ 音乐那套再单独一份，理由同上。 */
+const CHART_QQ_FILE = cachePath('chart-qq.json');
+
+/** 按音源挑缓存文件 —— 三家各一份，互不覆盖。 */
+function chartFileOf(source) {
+  if (source === 'kugou') return CHART_KG_FILE;
+  if (source === 'qq') return CHART_QQ_FILE;
+  return CHART_FILE;
+}
 
 /** 榜单 6 小时取一次 —— 热歌榜一天更新几次，取太勤只是白花一次 CDP 往返。 */
 /**
@@ -56,7 +67,7 @@ function matchesIds(c, ids) {
 
 /** 同步读缓存的榜单（面板、世界都用这个，不能等）。 */
 export function peekChart(ids, source = 'netease') {
-  const c = readJson(source === 'kugou' ? CHART_KG_FILE : CHART_FILE);
+  const c = readJson(chartFileOf(source));
   if (!c) return null;
   if (Date.now() - (c.at || 0) > CHART_TTL_MS) return null;
   if (!c.ok) return null;
@@ -70,7 +81,7 @@ export function peekChart(ids, source = 'netease') {
  * 但**必须**是同一批榜 —— 换了榜就不能拿旧榜顶。
  */
 export function peekChartAny(ids, source = 'netease') {
-  const c = readJson(source === 'kugou' ? CHART_KG_FILE : CHART_FILE);
+  const c = readJson(chartFileOf(source));
   if (!c || !c.ok) return null;
   if (!Array.isArray(c.charts) || !c.charts.length) return null;
   if (ids && !matchesIds(c, ids)) return null;
@@ -97,15 +108,20 @@ async function runChart(ids) {
 }
 
 /** 从 cfg 里读「要哪几个榜」，永远给一组非空的 id。
- *  0.1.37：跟着播放器音源走 —— 选酷狗就取 `chainChartsKg`，选网易云取 `chainCharts`。 */
+ *  0.1.37：跟着播放器音源走 —— 选酷狗就取 `chainChartsKg`，选网易云取 `chainCharts`。
+ *  0.2.69：选 MPV·QQ 就取 `chainChartsQq`。 */
 export function chartSourceOf(cfg) {
-  return playerNeeds(cfg).source === 'kugou' ? 'kugou' : 'netease';
+  const src = playerNeeds(cfg).source;
+  if (src === 'kugou') return 'kugou';
+  if (src === 'qq') return 'qq';
+  return 'netease';
 }
 
 export function chartIdsOf(cfg) {
-  return chartSourceOf(cfg) === 'kugou'
-    ? kugouParseIds(cfg && cfg.chainChartsKg)
-    : parseChartIds(cfg && cfg.chainCharts);
+  const src = chartSourceOf(cfg);
+  if (src === 'kugou') return kugouParseIds(cfg && cfg.chainChartsKg);
+  if (src === 'qq') return qqParseIds(cfg && cfg.chainChartsQq);
+  return parseChartIds(cfg && cfg.chainCharts);
 }
 
 /* ==========================================================================
@@ -215,11 +231,130 @@ async function ensureKugouChart(cfg, ids, { force = false } = {}) {
   return kgInflight;
 }
 
+/* ==========================================================================
+ * 0.2.69：QQ 音乐榜（匿名可读，客户端没开也能取）
+ *
+ * 接口：GET https://c.y.qq.com/v8/fcg-bin/fcg_v8_toplist_cp.fcg
+ *        ?topid=<topid>&format=json&page=detail&type=top&song_begin=<n>&song_num=50&tpl=3
+ * **单次硬顶 50**，要更多只能翻 song_begin。返回的 songlist[] 里每首挂在 .data 下，
+ * 字段跟搜索接口不同一班：size128 / size320 / sizeflac 是平的，媒体 mid 叫 strMediaMid。
+ * 这些字段正好够后面取链（media_mid + 体积对比），所以取榜时一次带回来，别再搜一遍。
+ * ========================================================================== */
+const QQ_TOP_API = 'https://c.y.qq.com/v8/fcg-bin/fcg_v8_toplist_cp.fcg';
+const QQ_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36';
+const QQ_PAGE_MAX = 50;
+
+const cleanText = (v) => String(v || '').replace(/<[^>]+>/g, '').replace(/&amp;/g, '&').trim();
+
+async function qqFetchRank(topid, take) {
+  const out = [];
+  let total = 0;
+  let listName = '';
+  const pages = Math.max(1, Math.ceil(take / QQ_PAGE_MAX));
+  for (let page = 0; page < pages; page += 1) {
+    const begin = page * QQ_PAGE_MAX;
+    const q = `topid=${encodeURIComponent(topid)}&format=json&page=detail&type=top`
+      + `&song_begin=${begin}&song_num=${QQ_PAGE_MAX}&tpl=3`;
+    let j = null;
+    try {
+      const r = await fetch(`${QQ_TOP_API}?${q}`, {
+        headers: { 'User-Agent': QQ_UA, Referer: 'https://y.qq.com/' },
+        signal: AbortSignal.timeout(15000),
+      });
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      j = await r.json();
+    } catch (e) {
+      return { ok: out.length > 0, songs: out, total, listName, error: String((e && e.message) || e) };
+    }
+    const info = (j && j.topinfo) || {};
+    if (!listName) listName = cleanText(info.ListName || info.listName);
+    total = Number(j && j.total_song_num) || total;
+    const list = Array.isArray(j && j.songlist) ? j.songlist : [];
+    if (!list.length) break;
+    for (const item of list) {
+      const d = (item && item.data) || {};
+      const name = cleanText(d.songname || d.songorig);
+      const mid = String(d.songmid || '').trim();
+      if (!name || !mid) continue;
+      out.push({
+        name,
+        artist: (d.singer || []).map((x) => String((x && x.name) || '').trim()).filter(Boolean).join(' / '),
+        album: cleanText(d.albumname),
+        // 曲库/记账用 songid（纯数字），取链用 songmid —— 两个都留着，别互相顶替
+        id: String(d.songid || '') || mid,
+        songmid: mid,
+        mediaMid: String(d.strMediaMid || '').trim() || mid,
+        durMs: Number(d.interval) ? Number(d.interval) * 1000 : 0,
+        size128: Number(d.size128) || 0,
+        size320: Number(d.size320) || 0,
+        sizeFlac: Number(d.sizeflac) || 0,
+        needPay: Number((d.pay || {}).payplay) === 1,
+        // 名次按本次取回的先后；rankOf 是这个榜的总长度（跨榜比百分位用）
+        rank: out.length + 1,
+        rankOf: total,
+      });
+      if (out.length >= take) break;
+    }
+    if (out.length >= take) break;
+    if (total && out.length >= total) break;
+  }
+  return { ok: out.length > 0, songs: out, total, listName, error: '' };
+}
+
+let qqInflight = null;
+
+async function ensureQQChart(cfg, ids, { force = false } = {}) {
+  if (!force) {
+    const hit = peekChart(ids, 'qq');
+    if (hit) return hit;
+    const bad = readJson(CHART_QQ_FILE);
+    if (bad && !bad.ok && matchesIds(bad, ids) && Date.now() - (bad.at || 0) < FAIL_TTL_MS) return bad;
+  }
+  if (qqInflight) return qqInflight;
+  qqInflight = (async () => {
+    const charts = [];
+    const errors = [];
+    for (const id of ids) {
+      const r = await qqFetchRank(id, FETCH_TAKE);
+      if (r.ok) {
+        const meta = qqChartById(id);
+        charts.push({
+          id,
+          name: (meta && meta.name) || r.listName || '',
+          songs: r.songs,
+          total: r.total,
+        });
+      } else errors.push({ id, error: r.error });
+    }
+    const ok = charts.length > 0;
+    if (!ok) {
+      const old = peekChartAny(ids, 'qq');
+      if (old) return { ...old, stale: true, staleMs: Date.now() - (old.at || 0), error: 'QQ 榜单没取到' };
+    }
+    const rec = {
+      at: Date.now(),
+      version: 1,
+      ok,
+      source: 'qq',
+      ids,
+      take: FETCH_TAKE,
+      charts,
+      updateTime: 0,
+      error: ok ? '' : 'QQ 榜单没取到',
+      errors,
+    };
+    try { writeFileSync(CHART_QQ_FILE, JSON.stringify(rec), 'utf8'); } catch { /* 写不了不影响本次 */ }
+    return rec;
+  })().finally(() => { qqInflight = null; });
+  return qqInflight;
+}
+
 /** 取一次榜单（有缓存就用缓存；失败也落盘，下一轮别急着再撞）。 */
 export async function ensureChart(cfg, { force = false } = {}) {
   const source = chartSourceOf(cfg);
   const ids = chartIdsOf(cfg);
   if (source === 'kugou') return ensureKugouChart(cfg, ids, { force });
+  if (source === 'qq') return ensureQQChart(cfg, ids, { force });
   if (!force) {
     const hit = peekChart(ids, source);
     if (hit) return hit;
@@ -284,23 +419,9 @@ export function chartSongs(chart, cap = POOL_CAP) {
       seen.add(k);
       if (idk) seen.add(idk);
       // 第 111 节：durMs 是歌单原始 dt，取榜时就带回来的，白拿
-      out.push({
-        name: s.name,
-        artist: s.artist || '',
-        album: s.album || '',
-        id: s.id || '',
-        // 0.1.37：酷狗榜带回来的 hash / album_id 要一路透到播放那层，
-        // 否则「从榜里挑的下一首」还得再搜一次才知道播什么
-        hash: s.hash || '',
-        albumId: s.albumId || '',
-        // 0.1.38：酷狗「歌曲固定 ID」= album_audio_id（跨音质不变），hash 只是某个音质文件的钥匙
-        mixSongId: s.mixSongId || '',
-        durMs: Number(s.durMs || 0) || 0,
-        // 榜内名次与榜长：跨榜只能用 rank/rankOf 的百分位比较
-        rank: Number(s.rank) || 0,
-        rankOf: Number(s.rankOf) || 0,
-        from,
-      });
+      /* 0.2.73：字段表不再在这里抄一遍 —— 由 playspec 的 SOURCES 统一给出。
+         以后加平台只要在 SOURCES 里登记它带哪些字段，这里自动透传。 */
+      out.push({ ...carrySong(s, chart.source || s.source), from });
       if (out.length >= limit) return true;
     }
     return false;
@@ -318,4 +439,4 @@ export function chartSongs(chart, cap = POOL_CAP) {
   return out;
 }
 
-export const PATHS = { CHART_FILE, CHART_KG_FILE };
+export const PATHS = { CHART_FILE, CHART_KG_FILE, CHART_QQ_FILE };

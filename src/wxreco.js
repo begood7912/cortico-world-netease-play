@@ -26,6 +26,7 @@ import { playerNeeds } from './playerpanel.js';
 import { peekRecommend } from './recommend.js';
 // 0.17.39：来源开关的唯一直译。只有「按天气」是当前来源时，这条链路才允许计算。
 import { isWeatherActive } from './source.js';
+import { carrySong, carryIds } from './playspec.js';
 
 /* 0.1.19（007，用户口径）：一张卡最多显示 5 条 —— 现在是「本轮已投递的那几首」。 */
 const TAKE = 5;
@@ -41,8 +42,9 @@ const WX_POOL_TAKE = 300;
 const WX_POOL_TTL_MS = 3 * 60 * 60 * 1000;
 /** 0.1.19（007）：v4 起池子保留 300、选歌改成「一句一首」；旧池直接重建。
  *  0.1.38：v5 —— 每日推荐 30 必进 + 270 按榜均分，且池子按音源分文件存。
- *  0.2.2：v6 —— 池子缓存记「音源 + 勾选的榜」，换榜立即重建，不再等 3 小时。 */
-const WX_POOL_VER = 6;
+ *  0.2.2：v6 —— 池子缓存记「音源 + 勾选的榜」，换榜立即重建，不再等 3 小时。
+ *  0.2.73：v7 —— 池子条目改由 playspec.carrySong 生成（多了 QQ 的 songmid/mediaMid），旧池作废。 */
+const WX_POOL_VER = 7;
 /** 列表里点一首 → 停手 10 秒后才真划掉（用户口径：点一首或另一首都重新计时）。 */
 const DROP_DELAY_MS = 10000;
 
@@ -206,7 +208,9 @@ let sourceEpoch = 0;
  */
 const poolFileOf = (cfg) => {
   const src = playerNeeds(cfg).source;
-  return cachePath(src === 'kugou' ? 'weather-pool-kg.json' : 'weather-pool.json');
+  return cachePath(src === 'kugou' ? 'weather-pool-kg.json'
+    : src === 'qq' ? 'weather-pool-qq.json'
+      : 'weather-pool.json');
 };
 let WX_POOL_FILE = cachePath('weather-pool.json');
 
@@ -328,13 +332,9 @@ async function ensureWxPool(cfg) {
   for (const s of base) {
     if (!s || !s.name) continue;
     if (isAvoid(s.name)) continue;
-    merged.push({
-      name: String(s.name), artist: String(s.artist || ''), album: String(s.album || ''),
-      id: String(s.id || ''), hash: String(s.hash || ''), albumId: String(s.albumId || ''),
-      mixSongId: String(s.mixSongId || ''),
-      durMs: Number(s.durMs) || 0, rank: Number(s.rank) || 0, rankOf: Number(s.rankOf) || 0,
-      from: String(s.from || ''),
-    });
+    /* 0.2.73：字段搬运统一走 playspec.carrySong（以前这里手抄一份，
+       0.2.69 加 QQ 的 songmid 时就漏了这一处，卡片5 点歌只能靠歌名搜）。 */
+    merged.push({ ...carrySong(s, s.source || wantSrc), from: String(s.from || '') });
   }
   if (!merged.length) return (cur.sig === wantSig && cur.source === wantSrc) ? cur.songs : [];
   // 已经在池里，不再打乱截断：每日推荐 30 必须留在池里（用户口径「必定加进去」）
@@ -743,10 +743,11 @@ function commitPick(cfg, r, s, cos, line) {
     album: s.album || '',
     id: s.id || '',
     songId: s.id || '',
-    // 0.2.14：酷狗点击只带 id 会丢专辑 ID，取链会失败；把榜单字段一起留在条目上。
-    hash: s.hash || '',
-    albumId: s.albumId || '',
-    mixSongId: s.mixSongId || '',
+    // 0.2.73：这家点歌要的全部键（酷狗 hash+albumId / QQ songmid+mediaMid）统一由 playspec 给，
+    // 前端点歌时原样 `...item.carry` 传回，加平台不用再改前端。
+    ...carryIds(s),
+    // 0.2.73：前端点歌只认这一层，加平台时不用再改前端
+    carry: carryIds(s),
     durMs: Number(s.durMs) || 0,
     from: s.from || '',
     rank: Number(s.rank) || 0,
@@ -769,10 +770,8 @@ function commitPick(cfg, r, s, cos, line) {
     name: String(s.name),
     artist: String(s.artist || ''),
     id: String(s.id || ''),
-    // 0.2.14：天气候选点击/接力也要带酷狗取链字段，不能只留一个 id。
-    hash: String(s.hash || ''),
-    albumId: String(s.albumId || ''),
-    mixSongId: String(s.mixSongId || ''),
+    // 0.2.73：与 item 同一份键，交接给接力那层也不丢（酷狗 hash+albumId / QQ songmid+mediaMid）
+    ...carryIds(s),
     src: 'wx',
     line: String(line || ''),
   };
@@ -805,14 +804,23 @@ export function undoWxPick(cfg, { name = '', artist = '' } = {}) {
 }
 
 /* 0.1.19（用户口径）：换一批这一串点击**串行**执行 —— 前一下没算完，后一下排队等着，
-   绝不两次并发去算（两次同时 embed 100 首会互相抢 Ollama，之前第 6 首 22 秒就是这么来的）。 */
-let rerollChain = Promise.resolve();
+   绝不两次并发去算（两次同时 embed 100 首会互相抢 Ollama，之前第 6 首 22 秒就是这么来的）。
+   0.2.100（用户口径，与卡① 同步）：改成**只跑一轮** —— 正在算的时候再点直接回 busy，
+   不再排队（排队等于用户点 9 下就排 9 轮，卡片看着一直在刷新）。 */
+let rerollBusy = false;
 
 export function rerollWxPick(cfg, { exclude = [] } = {}) {
   if (!isWeatherActive(cfg)) return Promise.resolve({ ...shot(), ok: false, reason: 'inactive' });
-  const job = rerollChain.then(() => rerollOnce(cfg, { exclude })).catch(() => shot());
-  rerollChain = job.then(() => null, () => null);
-  return job;
+  if (rerollBusy) return Promise.resolve({ ...shot(), ok: false, reason: 'busy' });
+  rerollBusy = true;
+  return rerollOnce(cfg, { exclude })
+    .catch(() => shot())
+    .finally(() => { rerollBusy = false; });
+}
+
+/** 「换一批」这一轮还在算吗（面板拿它决定按钮能不能点）。 */
+export function isWxRerollBusy() {
+  return rerollBusy;
 }
 
 /**

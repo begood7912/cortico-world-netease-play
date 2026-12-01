@@ -19,6 +19,7 @@ import { payloadOf, msgOf, parseLastJson, logParseFail, runProc } from './proc.j
 import { cachePath } from './store.js';
 import { ensureChart, chartSongs, chartSourceOf } from './chart.js';
 import { playerNeeds } from './playerpanel.js';
+import { carrySong } from './playspec.js';
 
 export const DAILY_TAKE = 30;
 export const POOL_CAP = 300;
@@ -122,18 +123,10 @@ export async function buildPool(cfg, { cap = POOL_CAP, wantDaily = true } = {}) 
     if (seen.has(k) || (idk && seen.has(idk))) return;
     seen.add(k);
     if (idk) seen.add(idk);
+    /* 0.2.73：字段搬运统一走 playspec.carrySong —— 三家（以后 N 家）各自的私有键
+       都在 SOURCES 里登记一次，这里不再逐家抄字段表。 */
     out.push({
-      name: String(s.name),
-      artist: String(s.artist || ''),
-      album: String(s.album || ''),
-      id: String(s.id || ''),
-      hash: String(s.hash || ''),
-      albumId: String(s.albumId || ''),
-      mixSongId: String(s.mixSongId || ''),
-      durMs: Number(s.durMs) || 0,
-      rank: Number(s.rank) || 0,
-      rankOf: Number(s.rankOf) || 0,
-      source,                       // 这条候选是哪个音源给的（网易云 / 酷狗）
+      ...carrySong(s, source),
       from: String(from || s.from || ''),
     });
   };

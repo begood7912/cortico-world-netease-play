@@ -1,0 +1,805 @@
+/**
+ * 「QQ 音乐」卡的后端（0.2.68）。
+ *
+ * 走的是**跟酷狗 MPV·酷狗同一套路子**：登录一次 → 拿直链 → 交给 mpv。
+ * 不靠客户端命令行（那条路只够「能放」；要接 mpv、要跨源、要跟队列，就必须有直链）。
+ *
+ * 三块东西：
+ *   1) 登录 —— 用独立 profile 的 Edge 带 --remote-debugging-port 打开 y.qq.com，
+ *      用户在窗口里扫码/手机号登录，再从 CDP 的 Network.getAllCookies 里读 qm_keyst / uin / euin。
+ *      只读自己开的那个 profile，不动用户日常浏览器的任何数据。
+ *   2) 关键字段 —— 直链不是现成的，要拿 songmid 去换 vkey：
+ *        POST https://u.y.qq.com/cgi-bin/musicu.fcg
+ *        { req_0: { module:'vkey.GetVkeyServer', method:'CgiGetVkey',
+ *                   param:{ filename:[...], guid, songmid:[...], songtype:[0], uin, loginflag:1, platform:'20' } } }
+ *      返回里真正要用的就三个：sip[0]（CDN 前缀）、purl（相对路径）、vkey（校验串）。
+ *      拼起来 `sip + purl` 就是 mpv 能直接放的 https 地址。
+ *   3) 搜索 —— 公开接口，匿名可读，用来把「歌名」变成 songmid（以及歌手/专辑/时长/付费标记）。
+ *
+ * filename 的前缀决定音质，这是 vkey 唯一的「要什么档」的表达方式：
+ *    M500 + mid + .mp3  → 128k
+ *    M800 + mid + .mp3  → 320k
+ *    F000 + mid + .flac → 无损
+ *    A000 + mid + .ape  → APE
+ */
+import { spawn, spawnSync } from 'node:child_process';
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { DATA_DIR, ensureDir } from './store.js';
+
+const NET_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36';
+/* 2026-12-01：老的 `soso/fcgi-bin/client_search_cp` 已经整条挂掉（每次空等 5 秒后 500），
+   换成同样不用登录的 `search_for_qq_cp` 当兜底；正常走 musicu.fcg（带 uin+authst 才给数据）。 */
+const SEARCH_API = 'https://c.y.qq.com/soso/fcgi-bin/search_for_qq_cp';
+const MUSICU = 'https://u.y.qq.com/cgi-bin/musicu.fcg';
+
+const INSTALL_ROOTS = [
+  'D:\\Program Files (x86)\\Tencent\\QQMusic',
+  'C:\\Program Files (x86)\\Tencent\\QQMusic',
+  'C:\\Program Files\\Tencent\\QQMusic',
+  'D:\\Program Files\\Tencent\\QQMusic',
+];
+
+/* 登录窗口专用调试口 / profile（酷狗用的是 9223，这里避开）。 */
+export const QQ_DEBUG_PORT = 9224;
+export const QQ_PROFILE = join(process.env.LOCALAPPDATA || DATA_DIR, 'netease-play', 'qq-profile');
+const QQ_HOME = 'https://y.qq.com/';
+/** 验活用的那首：巷口（免费歌，128k 给整首，最适合当探针；会员歌只能拿 60 秒试听，验不出真本事）。 */
+const PROBE = { mid: '004N1WI313yVZh', mediaMid: '004N1WI313yVZh', name: '巷口' };
+
+const BROWSERS = [
+  'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
+  'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe',
+  'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
+  'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe',
+];
+
+const str = (v) => String(v == null ? '' : v).trim();
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/** 跟 cloudpanel / kugoupanel 同一套：宿主有 ctx.persist 就用它写回 config。 */
+function persist(ctx, cfg, patch) {
+  const p = ctx && typeof ctx.persist === 'function' ? ctx.persist : null;
+  if (p) { p(patch); return true; }
+  Object.assign(cfg || {}, patch);
+  return false;
+}
+
+/* ------------------------------------------------------------------ */
+/* 配置读取                                                            */
+/* ------------------------------------------------------------------ */
+
+export const qqUin = (cfg) => str(cfg && cfg.qqUin);
+export const qqKeyst = (cfg) => str(cfg && cfg.qqKeyst);
+export const qqEuIn = (cfg) => str(cfg && cfg.qqEuIn);
+export const qqGuid = (cfg) => str(cfg && cfg.qqGuid);
+
+/** 音质 → filename 前缀。跟「MPV·酷狗」的音质下拉保持同一套档位。 */
+export const QQ_TIERS = [
+  { value: '320', label: '320k', prefix: 'M800', ext: '.mp3' },
+  { value: '128', label: '128k', prefix: 'M500', ext: '.mp3' },
+  { value: 'flac', label: '无损', prefix: 'F000', ext: '.flac' },
+  { value: 'ape', label: 'APE', prefix: 'A000', ext: '.ape' },
+];
+
+/**
+ * 试听档：非会员只能拿到这一档，固定 `RS02` + media_mid + .mp3。
+ * 实测约 60 秒、960887 字节左右 —— 网页播放器给普通账号放的就是它。
+ */
+export const QQ_PREVIEW = { prefix: 'RS02', ext: '.mp3' };
+
+/** 当前选的档位（归一过：不认识的一律回 320）。 */
+export function qqTierOf(cfg) {
+  const v = str(cfg && cfg.qqTier);
+  return QQ_TIERS.some((t) => t.value === v) ? v : '320';
+}
+
+export function qqFilename(mid, tier) {
+  const t = QQ_TIERS.find((x) => x.value === str(tier)) || QQ_TIERS[0];
+  return `${t.prefix}${str(mid)}${t.ext}`;
+}
+
+/** 设备 guid：vkey 要求 10 位数字，随机生成一次就固定住（换 guid 会让风控重新认设备）。 */
+function newGuid() {
+  return String(Math.floor(1000000000 + Math.random() * 8999999999));
+}
+
+/** hash33：网页端算 g_tk 的算法，写接口都要它。 */
+export function hash33(s) {
+  let h = 5381;
+  for (const ch of String(s)) h += (h << 5) + ch.codePointAt(0);
+  return h & 0x7fffffff;
+}
+
+export function qqGtk(cfg) {
+  const k = qqKeyst(cfg);
+  return k ? hash33(k) : 0;
+}
+
+/** 登录态拼成请求头里的 Cookie。uin 在 cookie 里带 o 前缀是网页端自己的写法。 */
+export function qqCookieHeader(cfg) {
+  const uin = qqUin(cfg);
+  const keyst = qqKeyst(cfg);
+  const euin = qqEuIn(cfg);
+  const at = Number(cfg && cfg.qqLoginAt) || Date.now();
+  const parts = [
+    `uin=o${uin}`,
+    `qqmusic_uin=${uin}`,
+    `qm_keyst=${keyst}`,
+    `qqmusic_key=${keyst}`,
+  ];
+  if (euin) parts.push(`euin=${euin}`);
+  parts.push(`psrf_musickey_createtime=${Math.floor(at / 1000)}`);
+  parts.push('login_type=1');
+  return parts.join('; ');
+}
+
+/* ------------------------------------------------------------------ */
+/* 客户端发现（MPV 之外，客户端还在用时给「现在在放」兜底）              */
+/* ------------------------------------------------------------------ */
+
+let exeCache = { path: '', at: 0 };
+
+export function qqExe(force = false) {
+  const now = Date.now();
+  if (!force && exeCache.path && existsSync(exeCache.path) && now - exeCache.at < 60000) return exeCache.path;
+  for (const root of INSTALL_ROOTS) {
+    if (!existsSync(root)) continue;
+    const direct = join(root, 'QQMusic.exe');
+    if (existsSync(direct)) { exeCache = { path: direct, at: now }; return direct; }
+    let names = [];
+    try { names = readdirSync(root, { withFileTypes: true }); } catch { names = []; }
+    const dirs = names.filter((d) => d.isDirectory() && /^QQMusic/i.test(d.name)).map((d) => d.name).sort().reverse();
+    for (const d of dirs) {
+      const p = join(root, d, 'QQMusic.exe');
+      if (existsSync(p)) { exeCache = { path: p, at: now }; return p; }
+    }
+  }
+  exeCache = { path: '', at: now };
+  return '';
+}
+
+/** 客户端明文 ini 里的 Uin —— 只当「这台机器登过谁的号」的旁证，不参与取链。 */
+export function qqClientUin() {
+  const p = join(process.env.APPDATA || '', 'Tencent', 'QQMusic', 'QQMusicServiceConfig.ini');
+  try {
+    if (!existsSync(p)) return '';
+    const txt = readFileSync(p, 'utf8');
+    const m = /Uin\s*=\s*(\d{4,12})/i.exec(txt);
+    return m ? m[1] : '';
+  } catch { return ''; }
+}
+
+function spawnSyncPowerShell(script, timeoutMs = 4000) {
+  try {
+    const p = spawnSync(
+      'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-Command', `[Console]::OutputEncoding=[System.Text.Encoding]::UTF8; ${script}`],
+      { encoding: 'utf8', timeout: timeoutMs, windowsHide: true },
+    );
+    return str(p.stdout);
+  } catch { return ''; }
+}
+
+/** 客户端窗口标题（「歌名 - 歌手」）。MPV 模式不靠它，留着给「客户端在放」时显示。 */
+export function qqNowPlaying() {
+  const SCRIPT = "$p = Get-Process QQMusic -ErrorAction SilentlyContinue | ForEach-Object { $_.MainWindowTitle }"
+    + " | Where-Object { $_ } | Sort-Object { $_.Length } -Descending | Select-Object -First 1;"
+    + " if ($p) { $p } else { '' }";
+  const raw = str(spawnSyncPowerShell(SCRIPT));
+  if (!raw) return { ok: true, title: '', name: '', singer: '', pending: false };
+  if (!/\s-\s/.test(raw)) return { ok: true, title: '', name: '', singer: '', pending: true, note: raw };
+  const parts = raw.split(/\s+-\s+/);
+  return { ok: true, title: raw.trim(), name: str(parts[0]), singer: str(parts.slice(1).join(' - ')), pending: false };
+}
+
+/* ------------------------------------------------------------------ */
+/* 登录态四态                                                          */
+/* ------------------------------------------------------------------ */
+
+export const QQ_STATE = {
+  ok: 'ok',
+  noLogin: 'no-login',
+  expired: 'expired',
+  net: 'net',
+  error: 'error',
+};
+
+export const QQ_STATE_TEXT = {
+  ok: 'QQ 音乐登录正常，能取到直链',
+  'no-login': '还没登录 QQ 音乐：点「登录并获取」打开窗口，扫码后保存',
+  expired: 'QQ 音乐登录已失效（cookie 过期或换设备）：重新点「登录并获取」',
+  net: '连不上 QQ 音乐接口：检查网络或代理后重试',
+  error: 'QQ 音乐接口返回异常，稍后重试',
+};
+
+export const qqStateText = (s) => QQ_STATE_TEXT[s] || QQ_STATE_TEXT.error;
+
+/* ------------------------------------------------------------------ */
+/* CDP：读自己开的那个 profile 的 cookie                                */
+/* ------------------------------------------------------------------ */
+
+async function debugUp(port) {
+  try {
+    const r = await fetch(`http://127.0.0.1:${port}/json/version`, { signal: AbortSignal.timeout(1200) });
+    return r.ok;
+  } catch { return false; }
+}
+
+async function listTargets(port) {
+  try {
+    const r = await fetch(`http://127.0.0.1:${port}/json/list`, { signal: AbortSignal.timeout(1500) });
+    const j = await r.json();
+    return Array.isArray(j) ? j : [];
+  } catch { return []; }
+}
+
+/** 最小 CDP 客户端：连一个 target，发一条命令，等对应 id 的回复。 */
+function cdp(wsUrl, method, params = {}, timeoutMs = 8000) {
+  return new Promise((resolve) => {
+    let done = false;
+    let ws;
+    const finish = (v) => { if (!done) { done = true; try { ws.close(); } catch { /* 已断 */ } resolve(v); } };
+    try { ws = new WebSocket(wsUrl); } catch (e) { return finish({ ok: false, error: String(e) }); }
+    const timer = setTimeout(() => finish({ ok: false, error: 'timeout' }), timeoutMs);
+    ws.addEventListener('open', () => {
+      try { ws.send(JSON.stringify({ id: 1, method, params })); } catch (e) { clearTimeout(timer); finish({ ok: false, error: String(e) }); }
+    });
+    ws.addEventListener('message', (ev) => {
+      let msg;
+      try { msg = JSON.parse(String(ev.data)); } catch { return; }
+      if (msg.id !== 1) return;
+      clearTimeout(timer);
+      if (msg.error) return finish({ ok: false, error: JSON.stringify(msg.error) });
+      finish({ ok: true, result: msg.result });
+    });
+    ws.addEventListener('error', () => { clearTimeout(timer); finish({ ok: false, error: 'ws-error' }); });
+    ws.addEventListener('close', () => { clearTimeout(timer); finish({ ok: false, error: 'ws-close' }); });
+  });
+}
+
+function evalInPage(wsUrl, expression, timeoutMs = 6000) {
+  return cdp(wsUrl,
+    'Runtime.evaluate',
+    { expression, returnByValue: true, awaitPromise: true },
+    timeoutMs,
+  ).then((r) => (r.ok ? { ok: true, value: r.result && r.result.result ? r.result.result.value : undefined } : r));
+}
+
+/** 打开（或复用）带调试口的浏览器窗口。 */
+export async function qqOpenBrowser(url = QQ_HOME, opts = {}) {
+  if (await debugUp(QQ_DEBUG_PORT)) {
+    if (url) {
+      const t = await listTargets(QQ_DEBUG_PORT);
+      const pg = t.find((x) => x.type === 'page' && /qq\.com/.test(String(x.url || ''))) || t.find((x) => x.type === 'page');
+      if (pg && pg.webSocketDebuggerUrl) {
+        await evalInPage(pg.webSocketDebuggerUrl, `location.href=${JSON.stringify(url)}; "nav"`, 5000);
+      }
+    }
+    return { ok: true, launched: false };
+  }
+  const exe = BROWSERS.find((p) => existsSync(p));
+  if (!exe) return { ok: false, error: '没找到 Edge 或 Chrome' };
+  ensureDir(QQ_PROFILE);
+  let pid = 0;
+  try {
+    const child = spawn(exe, [
+      `--remote-debugging-port=${QQ_DEBUG_PORT}`,
+      `--user-data-dir=${QQ_PROFILE}`,
+      '--no-first-run',
+      '--no-default-browser-check',
+      '--disable-features=Translate',
+      url || QQ_HOME,
+    ], { detached: true, stdio: 'ignore' });
+    pid = Number(child.pid) || 0;
+    child.unref();
+  } catch (e) {
+    return { ok: false, error: String((e && e.message) || e) };
+  }
+  for (let i = 0; i < 20; i += 1) {
+    await sleep(400);
+    if (await debugUp(QQ_DEBUG_PORT)) return { ok: true, launched: true, exe, pid };
+  }
+  return { ok: false, error: '浏览器起来了但调试口没通（可能端口被占）' };
+}
+
+/** 打开登录窗口（这一步只是把窗口摆出来，登录动作由用户在窗口里做）。 */
+export async function qqOpenLogin() {
+  const r = await qqOpenBrowser(QQ_HOME);
+  if (!r.ok) return { ok: false, error: r.error };
+  return { ok: true, note: '窗口已打开：请在窗口里扫码或手机号登录 QQ 音乐，登录后点「保存登录态」' };
+}
+
+/** 从 CDP 读出整站 cookie。 */
+async function readCookies() {
+  const t = await listTargets(QQ_DEBUG_PORT);
+  const pg = t.find((x) => x.type === 'page' && /qq\.com/.test(String(x.url || ''))) || t.find((x) => x.type === 'page');
+  if (!pg || !pg.webSocketDebuggerUrl) return { ok: false, error: '窗口里没有 QQ 音乐页面' };
+  const r = await cdp(pg.webSocketDebuggerUrl, 'Network.getAllCookies', {}, 10000);
+  if (!r.ok) return { ok: false, error: r.error };
+  const all = (r.result && r.result.cookies) || [];
+  const qq = all.filter((c) => /(^|\.)qq\.com$/.test(String(c.domain || '')));
+  const map = {};
+  for (const c of qq) map[c.name] = c.value;
+  return { ok: true, cookies: map, count: qq.length };
+}
+
+/* ------------------------------------------------------------------ */
+/* 关键字段：songmid → vkey → 直链                                      */
+/* ------------------------------------------------------------------ */
+
+/**
+ * 换直链。cfg 里必须已经有 uin + qm_keyst（登录时存下的那两个）。
+ * 返回里 mpv 只吃 url；其余字段留给排查用（出问题时能一眼看出是「没登录」还是「没版权」）。
+ */
+export async function qqVkey(cfg, mid, opts = {}) {
+  const m = str(mid);
+  if (!m) return { ok: false, error: '缺 songmid' };
+  const uin = qqUin(cfg);
+  const keyst = qqKeyst(cfg);
+  if (!uin || !keyst) return { ok: false, state: QQ_STATE.noLogin, error: qqStateText(QQ_STATE.noLogin) };
+  const guid = qqGuid(cfg) || newGuid();
+  const tier = str(opts.tier || (cfg && cfg.qqTier)) || '320';
+  /* 关键：filename 用的是 media_mid（搜索结果 file.media_mid），不是 songmid。
+     很多歌两者不同（晴天 songmid=0039MnYb0qxYhV、media_mid=003Qui1q2u1Zho），
+     拿 songmid 去拼只会得到一句 fnameHitCache_200 —— 这就是之前 purl 一直空的原因。 */
+  const media = str(opts.mediaMid) || m;
+
+  /** 打一次 vkey，返回原始字段。 */
+  async function call(filename) {
+    const body = {
+      comm: { uin, format: 'json', ct: 24, cv: 0, platform: 'yqq.json' },
+      req_0: {
+        module: 'vkey.GetVkeyServer',
+        method: 'CgiGetVkey',
+        param: { filename: [filename], guid, songmid: [m], songtype: [0], uin, loginflag: 1, platform: '20' },
+      },
+    };
+    let j = null;
+    try {
+      const r = await fetch(`${MUSICU}?g_tk=${qqGtk(cfg)}&g_tk_new_20200303=${qqGtk(cfg)}&format=json`, {
+        method: 'POST',
+        headers: {
+          'User-Agent': NET_UA,
+          Referer: 'https://y.qq.com/',
+          Origin: 'https://y.qq.com',
+          'Content-Type': 'application/json',
+          Cookie: qqCookieHeader(cfg),
+        },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(10000),
+      });
+      j = await r.json();
+    } catch (e) {
+      return { net: true, error: String((e && e.message) || e) };
+    }
+    const d = (j && j.req_0 && j.req_0.data) || {};
+    const info = (d.midurlinfo && d.midurlinfo[0]) || {};
+    const sip = (d.sip && d.sip[0]) || '';
+    const purl = str(info.purl);
+    return {
+      code: Number((j && j.req_0 && j.req_0.code) || 0) || Number(j && j.code) || 0,
+      uin: str(d.uin),
+      msg: str(d.msg),
+      filename,
+      sip,
+      purl,
+      vkey: str(info.vkey),
+      expiration: Number(d.expiration) || 0,
+      payplay: Number(info.payplay) || 0,
+      tips: str(info.tips),
+      url: purl ? (sip ? `${sip}${purl}` : purl) : '',
+    };
+  }
+
+  /* 顺序：要的档 → 128k → 试听档。
+     实测：免费歌 128k 就是整首（巷口 3712919 字节 = size_128 的 100%）；
+     会员歌只有 RS02 这一档给链接，且是 60 秒片段（960887 字节）。 */
+  const attempts = [];
+  const want = QQ_TIERS.find((t) => t.value === tier) || QQ_TIERS[0];
+  attempts.push({ value: want.value, label: want.label, filename: qqFilename(media, want.value) });
+  if (want.value !== '128') attempts.push({ value: '128', label: '128k', filename: qqFilename(media, '128') });
+  attempts.push({ value: 'preview', label: '试听 60 秒', filename: `${QQ_PREVIEW.prefix}${media}${QQ_PREVIEW.ext}` });
+
+  let first = null;
+  for (const a of attempts) {
+    const r = await call(a.filename);
+    if (r.net) return { ok: false, state: QQ_STATE.net, error: r.error, guid, songmid: m, mediaMid: media };
+    if (!first) first = r;
+    if (r.url) {
+      return {
+        ok: true,
+        state: QQ_STATE.ok,
+        songmid: m,
+        mediaMid: media,
+        guid,
+        tier: a.value,
+        tierLabel: a.label,
+        preview: a.value === 'preview',
+        filename: r.filename,
+        sip: r.sip,
+        purl: r.purl,
+        vkey: r.vkey,
+        expiration: r.expiration,
+        url: r.url,
+        code: r.code,
+        msg: r.msg,
+        tried: attempts.map((x) => x.filename),
+      };
+    }
+  }
+
+  /* 一条都没换出来：把原因说清楚。
+     · uin 空 / msg 带 invalidq → cookie 过期
+     · 其余 → 这首没给链接（下架、地区限制、要单独购买） */
+  const base = {
+    ok: false,
+    songmid: m,
+    mediaMid: media,
+    guid,
+    tier,
+    filename: first ? first.filename : '',
+    sip: (first && first.sip) || '',
+    purl: (first && first.purl) || '',
+    vkey: (first && first.vkey) || '',
+    expiration: (first && first.expiration) || 0,
+    code: (first && first.code) || 0,
+    msg: (first && first.msg) || '',
+    tried: attempts.map((x) => x.filename),
+  };
+  if (!base.purl && (!first || !first.uin || /invalidq/i.test(base.msg) || base.code === 104009)) {
+    return { ...base, state: QQ_STATE.expired, error: qqStateText(QQ_STATE.expired) };
+  }
+  return { ...base, state: QQ_STATE.ok, error: '这首没给直链（没版权、地区限制或要单独购买）' };
+}
+
+/** 用「巷口」验一次：免费歌能拿到整首，才说明登录态和取链都通。 */
+export async function qqProbe(cfg) {
+  const r = await qqVkey(cfg, PROBE.mid, { mediaMid: PROBE.mediaMid, tier: '128' });
+  return {
+    ok: Boolean(r.ok),
+    state: r.state || (r.ok ? QQ_STATE.ok : QQ_STATE.error),
+    text: qqStateText(r.state || (r.ok ? QQ_STATE.ok : QQ_STATE.error)),
+    song: PROBE.name,
+    full: Boolean(r.ok && !r.preview),
+    preview: Boolean(r.ok && r.preview),
+    detail: r,
+  };
+}
+
+/**
+ * 保存登录态：把窗口里读到的 cookie 写进配置，并当场验活（验不过不落盘）。
+ */
+export async function qqFetchLogin(ctx, cfg, opts = {}) {
+  const waitMs = Math.min(Math.max(Number(opts.waitMs) || 20000, 3000), 120000);
+  const open = await qqOpenBrowser(QQ_HOME);
+  if (!open.ok) return { ok: false, error: open.error };
+  const deadline = Date.now() + waitMs;
+  let got = null;
+  while (Date.now() < deadline) {
+    const r = await readCookies();
+    if (r.ok) {
+      const m = r.cookies || {};
+      if (m.qm_keyst && m.uin) { got = m; break; }
+    }
+    await sleep(1500);
+  }
+  if (!got) {
+    return {
+      ok: false,
+      state: QQ_STATE.noLogin,
+      error: '窗口里还没读到登录态',
+      hint: '请在刚打开的窗口里完成登录（扫码或手机号），登录成功后点「保存登录态」',
+    };
+  }
+  const patch = {
+    qqUin: str(got.uin),
+    qqKeyst: str(got.qm_keyst || got.qqmusic_key),
+    qqEuIn: str(got.euin || ''),
+    qqGuid: qqGuid(cfg) || newGuid(),
+    qqLoginAt: Date.now(),
+  };
+  const trial = { ...(cfg || {}), ...patch };
+  const probe = await qqProbe(trial);
+  if (probe.ok) {
+    persist(ctx, cfg, patch);
+    Object.assign(cfg || {}, patch);
+  }
+  return {
+    ok: probe.ok,
+    saved: probe.ok,
+    state: probe.state,
+    text: probe.text,
+    uin: patch.qqUin,
+    keystLen: patch.qqKeyst.length,
+    guid: patch.qqGuid,
+    probe,
+    error: probe.ok ? '' : `读到 cookie 了，但换直链没通过：${probe.text}`,
+  };
+}
+
+export function qqClear(ctx, cfg) {
+  const patch = { qqUin: '', qqKeyst: '', qqEuIn: '', qqLoginAt: 0 };
+  persist(ctx, cfg, patch);
+  Object.assign(cfg || {}, patch);
+  return { ok: true, cleared: true };
+}
+
+/* ------------------------------------------------------------------ */
+/* 会员有效期（0.2.70）                                                */
+/*                                                                     */
+/* 0.2.68 那会儿的结论是「取不到」—— 试的那些 GetVipInfo / GetVipUserInfo /  */
+/* fcg_v8_userinfo 全被拒（40000 / 500003）。0.2.70 在 VIP 门户页的网络面板   */
+/* 里看到它自己发的这条，才是真接口：                                     */
+/*   POST musicu.fcg  { vip: { module:'userInfo.VipQueryServer',         */
+/*                            method:'SRFVipQuery_V2',                   */
+/*                            param:{ uin_list:[uin] } } }               */
+/* 回来 data.infoMap[uin].sOverDateTime = 「2026-12-02 00:00:00」，         */
+/* iCurLevel / iSuperVip / iYearFlag 也在同一个对象里。                    */
+/* 只要 cookie（qm_keyst）没过期，就不用开浏览器。                          */
+/* ------------------------------------------------------------------ */
+
+const QQ_VIP_FILE = join(DATA_DIR, 'qq-vip.json');
+const QQ_VIP_TTL_MS = 30 * 60 * 1000;
+
+function readVipCache() {
+  try { return JSON.parse(readFileSync(QQ_VIP_FILE, 'utf8')); } catch { return null; }
+}
+
+/** 面板第一屏用：只读本地缓存，不发请求（取不到就返回 null）。 */
+export function qqVipCached(uin) {
+  const c = readVipCache();
+  if (!c || !c.ok) return null;
+  if (uin && String(c.uin) !== String(uin)) return null;
+  return c;
+}
+
+/**
+ * 查 QQ 音乐会员有效期。
+ * 返回 { ok, uin, endAt:'2026-12-02 00:00:00', endDate:'2026-12-02', expired, level, superVip, yearVip, startAt, at }
+ * 会员到期是按天算的：sOverDateTime 就是那天 00:00:00，也就是「最后一天是前一天」。
+ */
+export async function qqVipInfo(cfg, opts = {}) {
+  const c = cfg || {};
+  const uin = qqUin(c);
+  const keyst = qqKeyst(c);
+  if (!uin || !keyst) return { ok: false, error: '还没登录 QQ 音乐（先在卡片里登录一次）' };
+
+  const hit = readVipCache();
+  if (!opts.force && hit && hit.ok && String(hit.uin) === String(uin)
+    && Date.now() - (Number(hit.at) || 0) < QQ_VIP_TTL_MS) {
+    return hit;
+  }
+
+  const body = {
+    comm: { ct: 24, cv: 0, format: 'json', uin, platform: 'yqq.json' },
+    vip: {
+      module: 'userInfo.VipQueryServer',
+      method: 'SRFVipQuery_V2',
+      param: { uin_list: [uin] },
+    },
+  };
+  let j = null;
+  try {
+    const r = await fetch(MUSICU, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Referer: 'https://y.qq.com/',
+        'User-Agent': NET_UA,
+        Cookie: qqCookieHeader(c),
+      },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(10000),
+    });
+    j = await r.json();
+  } catch (e) {
+    return { ok: false, error: `查会员信息失败：${String((e && e.message) || e)}` };
+  }
+
+  const info = j && j.vip && j.vip.data && j.vip.data.infoMap
+    ? (j.vip.data.infoMap[String(uin)] || Object.values(j.vip.data.infoMap)[0])
+    : null;
+  if (!info) {
+    const code = (j && j.vip && j.vip.code) || (j && j.code) || '';
+    return { ok: false, error: `会员接口没给数据（code=${code}），登录态可能过期了` };
+  }
+
+  /* sOverDate 平时是空的，到期时刻只在 sOverDateTime 里；两个都读，谁有算谁。 */
+  const endAt = str(info.sOverDateTime) || str(info.sOverDate);
+  const endDate = endAt.slice(0, 10);
+  const endMs = endAt ? Date.parse(endAt.replace(' ', 'T')) : 0;
+  const rec = {
+    ok: true,
+    at: Date.now(),
+    uin,
+    endAt,
+    endDate,
+    expired: Boolean(endMs) ? endMs <= Date.now() : true,
+    startAt: str(info.sStartDateTime),
+    level: Number(info.iCurLevel) || 0,
+    vipFlag: Number(info.iVipFlag) || 0,
+    superVip: Number(info.iSuperVip) || 0,
+    yearVip: Number(info.iYearFlag) || 0,
+    superEndAt: str(info.superEndTime),
+    canRenew: Number(info.canRenew) || 0,
+    payWay: Number(info.iPayWay) || 0,
+  };
+  try {
+    ensureDir(DATA_DIR);
+    writeFileSync(QQ_VIP_FILE, JSON.stringify(rec), 'utf8');
+  } catch { /* 写不了不影响本次 */ }
+  return rec;
+}
+
+/* ------------------------------------------------------------------ */
+/* 卡片第一屏                                                          */
+/* ------------------------------------------------------------------ */
+
+export function qqSnapshot(cfg) {
+  const c = cfg || {};
+  const keyst = qqKeyst(c);
+  const uin = qqUin(c);
+  const has = Boolean(keyst && uin);
+  const state = has ? QQ_STATE.ok : QQ_STATE.noLogin;
+  return {
+    ok: true,
+    state,
+    /* 有 cookie ≠ 现在还能用：这里只报「存着」，能不能取链要按「验一次」。 */
+    stateText: has
+      ? '登录态已保存：点「验一次」看还能不能换出直链'
+      : qqStateText(state),
+    ready: has,
+    uin,
+    keystSet: Boolean(keyst),
+    keystTail: keyst ? keyst.slice(-6) : '',
+    euin: qqEuIn(c),
+    guid: qqGuid(c),
+    at: Number(c.qqLoginAt) || 0,
+    tier: str(c.qqTier) || '320',
+    tiers: QQ_TIERS.map((t) => ({ value: t.value, label: t.label })),
+    installed: Boolean(qqExe()),
+    exe: qqExe(),
+    clientUin: qqClientUin(),
+    port: QQ_DEBUG_PORT,
+    profile: QQ_PROFILE,
+    browser: BROWSERS.find((p) => existsSync(p)) || '',
+    mpv: Boolean(existsSync('D:\\Dev\\mpvx\\mpv.exe')),
+    /* 0.2.70：会员到期（只读缓存，面板收起时也要能一眼看到；真去查走 qqVip 命令）。 */
+    vip: has ? qqVipCached(uin) : null,
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/* 搜索：歌名 → songmid + 展示字段                                      */
+/* ------------------------------------------------------------------ */
+
+/* 0.2.89（2026-12-01 现场）：搜「周杰伦」QQ 栏空白、点了也只有「没搜到，点这里重试」。
+   根因不在面板：老的 client_search_cp 接口整条返 500（实测 3 次全是 5.1s + HTTP 500），
+   四家并行的这一栏必然空。改走 musicu.fcg 的 SearchCgiService（带 uin + authst，实测 ~290ms），
+   它还是 new_json 结构，media_mid / pay.pay_play 都在，点歌不用再补搜。
+   没带凭据（或 musicu 抽风）时退回公共的 search_for_qq_cp（~250ms，字段是老结构，media_mid 缺）。 */
+function mapMusicu(s) {
+  const pay = s.pay || {};
+  return {
+    songid: String(s.id || s.songid || ''),
+    songmid: str(s.mid || s.songmid),
+    mediaMid: str((s.file && (s.file.media_mid || s.file.mediaMid)) || s.strMediaMid),
+    name: str(s.name || s.title || s.songname),
+    singer: (s.singer || []).map((x) => str(x && x.name ? x.name : x)).filter(Boolean).join(' / '),
+    album: str((s.album && (s.album.name || s.album.title)) || s.albumname || ''),
+    duration: Number(s.interval) || 0,
+    needPay: Number(pay.pay_play != null ? pay.pay_play : pay.payplay) === 1,
+    payplay: Number(pay.pay_play != null ? pay.pay_play : pay.payplay) || 0,
+  };
+}
+
+async function searchMusicu(kw, page, n, uin, authst) {
+  const res = await fetch(MUSICU, {
+    method: 'POST',
+    headers: { 'User-Agent': NET_UA, Referer: 'https://y.qq.com/', 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      comm: { ct: 11, cv: '1003006', v: '1003006', format: 'json', uin: str(uin), qq: str(uin), authst: str(authst) },
+      req_1: { module: 'music.search.SearchCgiService', method: 'DoSearchForQQMusicDesktop', param: { query: kw, num_per_page: n, page_num: page, search_type: 0 } },
+    }),
+    signal: AbortSignal.timeout(8000),
+  });
+  if (!res.ok) throw new Error(`搜索接口 HTTP ${res.status}`);
+  const j = await res.json();
+  const code = Number(j && j.req_1 && j.req_1.code);
+  if (code !== 0) throw new Error(`搜索接口 code ${code}`);
+  const d = (j.req_1 && j.req_1.data) || {};
+  const song = (d.body && d.body.song) || {};
+  const list = (song.list || []).map(mapMusicu).filter((x) => x.songmid);
+  return { total: Number(d.meta && d.meta.estimate_sum) || list.length, list };
+}
+
+/** 老接口那套字段（songmid/songname/albumname/pay.payplay），只在 musicu 不可用时用。 */
+async function searchPublic(kw, page, n) {
+  const q = `p=${page}&n=${n}&w=${encodeURIComponent(kw)}&format=json&cr=1`;
+  const res = await fetch(`${SEARCH_API}?${q}`, {
+    headers: { 'User-Agent': NET_UA, Referer: 'https://y.qq.com/' },
+    signal: AbortSignal.timeout(8000),
+  });
+  if (!res.ok) throw new Error(`搜索接口 HTTP ${res.status}`);
+  const j = await res.json();
+  const d = (j && j.data) || {};
+  const song = (d.song && d.song.list) || [];
+  const list = song.map((s) => {
+    const pay = s.pay || {};
+    return {
+      songid: String(s.songid || s.id || ''),
+      songmid: str(s.songmid || s.mid),
+      /* 老结构没有 media_mid；playerplay 那边缺了会先用 songmid 顶。 */
+      mediaMid: str((s.file && (s.file.media_mid || s.file.mediaMid)) || s.strMediaMid || ''),
+      name: str(s.songname || s.name || s.title),
+      singer: (s.singer || []).map((x) => str(x && x.name ? x.name : x)).filter(Boolean).join(' / '),
+      album: str(s.albumname || (s.album && (s.album.name || s.album.title)) || ''),
+      duration: Number(s.interval) || 0,
+      needPay: Number(pay.payplay != null ? pay.payplay : pay.pay_play) === 1,
+      payplay: Number(pay.payplay != null ? pay.payplay : pay.pay_play) || 0,
+    };
+  }).filter((x) => x.songmid);
+  return { total: Number((d.song && d.song.totalnum) || list.length), list };
+}
+
+export async function qqSearch(keyword, opts = {}) {
+  const kw = str(keyword).slice(0, 60);
+  if (!kw) return { ok: false, error: '先填歌名再搜' };
+  const page = Math.max(1, Number(opts.page) || 1);
+  const n = Math.min(Math.max(Number(opts.pagesize) || 10, 1), 20);
+  const uin = str(opts.uin || opts.qqUin);
+  const authst = str(opts.keyst || opts.qqKeyst);
+
+  if (uin && authst) {
+    try {
+      const r = await searchMusicu(kw, page, n, uin, authst);
+      if (r.list.length) return { ok: true, keyword: kw, page, total: r.total, list: r.list };
+    } catch { /* 下面走公共接口 */ }
+  }
+  try {
+    const r = await searchPublic(kw, page, n);
+    return { ok: true, keyword: kw, page, total: r.total, list: r.list };
+  } catch (e) {
+    return { ok: false, error: String((e && e.message) || e) };
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* 客户端命令行（MPV 不通时的兜底；也用于暂停/下一首）                   */
+/* ------------------------------------------------------------------ */
+
+export function qqPlayArgs(songid) {
+  const id = Number(songid);
+  if (!Number.isFinite(id) || id <= 0) return '';
+  return `cmd_count==1&&id_0==${id}&&songtype_0==0`;
+}
+
+export function qqPlay(songid) {
+  const exe = qqExe(true);
+  if (!exe) return { ok: false, error: '没找到 QQ 音乐（QQMusic.exe）' };
+  const arg = qqPlayArgs(songid);
+  if (!arg) return { ok: false, error: 'songid 不对' };
+  try {
+    const child = spawn(exe, ['/playbysongid', arg], { detached: true, stdio: 'ignore', windowsHide: true });
+    child.unref();
+  } catch (e) {
+    return { ok: false, error: String((e && e.message) || e) };
+  }
+  return { ok: true, songid: String(Number(songid)), arg };
+}
+
+export function qqControl(action) {
+  const exe = qqExe(true);
+  if (!exe) return { ok: false, error: '没找到 QQ 音乐' };
+  const map = { pause: ['/playcontrol', 'pause'], resume: ['/playcontrol', 'play'], next: ['/playcontrol', 'next'], prev: ['/playcontrol', 'prev'], stop: ['/stopplay'] };
+  const args = map[str(action).toLowerCase()];
+  if (!args) return { ok: false, error: `不认识的动作：${action}` };
+  try {
+    const child = spawn(exe, args, { detached: true, stdio: 'ignore', windowsHide: true });
+    child.unref();
+  } catch (e) {
+    return { ok: false, error: String((e && e.message) || e) };
+  }
+  return { ok: true, action: str(action).toLowerCase() };
+}

@@ -22,16 +22,18 @@ import { embedTexts, cosine } from './embed.js';
 import { chartIdsOf } from './chart.js';
 // 0.1.38：候选池连同「每日推荐 30 必进 / 270 按榜均分 / 榜单跟客户端」一起搬到 songpool，
 // 天气卡复用同一份，两处规则不许再各写一遍。
-import { buildPool, peekDaily } from './songpool.js';
+import { buildPool, peekDaily, POOL_CAP } from './songpool.js';
 import { playerNeeds } from './playerpanel.js';
 // 0.17.39：来源开关的唯一直译。只有「听歌历史」是当前来源时，这条链路才允许计算。
 import { isHistoryActive } from './source.js';
+import { carrySong } from './playspec.js';
 
 export { peekDaily };
 
 const REC_FILE = cachePath('recommend.json');
-/** 0.2.14：推荐条目的结构版本 —— 旧缓存没有酷狗 hash/albumId，升级后必须重算一次。 */
-const REC_VER = 2;
+/** 0.2.14：推荐条目的结构版本 —— 旧缓存没有酷狗 hash/albumId，升级后必须重算一次。
+ *  0.2.73：条目改由 playspec.carrySong 生成（多了 QQ 的 songmid/mediaMid）→ 版本 +1，旧缓存作废。 */
+const REC_VER = 3;
 /** 0.1.40：换播放器/音源时强制作废当前缓存，下一次快照必须重新算，不沿用旧一批。 */
 let invalidAt = 0;
 /** 第 148 节（用户口径 11-24）：「没有调整选择的歌单就留 1 小时再刷新，动了选择立即刷新」。
@@ -236,9 +238,12 @@ function shuffleTake(list, take) {
  */
 const POOL_FILE = state('reco-pool.json');
 // #33：100 首抽样缓存也按音源分文件，切客户端再切回来旧抽样还在
-const poolFileOf = (cfg) => (playerNeeds(cfg).source === 'kugou'
-  ? state('reco-pool-kg.json')
-  : POOL_FILE);
+const poolFileOf = (cfg) => {
+  const src = playerNeeds(cfg).source;
+  return src === 'kugou' ? state('reco-pool-kg.json')
+    : src === 'qq' ? state('reco-pool-qq.json')
+      : POOL_FILE;
+};
 
 function readPool100(cfg) {
   try {
@@ -259,7 +264,10 @@ function writePool100(songs, cfg) {
 async function compute(cfg) {
   /* 0.1.38（用户口径）：候选池换成 songpool 的统一规则 ——
      每日推荐 30 首全进 + 270 按榜均分；榜单跟**当前选的客户端**走（选酷狗就是酷狗榜）。 */
-  const poolRes = await buildPool(cfg, { cap: 300 }).catch((e) => ({ ok: false, songs: [], error: String((e && e.message) || e) }));
+  /* 0.2.74（用户口径）：候选池默认就是 300 —— 榜里有 300 取 300，不够就有多少取多少；
+     之后才从这 300 里抽 100 分批推（SAMPLE_TAKE / BATCH_REFRESH）。
+     用 POOL_CAP 而不是写死 300：改池子大小只改 charts.js 那一处，三个音源一起变。 */
+  const poolRes = await buildPool(cfg, { cap: POOL_CAP }).catch((e) => ({ ok: false, songs: [], error: String((e && e.message) || e) }));
   const pool = (poolRes && poolRes.songs) || [];
   const dailySongs = pool.filter((s) => s.from === 'daily');
 
@@ -341,20 +349,13 @@ async function compute(cfg) {
     // 第 111 节：durMs 一路透给面板（推荐卡每首后面要显示时长）
     // 0.2.14（用户实测）：卡一点击只拿到 id 会丢 albumId，酷狗取链会报「取链失败（）」；
     // 榜单里本来就有 hash / albumId / mixSongId，必须一路带到播放层。
+    // 0.2.73：不再手抄字段表 —— playspec.carrySong 把「这家点歌要的键」一次带全
+    // （QQ 的 songmid/mediaMid 以前就是在这一层被剥掉的，卡① 点 QQ 歌每次都白搜）。
     return {
-      name: s.name,
-      artist: s.artist,
-      album: s.album || '',
-      id: s.id || '',
-      hash: s.hash || '',
-      albumId: s.albumId || '',
-      mixSongId: s.mixSongId || '',
+      ...carrySong(s, s.source),
       durMs: Number(s.durMs || 0) || 0,
-      rank: Number(s.rank) || 0,
-      rankOf: Number(s.rankOf) || 0,
       score,
       basis,
-      from: s.from || '',
     };
   });
   scored.sort((a, b) => b.score - a.score);

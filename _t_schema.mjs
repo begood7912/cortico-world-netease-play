@@ -20,7 +20,9 @@ const EXPECT = {
   mpvListMode: 'clear', mpvListLimit: 20,
   // 0.1.37：酷狗那套榜单独两个键；播放器四选一另存一个 id；0.2.48 网易云音质单独一个键
   chainChartsKg: '8888,6666', playerBackend: 'netease-client', kugouTier: '320', neteaseTier: '320',
-  playlist: '', autoFav: true, favThreshold: 2, allowRestart: true, clientExe: '',
+  // 0.2.69：QQ 音乐的榜与音质各占一个键
+  chainChartsQq: '26,62', qqTier: '320',
+  playlist: '', autoFav: true, favThreshold: 2, allowRestart: true, clientExe: '', qqClientPath: '',
   modelSource: 'local', ollamaUrl: 'http://127.0.0.1:11434', embedModel: '', vramMode: 'eco',
   chatModel: '', ttsUrl: 'http://127.0.0.1:9880', ttsEngine: 'gpt', ttsVoice: '',
   qwApiHost: '', qwApiKey: '', qwInterval: 15, qwAlign: false,
@@ -28,8 +30,8 @@ const EXPECT = {
   promptHearHead: '', promptHearTail: '', promptFeelHead: '', promptFeelTail: '', promptCommentHead: '', promptCommentTail: '',
 };
 check('默认值与旧表逐项一致', eq(DEFAULTS, EXPECT), JSON.stringify(Object.keys(EXPECT).filter((k) => DEFAULTS[k] !== EXPECT[k])));
-check('键数 60（0.1.30 去 cdpPort / 0.1.36 加 playerBackend / 0.1.37 加 chainChartsKg / 0.1.38 加 kugouTier / 0.1.47 加 cardCommentPic / 0.2.40 加 mpvListMode、mpvListLimit / 0.2.48 加 neteaseTier）', Object.keys(SETTING_SCHEMA).length === 60, String(Object.keys(SETTING_SCHEMA).length));
-check('白名单 22 布尔 + 7 数字 + 31 文本', BOOL_KEYS.length === 22 && INT_KEYS.length === 7 && STR_KEYS.length === 31, `${BOOL_KEYS.length}/${INT_KEYS.length}/${STR_KEYS.length}`);
+check('键数 63（…0.2.69 加 chainChartsQq、qqTier / 0.2.79 加 qqClientPath）', Object.keys(SETTING_SCHEMA).length === 63, String(Object.keys(SETTING_SCHEMA).length));
+check('白名单 22 布尔 + 7 数字 + 34 文本', BOOL_KEYS.length === 22 && INT_KEYS.length === 7 && STR_KEYS.length === 34, `${BOOL_KEYS.length}/${INT_KEYS.length}/${STR_KEYS.length}`);
 check('六段提示词齐全', PROMPT_KEYS.length === 6);
 check('范围表 7 项', Object.keys(RANGES).length === 7, String(Object.keys(RANGES).join(',')));
 check('schema 自检通过', lintSchema(AFFECTS).length === 0, lintSchema(AFFECTS).join('; '));

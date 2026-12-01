@@ -10,19 +10,22 @@ const eq = (name, a, b) => {
 };
 
 const ids = Object.keys(TEXT);
-eq('ID 总数 80（40 项 × 标题/说明）', ids.length, 80);
+/* 条目数不写死：每项都是 title + desc 两条，按标题数推 —— 加一个设置项不用再来改这里
+   （0.2.7x 加 qqClientPath 时就是忘了改，这条一直红着）。 */
+const titleCount = ids.filter((k) => k.endsWith('.title')).length;
+eq('ID 总数 = 标题数 × 2', ids.length, titleCount * 2);
 eq('lint 无问题', lintStrings().length, 0);
 eq('中文取用', text('set.chainSpeak.title'), '接力时念一句「即将播放…」');
 eq('英文取用', text('set.chainSpeak.title', { lang: 'en' }), 'Announce the next song');
 eq('缺键回显 ID', text('set.nothere.desc'), 'set.nothere.desc');
-eq('整包中文条数', Object.keys(texts('zh')).length, 80);
+eq('整包中文条数', Object.keys(texts('zh')).length, ids.length);
 
 const snap = settingsSnapshot({}, 'zh');
-eq('快照带 texts', Object.keys(snap.texts || {}).length, 80);
+eq('快照带 texts', Object.keys(snap.texts || {}).length, ids.length);
 eq('快照英文', settingsSnapshot({}, 'en').texts['set.cardsOn.title'], 'All three at once');
 eq('快照里键与 schema 一致',
   Object.keys(snap.texts).filter((k) => k.endsWith('.title')).length,
-  MANIFEST.length > 0 ? 40 : 0);
+  MANIFEST.length > 0 ? titleCount : 0);
 
 for (const id of ids) {
   if (typeof TEXT[id].zh !== 'string' || typeof TEXT[id].en !== 'string') { bad++; console.log('  × 类型', id); }

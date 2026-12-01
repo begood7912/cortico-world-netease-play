@@ -288,6 +288,9 @@ async function emit(seconds, target = seg) {
     // 两个客户端的同一首时长可能不同，排名页按客户端各显示各的。
     dur: Math.max(0, Math.round(Number(target.d) || 0)),
     ok: true,
+    // 0.2.71：QQ 专用 —— songmid / media_mid。别的音源没有就不写，流水别多两列空串。
+    ...(target.songmid ? { qmid: String(target.songmid) } : {}),
+    ...(target.mediaMid ? { qmmid: String(target.mediaMid) } : {}),
   });
   target.sec += seconds;
 }
@@ -385,6 +388,9 @@ async function tick() {
             id: String(st.trackId || st.trackHash || ''),
             hash: String(st.trackHash || ''),
             source: String(st.trackSource || ''),
+            // 0.2.71：QQ 的两个 mid（直链会过期，将来重播/换源都要靠它们找歌）
+            songmid: String(st.trackSongmid || ''),
+            mediaMid: String(st.trackMediaMid || ''),
             // 0.2.29：记录这个字段是不是 MPV 自己给的。后续落库/补字段时不能反盖 MPV。
             titleFromMpv: st.trackTitleFromMpv === true,
             artistFromMpv: st.trackArtistFromMpv === true,
@@ -408,26 +414,37 @@ async function tick() {
        MPV 只给歌名：标题不能被曲库反盖，歌手由 ctlState 按歌名+ID 补；
        MPV 只给歌手：歌名由 ctlState 按 ID 从曲库更正。
        非 MPV 后端仍保留原来的按 ID 核对逻辑。 */
-    if (tr && needs && (tr.id || tr.hash)) {
+    if (tr && needs && (tr.id || tr.hash || tr.songmid)) {
       const rawSource = strSource(tr.source);
-      const src = (rawSource === 'netease' || rawSource === 'kugou') ? rawSource : strSource(needs.source);
-      if (src === 'netease' || src === 'kugou') {
+      const src = (rawSource === 'netease' || rawSource === 'kugou' || rawSource === 'qq')
+        ? rawSource : strSource(needs.source);
+      if (src === 'netease' || src === 'kugou' || src === 'qq') {
         if (needs.backend === 'mpv') {
           tr.source = src;
           if (tr.titleFromMpv && tr.artistFromMpv && tr.title && tr.artist) {
-            const known = getTrack(src, { id: tr.id, hash: tr.hash });
+            const known = getTrack(src, { id: tr.id, hash: tr.hash, songmid: tr.songmid });
             const sameTitle = known && String(known.title || '').trim() === String(tr.title).trim();
             const sameArtist = known && String(known.artist || '').trim() === String(tr.artist).trim();
             if (!known || !sameTitle || !sameArtist) {
               putTrack({
                 source: src, id: tr.id, hash: tr.hash,
+                songmid: tr.songmid, mediaMid: tr.mediaMid,
                 title: tr.title, artist: tr.artist,
                 durationMs: Number(tr.dur) > 0 ? Number(tr.dur) * 1000 : 0,
               });
             }
+          } else if (src === 'qq' && tr.title && tr.songmid) {
+            /* 0.2.71：QQ 的歌 MPV 不一定报歌手（排行榜塞进来的居多），
+               只要有歌名 + songmid 就先落一条，别等三样齐了才记 —— 记录页要能看见它。 */
+            putTrack({
+              source: 'qq', id: tr.id, hash: '',
+              songmid: tr.songmid, mediaMid: tr.mediaMid,
+              title: tr.title, artist: tr.artist,
+              durationMs: Number(tr.dur) > 0 ? Number(tr.dur) * 1000 : 0,
+            });
           }
         } else {
-          const known = getTrack(src, { id: tr.id, hash: tr.hash });
+          const known = getTrack(src, { id: tr.id, hash: tr.hash, songmid: tr.songmid });
           if (known && String(known.title || '').trim()) {
             tr.title = String(known.title).trim();
             tr.artist = String(known.artist || '').trim();
@@ -561,13 +578,14 @@ async function tick() {
       // 0.2.24：来源也跟当前这首歌走，不再只看所选后端。MPV 队列里混了酷狗歌时，
       // 听歌记录必须记成 mpv-kugou + 酷狗 ID，不能挂在网易云账下。
       const rawTrSource = strSource(tr && tr.source);
-      const src = (rawTrSource === 'kugou' || rawTrSource === 'netease')
+      const src = (rawTrSource === 'kugou' || rawTrSource === 'netease' || rawTrSource === 'qq')
         ? rawTrSource
         : (needs ? needs.source : 'netease');
       const client = needs
         ? (needs.backend === 'mpv' && src === 'kugou' ? 'mpv-kugou'
           : needs.backend === 'mpv' && src === 'netease' ? 'mpv-netease'
-            : needs.id)
+            : needs.backend === 'mpv' && src === 'qq' ? 'mpv-qq'
+              : needs.id)
         : 'netease-client';
       const segId = (tr && tr.id) || pid || (src === 'netease' ? cachedId(title, artist) : '');
       seg = {
@@ -575,6 +593,9 @@ async function tick() {
         id: segId,
         client,
         sid: segId || '',
+        // 0.2.71：QQ 的两个 mid 跟着这一段走，落流水时写进 qmid / qmmid
+        songmid: String((tr && tr.songmid) || ''),
+        mediaMid: String((tr && tr.mediaMid) || ''),
         playing: pplaying, gen: playGen,
         queueIndex,
         // 0.2.29：记下这两项是不是 MPV 给的；迟到补齐时不许反盖。
@@ -883,6 +904,9 @@ async function readListensRaw() {
         sec: Number(r.sec) || 0,
         // 0.2.28：新流水带 dur（歌曲时长，不是听歌时长）；旧行没有就回退查曲库
         dur: Number(r.dur) || 0,
+        // 0.2.71：QQ 专用字段（songmid / media_mid），老行没有就是空
+        qmid: String(r.qmid || ''),
+        qmmid: String(r.qmmid || ''),
       });
     } catch {
       /* 半行 / 坏行跳过 */
@@ -893,6 +917,8 @@ async function readListensRaw() {
   const clientKind = (client) => {
     const c = String(client || '');
     if (c === 'kugou-client' || c === 'mpv-kugou') return 'kugou';
+    /* 0.2.79：QQ 客户端也记在 QQ 账下 */
+    if (c === 'qq-client' || c === 'mpv-qq') return 'qq';
     if (c === 'netease-client' || c === 'mpv-netease') return 'netease';
     return '';
   };
@@ -922,6 +948,8 @@ async function readListensRaw() {
       if (!cell.client) cell.client = it.client;
       cell.clients = cell.clients || new Set();
       cell.clients.add(it.client);
+      if (!cell.qmid && it.qmid) cell.qmid = it.qmid;
+      if (!cell.qmmid && it.qmmid) cell.qmmid = it.qmmid;
       cell.byClient = cell.byClient || {};
       cell.byClient[it.client] = (Number(cell.byClient[it.client]) || 0) + it.sec;
       cell.durByClient = cell.durByClient || {};
@@ -932,6 +960,7 @@ async function readListensRaw() {
     } else segMap.set(k, {
       title: it.title, artist: it.artist, client: it.client, clients: new Set([it.client]),
       id: it.id, sid: it.sid, at: it.at, sec: it.sec,
+      qmid: it.qmid || '', qmmid: it.qmmid || '',
       byClient: { [it.client]: it.sec },
       durByClient: kind && trackDur > 0 ? { [kind]: { sec: trackDur, at: it.at } } : {},
     });
@@ -951,6 +980,8 @@ async function readListensRaw() {
       cell.listens += 1;
       cell.sec += s.sec;
       if (!cell.id && s.id) cell.id = s.id;
+      if (!cell.qmid && s.qmid) cell.qmid = s.qmid;
+      if (!cell.qmmid && s.qmmid) cell.qmmid = s.qmmid;
       if (s.at > cell.lastAt) cell.lastAt = s.at;
       for (const c of (s.clients || [s.client])) if (c) cell.clients.add(c);
       for (const [c, sec] of Object.entries(s.byClient || {})) {
@@ -965,6 +996,7 @@ async function readListensRaw() {
     } else {
       bySong.set(k, {
         title: s.title, artist: s.artist, id: s.id || '',
+        qmid: s.qmid || '', qmmid: s.qmmid || '',
         clients: new Set(s.clients || [s.client]),
         listens: 1, sec: s.sec, lastAt: s.at,
         byClient: { ...(s.byClient || {}) },

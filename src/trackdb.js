@@ -22,7 +22,9 @@ const pending = new Map();
 const failAt = new Map();
 
 const str = (v) => String(v == null ? '' : v).trim();
-const keyOf = (source, id, hash) => `${str(source)}:${str(id) || str(hash).toUpperCase()}`;
+/* 0.2.71：QQ 的「专用 ID」有两层 —— 数字 songid 和 songmid（media_mid 只用于取链）。
+   有的排行条目只带 songmid，所以 key 的最后一级也要认它。 */
+const keyOf = (source, id, hash, songmid = '') => `${str(source)}:${str(id) || str(hash).toUpperCase() || str(songmid)}`;
 
 /* 0.2.51（用户口径）：带 Live / 伴奏 / Cover 这类版本标记的歌名，和去掉标记的同名歌是**两首歌**。
    曲库里同一个 id 被不同来源用不同写法喂进来时（酷狗窗口标题 `消愁 (Live)` vs 搜歌结果 `消愁`），
@@ -43,18 +45,20 @@ function load() {
 }
 
 /** 按 ID 优先、hash 兜底找一条已核对记录。找不到返回 null。 */
-export function getTrack(source, { id = '', hash = '' } = {}) {
+export function getTrack(source, { id = '', hash = '', songmid = '' } = {}) {
   const src = str(source);
   const sid = str(id);
+  const smid = str(songmid);
   let shash = str(hash).toUpperCase();
   if (src === 'kugou' && !/^[0-9A-F]{32}$/.test(shash) && /^[0-9A-F]{32}$/.test(sid.toUpperCase())) {
     shash = sid.toUpperCase();
   }
-  if (!src || (!sid && !shash)) return null;
+  if (!src || (!sid && !shash && !smid)) return null;
   const db = load();
   for (const v of Object.values(db)) {
     if (!v || v.source !== src) continue;
     if (sid && str(v.id) === sid) return v;
+    if (smid && str(v.songmid) === smid) return v;
     if (shash && str(v.hash).toUpperCase() === shash) return v;
   }
   return null;
@@ -81,11 +85,14 @@ export function putTrack(meta = {}) {
   const source = str(meta.source);
   const id = str(meta.id);
   const hash = str(meta.hash).toUpperCase();
+  /* 0.2.71：QQ 的两个 mid 一起存 —— songmid 用来认歌，mediaMid 用来重新取链。 */
+  const songmid = str(meta.songmid);
+  const mediaMid = str(meta.mediaMid);
   const title = str(meta.title);
-  if (!source || !title || (!id && !hash)) return null;
+  if (!source || !title || (!id && !hash && !songmid)) return null;
   const db = load();
-  const old = getTrack(source, { id, hash }) || {};
-  const key = keyOf(source, id, hash);
+  const old = getTrack(source, { id, hash, songmid }) || {};
+  const key = keyOf(source, id, hash, songmid);
   // 0.2.51：旧标题带版本标记、新标题不带，且两者是同一底名 → 保留更具体的旧标题（不抹掉 Live）。
   const oldTitle = str(old.title);
   let keepTitle = title;
@@ -98,6 +105,8 @@ export function putTrack(meta = {}) {
     source,
     id,
     hash,
+    ...(songmid ? { songmid } : {}),
+    ...(mediaMid ? { mediaMid } : {}),
     title: keepTitle,
     artist: str(meta.artist) || str(old.artist),
     album: str(meta.album || old.album),
@@ -109,7 +118,9 @@ export function putTrack(meta = {}) {
   const oldKey = Object.keys(db).find((k) => {
     const v = db[k];
     return v && v.source === source && (
-      (id && str(v.id) === id) || (hash && str(v.hash).toUpperCase() === hash)
+      (id && str(v.id) === id)
+      || (hash && str(v.hash).toUpperCase() === hash)
+      || (songmid && str(v.songmid) === songmid)
     );
   });
   if (oldKey) db[oldKey] = next;

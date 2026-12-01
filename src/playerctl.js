@@ -18,6 +18,7 @@ import * as mpvio from './mpvio.js';
 // 0.1.39（测试3）：酷狗「下一首」先消耗插件小队列，队列空了才交给酷狗自己
 import { playOnBackend } from './playerplay.js';
 import { takeKugouQueue } from './kgqueue.js';
+import { qqState, qqControl, qqSeek, qqVolume, qqMute } from './qqclient.js';
 import { neteaseResolve, kugouResolve } from './playlink.js';
 import { getTrack, ensureTrack } from './trackdb.js';
 import { state, ensureDir } from './store.js';
@@ -286,11 +287,13 @@ export async function mpvIdentity(md, cur, fallbackSource, cfg, mpvDurSec = 0) {
 const VIA = {
   mpv: 'MPV 命名管道（无窗口播放器自己报的）',
   'smtc:kugou': 'Windows 系统媒体会话（酷狗）',
+  'smtc:qq': 'Windows 系统媒体会话（QQ 音乐）',
   'cdp:netease': '网易云调试端口 CDP 9229',
 };
 const VIA_EN = {
   mpv: 'MPV named pipe (own player)',
   'smtc:kugou': 'Windows SMTC session (Kugou)',
+  'smtc:qq': 'Windows SMTC session (QQ Music)',
   'cdp:netease': 'NetEase CDP port 9229',
 };
 const viaOf = (d) => VIA[d] || (d ? d : '还没认出来');
@@ -353,6 +356,8 @@ export async function ctlState(cfg, nowIn) {
     playing: false,
     title: '', artist: '',
     trackId: '', trackHash: '', trackSource: '',
+    /* 0.2.71：QQ 专用 —— 歌名+歌手对不上时，歌单/流水靠 songmid 认歌（直链 22 小时就废）。 */
+    trackSongmid: '', trackMediaMid: '',
     trackTitleFromMpv: false, trackArtistFromMpv: false,
     posSec: null, durSec: null,
     volume: null, muted: false,
@@ -400,6 +405,8 @@ export async function ctlState(cfg, nowIn) {
       trackId: ident.id,
       trackHash: ident.hash,
       trackSource: ident.source,
+      trackSongmid: str(cur && cur.songmid),
+      trackMediaMid: str(cur && cur.mediaMid),
       trackTitleFromMpv: ident.titleFromMpv === true,
       trackArtistFromMpv: ident.artistFromMpv === true,
       posSec: caps.progress ? s.timePos : null,
@@ -430,6 +437,27 @@ export async function ctlState(cfg, nowIn) {
     };
   }
 
+  /* 0.2.79：QQ 音乐。状态读 SMTC（py/qqctl.ps1），控制走它自己的命令行。
+     SMTC 在播放时给得出 pos/end（实测 60.1/269.7），暂停时保留最后一个位置。 */
+  if (needs.id === 'qq-client') {
+    const q = await qqState();
+    const det = q && q.smtc ? 'smtc:qq' : '';
+    return {
+      ...base,
+      detected: det,
+      via: viaOf(det),
+      viaEn: det ? VIA_EN[det] : '',
+      playing: Boolean(q && q.playing),
+      title: str(q && q.title),
+      artist: str(q && q.artist),
+      posSec: q && Number(q.pos) >= 0 ? Number(q.pos) : null,
+      durSec: q && Number(q.dur) > 0 ? Number(q.dur) : null,
+      volume: q && Number(q.volume) >= 0 ? Number(q.volume) : null,
+      muted: Boolean(q && q.muted),
+      error: str(q && q.error) || (q && q.running === false ? 'QQ 音乐没打开' : ''),
+    };
+  }
+
   // 网易云客户端：复用 now 那份（不重复起进程）
   const now = nowIn || {};
   return {
@@ -444,31 +472,9 @@ export async function ctlState(cfg, nowIn) {
   };
 }
 
-/**
- * 「现在到底是哪家在出声」—— 用户口径：此刻页要能看出正在放的那个窗口是哪个播放器。
- * 不依赖用户选的那个，三条路都探一遍（mpv 管道几十毫秒、酷狗 SMTC 走 5 秒缓存、网易云用现成的 now）。
- * 返回 [{ id, label, via, title }]，可能空、也可能不止一个（两个播放器同时响）。
- */
-export async function ctlActual(cfg, nowIn) {
-  const self = playerNeeds(cfg).id;
-  const out = [];
-  if (self !== 'mpv-netease' && self !== 'mpv-kugou') {
-    try {
-      const s = await mpvio.status();
-      if (s && s.playing && s.title) out.push({ id: 'mpv', label: 'MPV', via: VIA.mpv, title: s.title });
-    } catch { /* 管道不在就跳过 */ }
-  }
-  if (self !== 'kugou-client') {
-    const k = await kugouState();
-    if (k && k.smtc && k.playing) {
-      out.push({ id: 'kugou-client', label: '酷狗客户端', via: VIA['smtc:kugou'], title: str(k.title) });
-    }
-  }
-  if (self !== 'netease-client' && nowIn && nowIn.playing === true) {
-    out.push({ id: 'netease-client', label: '网易云客户端', via: VIA['cdp:netease'], title: str(nowIn.title) });
-  }
-  return out;
-}
+/* 0.2.100（用户口径）：「现在到底是哪家在出声」这一段（原 ctlActual）已删。
+   它每轮对酷狗、QQ 各起一次 PowerShell 查 SMTC（530 + 606ms 串行），只为控制条一行小字；
+   此刻页现在只认当前后端，歌名兜底见 panel.js 的 nowSnapshot。 */
 
 /** 动作分发。action: toggle/play/pause/next/prev/volume/mute/seek */export async function ctlDo(cfg, action, a = {}) {
   const needs = playerNeeds(cfg);
@@ -527,6 +533,30 @@ export async function ctlActual(cfg, nowIn) {
         return r;
       }
       default: return { ok: false, error: `酷狗客户端不知道怎么执行「${act}」` };
+    }
+  }
+
+  /* 0.2.79：QQ 音乐 —— 全走它自己的命令行（实测不抢焦点、约 0.9 秒一条）。
+     toggle 由 qqControl 里先读一次播放状态再决定发 play 还是 pause。 */
+  if (needs.id === 'qq-client') {
+    switch (act) {
+      case 'toggle': case 'play': case 'pause': case 'next': case 'prev': {
+        const r = await qqControl(cfg, act);
+        return { ok: r.ok === true, action: r.action || act, ms: r.ms, error: r.error || '' };
+      }
+      case 'seek': {
+        const r = await qqSeek(cfg, a.sec);
+        return { ok: r.ok === true, ms: r.ms, error: r.error || '' };
+      }
+      case 'volume': {
+        const r = await qqVolume(cfg, a.volume);
+        return { ok: r.ok === true, volume: r.volume, error: r.error || '' };
+      }
+      case 'mute': {
+        const r = await qqMute(cfg);
+        return { ok: r.ok === true, muted: r.muted, error: r.error || '' };
+      }
+      default: return { ok: false, error: `QQ 音乐不知道怎么执行「${act}」` };
     }
   }
 

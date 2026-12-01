@@ -23,6 +23,8 @@ const expect = {
   // 0.2.x 新增：ncm-cli 取链、酷狗控制、系统音频输出
   'netease.ncm': 12000,
   'kugou.ctl': 15000,
+  'qq.ctl': 15000,
+  /* 3.0.0：QQ 音乐客户端控制（py/qqctl.ps1），qqclient.js 在用 */
   'system.audioout': 10000,
 };
 const table = profileTable();

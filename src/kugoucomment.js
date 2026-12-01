@@ -157,6 +157,28 @@ export function isKgCommentPending(title, artist, withPic = false) {
   return inflight.has(key(title, artist, withPic));
 }
 
+/** 卡②「多少条留言」：读缓存里的 j.count（带图/不带图两份缓存都看一眼）。 */
+export function peekKgCommentTotal(title, artist) {
+  const cacheObj = readCache();
+  const c = cacheObj[key(title, artist, false)] || cacheObj[key(title, artist, true)];
+  if (!c || !c.text) return 0;
+  if (Date.now() - (c.at || 0) > TTL_MS) return 0;
+  return Number(c.total) || 0;
+}
+
+/** 只取「这首歌有多少条留言」—— 卡② 用，不挑评论（接口的 count 就是全量条数）。 */
+export async function kgCommentTotal({ title, artist } = {}) {
+  const hit = await kugouResolve(title, artist);
+  if (!hit || !hit.ok || !hit.hash) return { ok: false, total: 0, error: (hit && hit.error) || '酷狗搜不到这首歌' };
+  try {
+    const j = await page(hit.hash, 'topliked');
+    const n = Number(j && j.count) || 0;
+    return n ? { ok: true, total: n, songId: hit.mixSongId } : { ok: false, total: 0, error: '没读到留言数' };
+  } catch (e) {
+    return { ok: false, total: 0, error: String((e && e.message) || e) };
+  }
+}
+
 export function generateKgComment({ title, artist, gen = null, withPic = false }) {
   const k = key(title, artist, withPic);
   const running = inflight.get(k);

@@ -1,5 +1,701 @@
 # Changelog
 
+## 3.0.0 — 2026-12-02
+
+**点歌分流定稿：歌手 only / 只说歌名 / 随便来一首 / 随便来几首**
+
+- **「放周杰伦的歌」（只说歌手、不说歌名）**：新增 `netease_play` 顶层参数 `artist` 和
+  `world.searchArtistTop` —— 三家并发搜这位歌手，只收 artist 里含他的条目，按「几个源都有 → 名次靠前」排，
+  取前 5 首。回执让 AI 先用 `pet_ask` 弹「一、《A》｜二、《B》｜全部都放」；选一首就带 `name + artist` 再调一次直接放，
+  选全部都放就把这 5 首一次调完（第 1 首起播、其余排队）。以前这条路是死的：歌手名被当歌名搜，一条都搜不到。
+- **版本数分档**：只说歌名时不再一律三选一 ——
+  只有 1 个版本就直接放（不进弹窗）；2 个版本弹两选一（一、二，没有「全部都放」）；3 个及以上才三选一。
+- **「随便来一首 / 随便来几首」**：新增 `count`（1~5，默认 1）和 `world.drawRandomSongs`。
+  **优先严格按后台「接力按哪张卡挑」取歌**：选「天气」就先只从天气取（下一句配的那首 → 这一批 5 句 → `nextWxSong` 逐个补），
+  选「今天听什么」就只从推荐池 + 听歌历史取。天气那批还没算好会**现场算一次**（等同「换一批」，绕开开机 4 分钟的预热窗口）再取。
+  **只有那一路算完还是一首都没有，才按顺序兜底**（天气 → 今天听什么 → 听歌历史），正常能取到就绝不换源。
+  这里有个坑一起修了：读天气快照时不能顺手 `kick` 预热 —— 一 kick 起来 `state.busy` 就为真，紧接着的「现场算」会被直接跳过、
+  20 毫秒空手而归；现在先等正在跑的那次算完，再读快照、再决定要不要现场算（实测冷启一次 14~26 秒出 5 首，之后同一批秒出）。
+  一首直接放；几首走批量通道（第 1 首起播、其余排队），回执只报第一首 + 排队名。显式说「来十首」不特判，按 5 首给。
+  **和 `aiRandomChain` 开关解耦**：这个开关只管「顺带把接力打开、当她递的」，开关关着也照样取歌播放
+  （以前是直接回「没给歌名」）。随机取的歌不记点歌账本。
+- **「放今天的推荐」**：`netease_reco` 的说明补了一句 —— 要放就挑 2~5 首一次性走 `netease_play` 批量通道，
+  别一首一首点。
+- **「此刻」页不再探「实际谁在出声」（性能）**：原来每轮快照都跑 `ctlActual`，对酷狗、QQ 各起一次
+  PowerShell 查 SMTC（530 + 606 毫秒**串行**，3 秒轮询会在每 5 秒的 TTL 到期时轮流穿透），
+  换来的只有控制条上一行小字「实际在出声 · X」。现在整段删掉（`ctlActual` 连同 `panel.js` 的调用与兜底一并移除），
+  卡②③④ 的歌只认**当前后端**：`ctlState` 给不出时先用采集器 `lastTrack()`（同后端上一拍，纯内存 0 毫秒），
+  还没有、且当前后端不是 MPV 才读一次 MPV 落盘的当前曲目（同步 0.8 毫秒）。
+  实测「此刻」快照冷启 **1238 → 159 毫秒**，轮询 **8~12 毫秒**。没在放但认出了对象时，头部那句
+  「先按《X》说」也跟着指到同一首，不会出现头部说 A、三张卡说 B。
+- **「换一批」只算一轮，算完之前按钮是灰的**：每点一次都要把 300 首候选重算一遍向量
+  （冷态 10~13 秒、CPU 打满），以前没有在跑闸，连点几下就并行开好几轮 —— 面板那张卡看着像
+  一直在刷新（事件日志里 19 秒点了 9 次）。现在 `world.recoRefresh` 加了单飞闸
+  （`_recoRefreshing`，和 AI 工具那条 `startRecoRefresh` 的 `_recoJob` 共用），上一轮没算完再点
+  只回 `busy`、不另起一轮；前端碰到 `busy` 就保持灰底灰字、禁用按钮，每隔 1.2 秒问一次直到算完
+  （最多 45 秒）。实测：第二次点击 0.0 毫秒返回 `busy`，第一轮 9.6 秒算完、闸自动复位，之后再点照常。
+- **卡片 5（天气）的「换一批」同步改成只跑一轮**：原来 `rerollWxPick` 是把点击**排队**串行执行，
+  点 9 下就排 9 轮，卡片照样看着一直在转。现在换成单飞闸 `rerollBusy`（导出 `isWxRerollBusy()`），
+  正在算时再点直接回 `busy`；面板路由先看这把闸，直接回 busy，不再为了一次点击白跑 600 毫秒的
+  `currentTrack`。前端卡片 5 的按钮与卡① 一致：灰底灰字、禁用，每 1.2 秒重问一次；
+  AI 工具那条 `netease_wx refresh` 碰到 `busy` 也改口说「上一批还在算」，不再谎报换好了。
+  实测：第二次点击 23.9 毫秒回 `busy`，第一轮 15.0 秒算完（新句子正常产出）、闸自动复位，第三次照常。
+- **QQ 音乐客户端冷启动这一段加快**：点歌要先把 `QQMusic.exe` 拉起来时，以前是「进程出现 → 盲等固定 2200 毫秒
+  → 发命令 → 再复核 900/1400 毫秒」，第一次点击要 4~5 秒才出声（客户端已经开着时只要 0.3 秒）。
+  现在进程起来后每 700 毫秒问一次系统媒体会话，会话一挂上就发命令（最多等 6 秒），不再盲等，冷启少 0.5~1.5 秒。
+  同一处顺带修了 `py\qqctl.ps1`：「取会话管理器」的等待上限从 4 秒放到 8 秒 —— 客户端刚起来时 4 秒等不到
+  就判「没在打开」，要等下一轮（3 秒 TTL）才纠正过来，看着像「状态慢 4~5 秒」。
+- 版本号直接跳到 3.0.0；设置项一个字没动（这一版只动了面板的前端与后端读取路径）。
+
+## 0.2.98 — 2026-12-01
+
+**只说了歌名、没说谁唱的：先列 5 个版本让他挑，别直接放**
+
+- `netease_play` 加一条分支：`songs` 只有一首、`artist` 和 `id` 都空（也没有「她刚提议安静」这种上下文）→
+  不播，改调 `world.searchVersions({title, limit:5})`，回执按三步写死：报「找到了《X》，这 5 个版本：A、B、C…」
+  → 马上 `pet_ask` 三选一（「一、A」「二、B」「三、C」）→ 他选完再带 `name + artist` 调 `netease_play`，那次才直接放。
+  点名了固定歌手（`artist` 有值）依旧走原来的严格匹配直放，链路不变。
+- 新增 `world.searchVersions`：三家 `searchOne` 并发，只收**歌名归一化后完全一致**的结果；按歌手聚合，
+  排序 `hits`（出现在几个源）↓ → 各源名次和 ↑ → 最好名次 ↑。实测「晴天」第 1 位是周杰伦（酷狗），
+  以前只看网易云第 1 是翻唱 Lucky小爱；「稻香」周杰伦、 「后来」刘若英、「孤勇者」陈奕迅都在第 1。
+- 去重按「第一歌手」算：`周杰伦` 和 `周杰伦 / 林俊杰` 不再算两个版本（「稻香」原本第 2 条就是这种合唱版）。
+- `PLAY_DECL` 里「你必须先自己认准『正式歌名 + 原唱歌手』再传」这句删掉，改成「认准歌名；
+  没说谁唱就留空 artist，插件会列版本；点名了歌手才填，填了才严格匹配直接放」。
+
+## 0.2.97 — 2026-12-01
+
+**改成用宿主自带的 `pet_ask` 弹那个三选一气泡**
+
+- 找到了宿主桌宠世界自带的工具 `pet_ask`（气泡下方挂最多 3 个选项，点击后答案作为事件回来）——
+  就是他要的「AI 那边三选一的弹窗」。以前是我们自己在面板里画浮层，完全没必要。
+- `netease_search` 的说明和回执改成三步：① 说一句「我给你找了 9 首歌：A、B、C、D、E 等等」②
+  **立刻调 `pet_ask`**：question「你想听哪一首？」，options 一字不差三条 ——「一、X」「二、Y」「全部都放」
+  ③ 他选一 → `index: 1`，选二 → `index: 2`，选全部都放 → `all: true`；自己写字的按意思对上哪条走哪条。
+- 明确禁止：不要逐条念 9 首、不要自己先放、不要叫他去开面板点。`pet_ask` 万一不可用，就直接把三条说出来。
+- 面板那边 0.2.96 已经把浮层整段删掉，所以这条链路上不再有任何面板 UI。
+
+## 0.2.96 — 2026-12-01
+
+**面板浮层整个关掉：选项改成 AI 在对话里直接给**
+
+- 删掉 `webui/panel.js` 里那套 `np-pick` 浮层（`showPickBox / closePickBox / ensurePickWatch / PICK_SRC / npPickEl`
+  共约 180 行）+ 5 个页面 mount 里的轮询调用；`panel.css` 里 `np-pick-*` 一整套（2.8KB）同时删除。
+  他要的选项不再依赖「面板开着」，也不再有那个 0.8 秒轮询后才冒出来的延迟。
+- 后端同步删掉 `pickSearchGet` / `pickSearchClose` 两个路由，以及 now 页「有动作」判定里对 `pickSearchGet` 的排除；
+  180 秒过期改在 `world.searchPickPlay / searchPickPlayAll` 里判（超时回「上次搜的清单过期了，再说一遍要搜什么」）。
+- 话术改成纯对话三选项：**「我给你找了 9 首歌：A、B、C、D、E…… 我挑了两首：一、X；二、Y。你想听哪一首？还是全部都放？」**
+  工具描述里写明「选项由你在对话里给，不用他开面板、不要叫他自己去点」，他回「一 / 二 / 都放」就带 `index` / `all` 再调一次。
+- 保留：9 条凑满、5 个歌名、两首建议（`suggest`）、`index 1/2` 对齐建议、`all` 全部入队。
+- 自测：全仓已无 `np-pick / ensurePickWatch / pickSearchGet / pickSearchClose` 残留；`panel.js` 5189 行 CRLF、0 裸 LF；
+  CSS 括号 336/336；12 项结构测试全绿；`describe.json` 已重生成（7 工具）。
+
+## 0.2.95 — 2026-12-01
+
+**弹窗三个选项再简化：一行只有「歌名 + 时长」**
+
+- 选项行不再显示来源和歌手，只留：`① 歌名 … 3:55`；VIP 仍保留那个小标（点之前得知道要会员）。
+- 第三个选项就是一句「③ 全部都放」，去掉了原来的「9 首按顺序进队列」副标题。
+- 「展开全部 9 首」里的列表不动，还是按源分组、带歌手和时长。
+
+## 0.2.94 — 2026-12-01
+
+**AI 报法改成「先报总数 → 报 5 个歌名 → 只挑两首问」；弹窗只给三个选项**
+
+- 回执按顺序写死三步：① 「我给你找了 9 首歌。」② 报 **5 个歌名**（不重名，不足就按实际条数）③
+  「我挑了两首：一、X；二、Y。你想听哪一首？还是全部都放？」
+  仍然禁止把 9 条念完、禁止自己先放。
+- 两首建议由后端算好（`_aiPick.suggest`，优先非 VIP、跨源、不重名），AI 的话术和弹窗用的是**同一对**，
+  不会出现「嘴上说 A、弹窗里是 B」。
+- 弹窗重做：标题「找了 9 首，你想听哪一首？」，正文就三个选项 ——
+  **① 第一首 ② 第二首 ③ 全部都放**（各带来源 / 歌手 / 时长 / VIP 标）；
+  底下留一个「展开全部 9 首」，想自己翻九条再点开，默认不铺满。
+- 序号对齐：他说「第一个 / 第二个」时，`index` 1、2 直接映射到这两条建议（以前会落到清单第 2 条，
+  和嘴上说的不是同一首）。
+- 自测：`suggest = [0,3]`（屋顶 / 发如雪），`index=1 → 屋顶`、`index=2 → 发如雪`、`all → pickSearchPlayAll`；
+  `pickSearchGet` 会带 `suggest`；`_t_schema / _t_strings / _t_describe / _t_manifest / _t_source / _t_smoke /
+  _t_world_refs / _t_searchroute / _t_searchpage / _t_playspec / _t_click_payload / _t_strict_pair` 全绿。
+
+## 0.2.93 — 2026-12-01
+
+**「搜一下」固定凑满 9 条；AI 只推两条，第三个选项是「全部都放」**
+
+- 条数：每家还是 3 条，但**总数固定凑满 9 条**。哪家挂了 / 只回得出两三条，差额由其余几家轮流补，
+  只剩两家时就是 5+4。实测：`周杰伦 / 蝴蝶志 / 晴天 / 想你就写信 / 七里香 伴奏` 全部 9 条（3/3/3），
+  `雪霁天光` 酷狗只回 2 条 → 4/2/3 仍是 9 条。
+- 回执话术改成三选一：AI 说「**给你找了 9 首，其中这两首比较合适：A、B。你放哪一首？还是全部都放？**」
+  两条建议自动挑（优先非 VIP、跨源、不重名）；仍然禁止逐条念九首、禁止自己先放。
+- `netease_search` 兼管选播：**带 `index`（1-9）= 放那一条**，**带 `all: true` = 9 首按顺序全放**，
+  都直接用上次搜到的清单，不重搜（重搜会换一批，序号就对不上）。参数里 `keyword` 从必填改成选填。
+- 全部放：第 1 首立刻播，其余 8 首按顺序 `append` 进 MPV 队列（各自走那一栏的音源）；
+  9 首要挨个取直链，全等完会把面板 invoke 拖到超时，所以先返回、后台继续排。
+- 面板浮层标题栏加「全部放」按钮，跟 AI 说「都放」同一条路。
+- 自测：`index=3` → `pickSearchPlay` 带对的是《想你就写信 (Live)》/ 网易云；`all` → `pickSearchPlayAll`；
+  没有清单时说「都放」回「这边还没有搜到的清单」；`_t_schema / _t_strings / _t_describe / _t_manifest /
+  _t_source / _t_smoke / _t_world_refs / _t_searchroute / _t_searchpage / _t_playspec / _t_click_payload` 全绿。
+
+## 0.2.92 — 2026-12-01
+
+**AI 搜一下补一条「直接说三条」：面板没开也能用；顺手把原始报错翻成人话**
+
+- 回执改口径：除了一句「搜到了，你点一条就行」，**额外直接给出三条**（网易云 / 酷狗 / QQ 各取第一条，
+  按「歌名+歌手」去重，超过不补），形如「1. 网易云《屋顶》周杰伦；2. 酷狗《发如雪》周杰伦；3. QQ《晴天》周杰伦」。
+  面板开着 → 他点浮层；**面板没开 / 没看到弹窗 / 说「哪三条」→ 直接把这三条念出来**，让他说第几条再走 `netease_play`。
+- 工具描述同步写清这条退化路径，并强调仍然不要一次念九条、不要自己挑一条去放。
+- 修现场那条红字 `signal is aborted without reason`：前端新增 `friendlyErr()`，
+  浮层点歌的 `catch` 和 `showPlayResult()` 统一过一遍 —— 中断/超时翻成
+  「这次请求被中断了（可能是刚切页/重连），再点一次」，不再把底层原始串甩到 toast 上；
+  点歌失败带 `alt`（另一源能放）时，「换源放」按钮不受影响。
+- 截图核对：`np-pick` 浮层本身没问题（按 660 宽的面板算，`right:18px` + 380px 正好落在左缘 262px，
+  三家分组、VIP 标、hover 都对）；「等一个关键词」是因为那会儿搜索页刚重新挂载、还没收到关键词，
+  不是浮层把它清掉的。
+
+## 0.2.91 — 2026-12-01
+
+**新增 AI 侧「搜一下」：三源各取前 3，面板弹选择框，他点哪条放哪条**
+
+- 触发只认一种：对方说「搜一下 X」「帮我找找」「有没有这首歌」「有哪些版本」「谁唱的」。
+  **明确说「放某首歌」不走这条路**，仍旧 `netease_play` 的严格匹配（歌名完全一致 + 歌手对得上），
+  0.2.85 修的「点 A 放 B」那一套一个字没动。
+- 新工具 `netease_search`（第 7 个工具）：`keyword` 一个参数，原样传，不自己补原唱。
+  后端 `world.searchPick()` 用 `searchOne` 并行搜网易云 / 酷狗 / QQ，各取前 3 条，
+  连同各家点歌要的 ID（网易云 id / 酷狗 hash+albumId+mixSongId / QQ songmid+mediaMid）一并挂到 `_aiPick`。
+- 面板：新增挂在 `body` 上的选择浮层（`.np-pick`），哪一页都看得见；
+  每 2.5 秒问一次 `pickSearchGet`，点一条走 `pickSearchPlay` —— 按那一栏的后端起播
+  （`forceBackend`），**只记播放、不记点歌**（和搜索页同一口径），180 秒没点自动过期。
+- 提示词（工具描述）写死了三件事：什么时候用、回执只报一句「搜到了，你点一条就行」、
+  **不要逐条念九条、不要自己挑**；他点完之后说「第二首 / 酷狗那个」才用 `netease_play` 按那一版放。
+- 轮询提速：浮层的 `pickSearchGet` 轮询从 **2500ms 降到 800ms**（纯内存读取，不走网络），
+  「AI 搜完 → 浮层出现」的最坏等待从 2.5 秒压到 0.8 秒。实测三源 `searchPick` 本身
+  231ms（晴天）/ 345ms（蝴蝶志）/ 471ms（周杰伦），所以点「搜一下」到看见浮层大致
+  **0.6～1.3 秒**。`pickSearchGet` 仍不算「他有动作」，不会把「先安静着」解掉。
+- 自测：真实跑「周杰伦」→ 9 条候选、四家 ID 齐全、`pickSearchGet` 从任意页都能取到；
+  `_t_schema / _t_strings / _t_describe / _t_manifest / _t_source / _t_smoke / _t_world_refs` 全绿；
+  `describe.json` 已重生成（**7 工具** / 2 事件 / 1 提示词）。
+
+## 0.2.90 — 2026-12-01
+
+**「音乐搜索」改成一栏出一栏画，不再等三家凑齐**
+
+- 用户口径：「哪边出了结果直接显示，不等其他的」。
+- 以前整页等 `Promise.allSettled` 三家都回来才画，进度等于**最慢那家**的耗时。
+- 现在前端给三家各发一次 `query`（带 `src`），谁先回来谁先画：
+  实测搜「晴天」酷狗 83ms 先出、网易云 238ms、QQ 305ms；搜「周杰伦」酷狗 231ms、
+  QQ 372ms、网易云 471ms（歌手模式要多一次 `type=100` 取 id）。
+- 后端新增 `searchOne(cfg,{kw,page,src})`：单家取数 + 单栏排序 + 单栏自判模式。
+  「搜歌名还是搜歌手」改为**每一栏用自己那 20 条自判**（原先是三家合起来统计）；
+  网易云命中歌手模式时仍旧走 `type=100` 取 id 再按热播取歌。
+- 分页也改成只翻那一栏（各栏各自记 `page`），点某栏「再加载」不会把另外两栏一起重请求。
+- 页脚「按歌手搜：X」改为按多数派显示（至少两栏判成歌手模式）。
+- 兼容：不带 `src` 的 `query` 仍走原来的三家合搜（`searchAll` 保留，测试与旧调用不受影响）。
+- 自测：`_t_searchpage`、`_t_searchroute` 与结构测试全套全绿；另跑三组关键词验证各栏先到时间与模式一致性
+  （「周杰伦」三栏均 artist，「晴天 / 蝴蝶志」三栏均 title）。
+
+## 0.2.89 — 2026-12-01
+
+**修「音乐搜索」QQ 栏空白 / 一直「没搜到，点这里重试」**
+
+- 现场（2026-12-01）：搜「周杰伦」，网易云 589 首、酷狗 480 首，QQ 一栏报「没搜到」。
+- 根因**不在面板**：QQ 的旧搜索接口 `c.y.qq.com/soso/fcgi-bin/client_search_cp`
+  整条挂掉 —— 实测连续三次都是先空等 **5.1 秒**再返回 **HTTP 500**，
+  三栏并行里这一栏必然拿不到东西。
+- 改法：`qqSearch` 改走 `u.y.qq.com/cgi-bin/musicu.fcg` 的 `music.search.SearchCgiService`
+  （`DoSearchForQQMusicDesktop`），带 `uin + authst` 时实测 **~290–370ms** 返回 20 条；
+  它还是 `new_json` 结构，`media_mid` 和 `pay.pay_play` 都在 —— 点歌不用再补搜，VIP 标也照旧准。
+- 兜底：没带凭据（或 musicu 抽风）时退回公共的 `search_for_qq_cp`（实测 ~360ms，
+  老结构、没有 `media_mid`，交给 `playerplay` 用 songmid 顶）。
+- 凭据传法：搜索页（`searchpanel` 的 `searchAll`）、面板 `qqSearch` 路由、
+  `playerplay` 两处 QQ 兜底搜索都改成把 `cfg.qqUin / cfg.qqKeyst` 一起传进去；
+  `qqcomment` / `qqlyric` 那两处只按歌名找 mid，继续走公共接口。
+- 实测：`searchAll('周杰伦')` 整页 **422ms**，QQ 栏 20 条，
+  首三条《晴天》《稻香》《发如雪》都是周杰伦且标 VIP；`searchAll('蝴蝶志')` QQ 栏 20 条。
+- 自测：`_t_searchpage`、`_t_searchroute`、结构测试全套全绿。
+
+## 0.2.88 — 2026-12-01
+
+**修「卡片5 点歌比卡① 慢一大截」（QQ 后端尤其明显）**
+
+- 起因一：`wxNextPlay / wxTakeCand` 交接给 `playTrack` 时只手抄了
+  `title/artist/songId/hash/albumId/mixSongId`，把 QQ 的 `songmid/mediaMid` 丢了
+  （候选池自 0.2.73 起本来就带着这两个键）。`mpv-qq` 判定「没有 mid」→ 只能按歌名再搜一次。
+  实测本机 `qqSearch('后来 刘若英')` **4439ms**，带 mid 直取 vkey 只要一次网络。
+  改法：两处都 `...carryIds(s)`，和卡①（`item.carry`）走同一份键。
+- 起因二：两处点播前都跑 `currentTrack()`（CDP → SMTC → 后台 PowerShell，约 600ms），
+  只为拿「现在在放什么」做排除；改用 `ctlState(c)`，实测 **19ms**。
+- 卡片5 的顶部提示行也归到这一版：**点击结果会直接用 MPV 播放器播放**。
+- 自测：`_t_wx / _t_idle_wx / _t_qq_chain / _t_offer_click / _t_click_payload` 全绿；
+  另用池里真实一条（《后来》`000XeLXA3X8CTH`）验 `deriveSong`，`songmid/mediaMid` 已带出。
+
+## 0.2.87 — 2026-12-01
+
+**新增「音乐搜索」页（面板第四页签，排在「听歌排名」后面）**
+
+- 一次搜索跨三家：**网易云 / 酷狗 / QQ 三栏并列**，谁先回来谁先画，互不拖累。
+- 每栏默认 **5 条**，底部「再加载 5 条」：先在已拿到的 20 条里往下翻，翻完才再发一次请求。
+- 每行两行制（歌名 / 歌手·时长），行高 52px；不显示专辑名，VIP 只挂一个小标。
+- 栏内四档重排：歌名完全一致 → 开头一致 → 包含 → 其余（最后一档淡化，但仍可点）。
+  搜歌手时整页切到歌手模式：他的歌排前（合唱单独标「合唱」），歌名里恰好含词的次之，其余淡化。
+  网易云关键词搜歌手质量差（首屏大半是合唱），歌手模式改走 `type=100` 找歌手 id 再按热播取歌。
+- **点哪一栏的行，就用那一栏自己的 MPV 后端放**：网易云→MPV·网易云、酷狗→MPV·酷狗、QQ→MPV·QQ。
+  ID 原样直传（网易云 id / 酷狗 hash 三档 / QQ songmid+mediaMid），不经过模糊匹配，不会再串歌。
+  播的是点的那一首，不动「播放器」卡里当前选的后端；VIP 照旧宽松放 60 秒。
+- **只记播放、不记点歌**：`play` 新增内部参数 `noCount`，`by` 记成 `search`，
+  进听歌流水、不进点歌账本、不参与接力挑选。这个参数不给 AI 用。
+- 搜索框下最多 10 个搜索词 chips（最近的排最左，点一下重搜，右侧「清空」），只存本机 `searchHistory`。
+- AI 点歌侧的口径同步：QQ 默认走 MPV，**只有明确说「用 QQ 客户端播放」才传 `qq-client`**。
+- **删掉两张卡里的旧搜歌框**：网易云卡、酷狗卡底下那两套「搜歌 → 点结果播放」已经没有用了，
+  统一走「音乐搜索」页。连带 `kugouSearch / kugouPlay / neteaseSearch / neteasePlay` 四个面板
+  方法和那段结果的样式一起收掉（后端 `kugouSearch` / `neteaseSearch` 函数还在，搜索页和三处内部
+  调用都在用）。
+- **修「点了不能播」**：搜索页点行原先只把结果回给前端自己，`play` 这一页没接，弹的是
+  「search 没有 play 这个方法」；现在照「听歌排名」同一条 `playTrack` 走，并带上
+  `forceBackend` —— 不然 `playSong` 只看「播放器」卡当前那档，点 QQ 栏会拿网易云去放。
+- **修酷狗 / QQ 的 VIP 标一直不亮**：酷狗的付费标记是 `PayType/Fee === 3`（不是网易云那套 1/4），
+  QQ 的字段是下划线的 `pay.pay_play`（以前读的 `payplay` 在返回里根本不存在）。
+  三家的判定改成各认各的字段，实测「晴天」三栏现在都正确标出 VIP。
+
+## 0.2.86 — 2026-12-01
+
+**修「听歌排名」整页报 `el is not defined`**
+
+- 起因：0.2.82 给时长格建元素时用了 `el('span', …)`，那是「此刻」页 mount 里的局部小工具，
+  听歌排名这一页没有它（这一页历来直接用 `document.createElement`），于是 `fill()` 抛
+  ReferenceError，整张表连榜单一起空白。
+- 改法：`durCell` 改回 `document.createElement('span')`，与同页 `artistCell` 等写法一致。
+
+## 0.2.85 — 2026-12-01
+
+**点歌名必须「歌名完全一致 + 歌手对得上」——修「点 A 放出 B」**
+
+- 现场（2026-12-01）：点《雪霁天光》/ 世界之外，MPV·QQ 放出同一歌手的《重写宇宙》。
+  日志 `play.pick … by:"qq-search"`；《重写宇宙》187 秒，正是那一行 QQ 列显示的 3 分 7 秒 ——
+  说明前几天那次也是这么错的，时长列已被污染。
+- 根因：QQ 搜索的打分是「歌名完全一致 +10 / 包含 +4 / 歌手命中 +6」，只要 `score >= 4` 就放。
+  QQ 曲库里搜「雪霁天光 世界之外」出来的 10 条**没有一首是这个歌名**（全是同歌手的别的歌），
+  「歌手 +6」轻松过线，于是放了《重写宇宙》。
+- 改法：`playlink` 新增 `strictPair()`（`exactTitle` + `artistHit`，只去空白、不剥括号）；
+  MPV·QQ 与 QQ 音乐客户端两条搜索路径都改成「先按 `strictPair` 过滤，全不中就直接报
+  『QQ 音乐没有完全对得上的版本：《X》/ 歌手』并带候选」，同名同歌手多版取时长最长那条。
+  宁可报错，也不再拿同歌手的另一首顶。
+- 实测：点《雪霁天光》→ `ok=false`「QQ 音乐没有完全对得上的版本：《雪霁天光》 / 世界之外」；
+  点《晴天》→ 仍 320k 正常起播。
+- 顺带确认：这首歌网易云 `3462123090`、酷狗 `988535875` 都有（272 秒），只有 QQ 搜不到。
+## 0.2.84 — 2026-12-01
+
+**「只放整首」收窄成点时长格专用的开关（`fullOnly`）**
+
+- 用户口径：点听歌排名那三列时长才算「单独确定」—— 那时不许拿 60 秒试听糊弄；
+  点歌名、AI 点歌、接力这些地方一律照旧，**该试听就试听**。
+- `play` 工具加内部参数 `fullOnly`（schema 里写清「AI 不要传」）；`playOnce` 解出后只在
+  酷狗 `vipExpired`、QQ `preview` 两处拦一道闸。
+- 面板 `playKind` 的载荷加 `fullOnly: true`（只有时长格走这里）。
+- 严格模式失败时不给「换源」候选（`altAcross` 直接跳过）—— 框里不再出现「酷狗有这一版」
+  却没有按钮；提示语统一成「《X》<音源> VIP 到期，只能试听 60 秒」。
+- 非严格模式一字未改：网易云仍是「网易云要 VIP · 酷狗有这一版」+ 换源按钮，酷狗仍旧放那 60 秒。
+
+实测：晴天网易云档 `fullOnly=false` 606ms →「《晴天》网易云要 VIP · 酷狗有这一版」；
+`fullOnly=true` 618ms →「《晴天》网易云 VIP 到期，只能试听 60 秒」；
+酷狗 402ms、QQ 200ms 在严格模式下都正常整首放上。
+## 0.2.83 — 2026-12-01
+
+**放不了就一级一级降音质；降到只剩试听就只提示，不真放**
+
+- 用户口径：这一列显示得出来时长，说明以前在这家放过整首；现在放不了多半是掉档没会员了。
+  所以失败不许直接报死，先在同一家内从配置档往下逐档试；全试完还不行，就只回一句
+  「《X》<音源> VIP 到期，只能试听 60 秒」。（0.2.84 补：只有「点时长格」那一下才这么严，
+  点歌名 / AI 点歌仍旧该试听就试听。）
+- 网易云 `neteaseUrl`：会员接口改成 `sq → 320 → 128` 循环（命中哪档就回哪档），
+  全失败才落匿名 outer 128；MUSIC_U 失效仍只重读一次。
+- 酷狗 `kugouUrl` 支持 `opts.tier`；`mpv-kugou` 分支按 `sq → 320 → 128` 逐档调用，
+  每档内部还是原来的「主 hash → 备用 hash → 匿名 128k」。只拿到 `is_free_part` 试听
+  （`vipExpired`）在严格模式下按失败处理。
+- QQ：`qqVkey` 本来就自己降档（要的档 → 128k → 试听档），所以这里只加一道闸 ——
+  `preview` 结果在严格模式下不进 MPV，直接回「QQ 音乐 VIP 到期，只能试听 60 秒」。
+- 点「听歌排名」的时长格是一次性指定音源（`crossSource: false`），所以这三条失败只弹提示；
+  AI / 点歌名那条路失败仍会自动跨源，跨源也全灭才轮到这句提示。
+
+实测（2026-12-01，本机）：晴天 → 网易云 610ms 逐档试到 128 后报 VIP；酷狗 332ms 整首放上；
+MPV·QQ 167ms 整首放上。QQ 的 preview 分支没实机触发（本机 SVIP，四首数字专辑都给整首）。
+## 0.2.82 — 2026-12-01
+
+**听歌排名三列时长变成按钮：点哪列就用那一家放**
+
+- 用户口径：点 QQ 那一格 → 用 MPV·QQ 放这首；点酷狗格 → MPV·酷狗；点网易云格 → MPV·网易云，
+  跟面板当前选的那一档无关（只是一次性，不动默认配置）。
+- panel.js：clientTrackDur（只吐文本）换成 durCell + durPaint + indDur + playKind；
+  时长格有秒数才可点（.np-playable，悬停有虚下划线），没秒数仍是灰「—」不可点。
+- playKind 走 ctx.invoke('play', [playArgsOf(t, { source: 'mpv-xxx' })])，
+  复用后端的 perCallBackend 一次性覆盖；起播中再点会提示等一下，不会叠两次。
+- setClientDurCell 补时长后按 data-kind 找到格子里的 span 重画（宿主会把每个 cell 再包一层 td，
+  直接改 td.textContent 会把点击监听冲掉），补完那一刻格子就变成可点的。
+
+## 0.2.81 — 2026-12-01
+
+**跨源改成并行搜（原来是一家找完再找另一家）**
+
+- `playOnBackend`：主源开始放的同时，另一家的搜索就并行跑起来；压 300ms 再发，
+  主源带 ID 时 200~300ms 就成功，那边一次搜索都不多发；主源 300ms 内就失败（要 VIP / 没版权）则立刻开搜。
+- 跨源目标从「固定另一家」改成表驱动 `ALT_KINDS`：`mpv-netease→酷狗`、`mpv-kugou→网易云`、
+  **`mpv-qq→网易云、酷狗`（新扩，原来 QQ 档只会去网易云）**。
+- 提示文案里的来源名改成按后端反查（`SRC_CN` 加 `qq`），QQ 档失败会说「QQ 音乐没有对得上的版本」。
+
+实测（`_t_cross_par.mjs`）：正常歌 220ms（没有额外搜索）；查无此歌 2232ms（串行时是 4~5 秒）。
+
+顺带发现：跨源匹配偏松 —— 假歌名「这个歌名根本不存在zzzq」会被放成一首叫《根本不存在》的歌，
+这个门槛要不要收紧单独定。
+
+## 0.2.80 — 2026-12-01
+
+**修「QQ 客户端档点了播放没反应、客户端自己退出」——我们把客户端杀了**
+
+`qqSend()` 原来有个 6 秒超时兜底 `p.kill()`，前提是「QQMusic.exe 只是启动器，转完参数秒退」
+（热态实测 190ms）。但**客户端没在跑的时候，spawn 出来的这个进程就是客户端本体**：它要初始化几秒，
+6 秒一到被我们打死 —— 用户看到的就是「点了播放没反应 + 客户端自动退出」。
+
+- `qqSend`：改成 detached + unref，最多等 2 秒就返回「已交给客户端」，**任何情况下都不 kill**。
+- 新增 `qqRunning()`：用 `%SystemRoot%\System32\tasklist.exe` 查进程（这台机器 tasklist 不在 PATH 里，
+  写成裸命令会恒判「没在跑」——初版就踩了）。1.2 秒缓存。
+- 新增 `qqEnsureClient()`：没在跑就无参拉起，轮询等进程出现再多等 2.2 秒（让它把窗口/音频会话建好），
+  最多 20 秒。只负责起来，不代登录。
+- `qqPlaySongid` 改成 async 并**复核**：命令返回 0 不算成功，读 SMTC 确认「在放 + 进度 ≤15 秒」才回 ok；
+  否则回明确错误「客户端收到命令但没开始播放（多半是没登录）」。
+- `qqControl` / `qqSeek`：客户端不在时直接回「QQ 音乐没打开」，不会为了一次暂停去拉起整客户端。
+- **AI 那一层同步**（`src/tools.js` / `src/playerpanel.js`）：
+  - `netease_play` 的说明补上「QQ 客户端档」口径：会自动拉起、首次多等 3~5 秒、必须已登录；
+    回执若是「没开始播放（多半是没登录）」就原话告诉对方，**不准自己重试、不准说已经放上了**。
+  - `netease_ctl` 补一句：客户端没开时回「QQ 音乐没打开」，别为了暂停去点歌把客户端拉起来。
+  - `netease_source`：切 `qq-client` 前先查 exe 在不在（`ready.qqClient`），没有就提示去填路径；
+    切成功后追加一句「没开着会自动拉起、记得登录」。
+- **对外名称统一成「QQ 音乐」**（用户口径：不能叫「QQ 客户端」）：播放器标签 `QQ 音乐`、
+  记录页标 `QQ音乐`、设置项改叫「QQ 音乐路径」、所有报错文案（「QQ 音乐没打开」「QQ 音乐没接住这条播放命令」
+  「没找到 QQ 音乐（QQMusic.exe）」等）一并换掉；MPV 那档跟着显示成「MPV · QQ 音乐」，区分靠前缀。
+  口语别名也对齐：现在说「QQ 音乐」默认指这一个，要 MPV 那档得带「MPV」。
+
+实测（`_t_qq_client_fix.mjs`）：
+
+| 场景 | 用时 | 结果 |
+|---|---|---|
+| 热态点歌（449205 稻香） | 1961ms（发命令 183ms + 复核） | 真在放，pos 1.08 |
+| 冷启动点歌（97773 晴天） | 4832ms（拉起 3069ms） | 客户端起来后自动放上，pos 0.25 |
+| 客户端不在时点暂停 | – | 回「QQ 音乐没打开」，不拉起 |
+
+## 0.2.79 — 2026-12-01
+
+**QQ 音乐客户端接成第五种播放后端（`qq-client`），照网易云客户端那套结构**
+
+网易云客户端那条链是：命令行发歌 → SMTC 读状态 → 混音器调音量。QQ 客户端实测下来居然也全都有，
+于是照同一套骨架做了一份：
+
+- **命令行发歌不抢焦点**：`QQMusic.exe /playbysongid "cmd_count==1&&id_0=<十进制songid>&&songtype_0==0"`
+  —— 每次 spawn 只是「启动器」，exit=0，190~980ms，连发 6 条前台窗口始终没变。
+- **控制**：`/playcontrol pause|play|next|prev`、`/seekto <秒>`（读回 60.1 秒，真生效）。
+- **读状态**：SMTC（AUMID `Tencent.QQMusic`）给标题/歌手/专辑/播放态/时间线；
+  `IsPlaybackPositionEnabled=False`，所以进度按本地时钟自己走。
+- **音量**：命令行 `/volumeto` 接受但不改混音器，按网易云那样走 Core Audio 混音器（会话名 `QQMusic`）。
+
+改动：
+
+- 新增 `src/qqclient.js`：exe 自动探测（`EXE_CANDIDATES` + 扫 `Tencent\QQMusic<版本>` 子目录）、
+  `qqPlaySongid / qqControl / qqSeek / qqState（3 秒缓存）/ qqVolume / qqMute`。
+- 新增 `py/qqctl.ps1`：一次进程同时读 SMTC + 调混音器，走 `runProc('qq.ctl')`。
+  **文件必须存成 UTF-8 带 BOM**，否则 PS 5.1 解析中文注释会报 `missing the terminator`。
+- `src/playspec.js`：`BACKEND_SOURCE['qq-client']='qq'`、`SOURCES.qq.fields` 增 `songid`、
+  `deriveSong` 认纯数字 id 当 songid、新增 `readinessFor / CLIENT_NEED`（客户端档要 songid）。
+- `src/playerplay.js`：`qq-client` 分支 —— songid → songmid 换算 → 搜索，三级兜底；
+  开头那行「点歌字段齐不齐」的日志也改成按后端判定。
+- `src/playerctl.js`：`ctlState / ctlDo / ctlActual` 三处加 `qq-client`，文案 `smtc:qq`。
+- `src/playerpanel.js`：`PLAYERS` 加「QQ 客户端」，能力面 `seek/progress` 给到 true，`list/mode` false。
+- `src/proc.js` 注册 `qq.ctl`；`settings.schema.js` / `strings.js` / `webui/panel.js` 加 `qqClientPath`。
+- `src/tools.js`：`netease_source` 的列举与 `target` 枚举加 `qq-client`，口语别名认「QQ 客户端」
+  （光说「QQ」仍按 MPV 走，是之前定下的默认）。
+- `src/listening.js`：`qq-client` 归到 QQ 账下，听歌记录页 QQ 列不再空白。
+- `src/manifest.js`：qq 块归属补 `qqclient.js`、`qqid.js`。
+
+端到端实测（`_t_qq_client.mjs --live`）：
+
+| 动作 | 用时 | 结果 |
+|---|---|---|
+| 读状态 | 627ms | 标题/歌手/进度正常，播放中 pos 跟得上 |
+| next / pause / play | 190~231ms | 逐条生效 |
+| 按 songid 点歌（449205 稻香） | 186ms | QQ 正在放稻香 |
+| 只有 songmid（晴天）换算后点歌 | 195ms | 放上了 |
+| `/seekto 45` 后读回 | – | pos=46.04（真跳了，不是缓存） |
+
+没接上的（QQ 客户端自己不给）：自建歌单/往指定歌单加歌、`/catplay`、`/playmode` 参数、`/navigate`；
+CDP 也不可用（55247~55252 是 HTTP 但全 404，5284 不是 HTTP），所以播放列表/循环模式这两项在
+这个后端下是关掉的。
+
+## 0.2.78 — 2026-12-01
+
+**「先用 ID 去查，没有再走搜索」落到 QQ 评论 / 留言数这条链上**
+
+现状：没有 songmid 的歌，卡② 和卡④ 会先 `qqSearch` 找歌、再 `mid→id`，单次 3 秒左右；
+而榜单条目本来就带数字 songid（评论区只认它），取回来却在点歌时被丢掉了。
+
+- `src/playerplay.js`：QQ 点歌时把数字 songid 一起入队（榜单条目的 `id` 就是 songid；
+  走搜索的则用 `best.songid`，并记进 `play.pick` 的日志字段）。
+- `src/mpvio.js`：`mpv-list.json` / `mpv-now.json` 多存一个 `songid`（与 `songmid` 并存，不覆盖）。
+- `src/panel.js`：卡② 留言数、卡④ 评论都把 `songid` 传下去（`qqSid`，只认 4 位以上纯数字）。
+- `src/world.js`：播报评论这条同样带上 `songid`。
+- `src/comment.js`：`generateComment` 增加 `songid` 参数并转给 QQ 分支。
+- `src/qqcomment.js`：`songmid→songid` 的换算改成落盘（`data/qq-mid-id.json`），
+  搜歌命中后也把这对关系记进去 —— 一首歌查一次，重启插件都不用再换。
+
+顺序固定为 **songid → songmid 换 id → 搜索**。实测（`_t_qq_idfirst.mjs`，同一进程）：
+
+| 情形 | 歌 | 用时 |
+|---|---|---|
+| 只有 songid | 晴天 97773 | 297ms |
+| 只有 songmid（换算后落盘） | 小幸运 001zgoLn3UZwoX | 180ms |
+| 两样都没有（最后才搜索） | 稻香 | 2667ms |
+
+## 0.2.77 — 2026-12-01
+
+**「只看带图」按用户口径确实只该管酷狗 —— 代码里漏了这个音源判断**
+
+用户原话：「只看带图仅仅对酷狗生效，当前选酷狗客户端或者 MPV 的时候才生效」。
+设置项标题本来就写着「④ 酷狗评论只挑带图的」，但三处取值都没判音源，于是 QQ 也被套上：
+
+- `src/panel.js` `commentPic`（卡②/卡④ 的快照与生成）；
+- `src/world.js` 预热那处 `withPic: cc.cardCommentPic === true`；
+- `src/world.js` `sayComment()` 的 `picOnly`（播报这条评论）。
+
+QQ 热评 `Pic` 基本是空串 → 全被过滤掉 → `no-pic-comment` → 卡④ 一条也读不到。现在三处统一成
+`cardCommentPic === true && 音源 === 'kugou'`（播报那处用 `csrc`，跟当前实际在放的那家走）。
+
+- 设置项描述同步写明「只对酷狗生效（酷狗客户端 / MPV · 酷狗）」，网易云和 QQ 不受影响。
+- 0.2.76 那条「QQ 带图挑不到就回退文字」保留，作为兜底（万一以后有人把 withPic 传给 QQ）。
+
+## 0.2.76 — 2026-12-01
+
+**QQ 评论一条都读不到的真因：不是接口挂了，是「只看带图评论」把整首歌否掉了**
+
+接口实测全好（同一时刻）：
+
+```
+97773 晴天     req_0.code=0 | Comments=26 | TotalCmNum=410664 | 437ms
+107192078 告白气球 req_0.code=0 | Comments=25 | TotalCmNum=85313  | 321ms
+songmid→songid  0039MnYb0qxYhV → 97773（161ms）  003OUlho2HcRHC → 107192078（68ms）
+```
+
+但缓存里躺着这样的记录：
+
+```
+在雨中|刘家昌      → ok=false reason=no-pic-comment
+风走云走你也走|戎大姨 → ok=false reason=no-pic-comment
+无人之岛|任然      → ok=false reason=no-pic-comment
+七里香|周杰伦      → ok=false reason=no-pic-comment
+```
+
+`cardCommentPic` 默认是 **true**（设置页「只看带图评论」），而 QQ 热评的 `Pic` 字段基本是空串 ——
+`pickOne(items, true)` 过滤完一条不剩，就整条判 `no-pic-comment`，卡④ 于是一首也显示不出来。
+网易云有图评论多，所以这个问题只在 QQ 暴露。
+
+这一版：
+
+1. `qqcomment.run()`：带图模式先按带图挑；**这一首完全没有带图评论时，回退成普通热评**（有图优先、没图也要有字），
+   返回值多一个 `picFellBack` 标记，日志能看出是回退来的。
+2. 缓存加版本号 `CMT_VER=2`，`peekQqComment / peekQqCommentFail / peekQqCommentTotal` 都对不上的条目当没缓存 ——
+   否则旧的那批 `no-pic-comment` 负缓存还会把卡④ 按住 30 分钟。
+
+实测（`_t_qq_cmt_pic.mjs`，同一入口 `generateQqComment`）：
+
+| 歌 | 带图模式 | 结果 |
+| --- | --- | --- |
+| 七里香 | Y | ok，`fellBack=true`，125405 条留言 |
+| 无人之岛 | Y | ok，`fellBack=true`，62717 条 |
+| 在雨中 | Y | ok，`fellBack=true`，610 条 |
+| 晴天 | Y | ok，`fellBack=false`，**真有带图评论**（hasPic=true） |
+
+即：有图照旧给图，没图不再空白。
+
+## 0.2.75 — 2026-12-01
+
+**卡① 点歌慢的真因：点击处第 4 次手抄载荷，把 QQ 的 songmid/mediaMid 又丢了**
+
+用户反馈「从卡① 点进去到出声明显慢」。查 `data/log/events.jsonl` 的 `play.*` 直接坐实：
+
+```
+13:26:56.737 play.keys  {"backend":"mpv-qq","title":"慌啥子嘛 (赵本山版)","missing":"songmid,mediaMid"}
+13:26:59.362 play.backend {..."ok":true}          ← 2.6 秒
+13:27:12.473 play.keys  {..."title":"那时雨","missing":"songmid,mediaMid"}
+13:27:14.117 play.backend {..."ok":true}          ← 1.6 秒
+13:29:54.308 play.keys  {..."title":"在雨中","missing":"songmid,mediaMid"}
+13:29:54.948 play.backend {..."ok":true}          ← 0.64 秒
+```
+
+也就是说每次点歌都在打 `play.pick {"by":"qq-search"}` —— **键没带过去，后端只能重新搜**。
+0.2.73 把搬运收到 `playspec` 之后，前端还有两处手写载荷没换：卡① 的
+`{title, artist, songId, hash, albumId, mixSongId}`（6 个字段，天生没有 QQ 的两个 mid）、
+卡⑤ 的 `{title, artist, songId}`。`playArgsOf` 写了却没被它们调用。
+
+这一版：
+
+1. 卡① 点击改成 `playOne(it, nm, 'reco')`、卡⑤ 改成 `playOne(it, nm, 'wx')` —— 整项交给
+   `playArgsOf`，前端不再点名任何一家的字段。
+2. `playArgsOf` 现在**两层都铺**：先顶层 ID 类字段、再 `item.carry`（carry 是快照那一刻的权威值，
+   有就覆盖顶层）。以前只铺 `carry`，AI 候选、老缓存这种「只在顶层带键」的来源照样丢。
+3. 后端兜底：`playerplay.js` 的 QQ 分支读 `carried.songmid / carried.mediaMid`（已合并过
+   `carry` 层），而不是裸参 `s.songmid` —— 只传了 `carry` 的调用方也能命中。
+4. 「换源放」的载荷补 `songmid / mediaMid`（换到 QQ 时同样别落盲搜）。
+
+实测（`_t_click_payload.mjs`，用真实 `recommend.json` + 真实快照映射 + 同一套 `playArgsOf` 规则）：
+
+| 卡① 条目 | 修前 | 修后 | 取到的键 |
+| --- | --- | --- | --- |
+| 风走云走你也走 (烟嗓女版) | missing songmid,mediaMid | 无缺失 | songmid=001E2eZO1RAxdW |
+| 枫 | missing songmid,mediaMid | 无缺失 | songmid=003KtYhg4frNXC / mediaMid=0044M6Un0RXph2 |
+| 无人之岛 | missing songmid,mediaMid | 无缺失 | songmid=001fTFGe0LqzdT / mediaMid=0007VNd52q6aSX |
+
+分段耗时（与点歌同链路，单独跑网络段）：`qqVkey` 50~180ms（含 320k 落 128k 的一次回退）、
+直链首字节 14~135ms；而 `qqSearch` 单次 387ms~1.9s —— 省掉的就是这一段。
+
+## 0.2.74 — 2026-12-01
+
+**QQ 候选池就是 300 首：取满 300，不满就取完，再抽 100 分批推**
+
+用户口径：「QQ 的音乐池默认取 300 首，榜单取 300、没有 300 就取完，然后再抽进去再推荐」。
+查下来这条规则本来就已经成立，之前看到的「120 首」是诊断脚本自己传了 `cap=120` 造成的误读：
+
+- 探针 `_t_qq_depth.mjs` 翻页到底：热歌榜 `total=300`，`begin=0/50/…/250` 每页 50，`begin=300` 返回空；
+  飙升榜、抖音热歌榜 `total=100`，`begin=100` 返回空 —— 「够 300 取 300、不够取完」与接口实际深度一致。
+- `buildPool(cfg{mpv-qq}, {cap:300})` 实测：池 **300 首，300 首带 songmid、300 首带 mediaMid**。
+
+这一版只做三处收口，不改规则：
+
+1. `recommend.js` 里写死的 `buildPool(cfg, { cap: 300 })` 改成 `{ cap: POOL_CAP }`，
+   池子大小只由 `charts.js` 的 `POOL_CAP` 一处决定，三个音源一起变（行为不变）。
+2. 诊断脚本 `_t_qq_pool.mjs` 的 `cap` 从 120 改成 `POOL_CAP`，并额外打印各榜取回条数，避免再被误读成池子上限。
+3. 新增 `_t_qq_pool_mix.mjs`：同一份配置下对比不同勾选对池子构成的影响。
+
+实测（同一账号、同一时刻）：
+
+| 勾选的榜 | 取回 | 去重后池子 | 构成 |
+| --- | --- | --- | --- |
+| 26 热歌 + 60 抖音热歌（现行配置） | 300 / 100 | 300 | 热歌 280、抖音热歌 20 |
+| 26 热歌 + 62 飙升 | 300 / 100 | 300 | 热歌 212、飙升 88 |
+| 26 + 62 + 27 新歌 | 300 / 100 / 100 | 300 | 热歌 129、飙升 91、新歌 80 |
+
+抽样链路口径（未改）：池 300 → `SAMPLE_TAKE=100` 抽 100 → 每 5 批（`BATCH_REFRESH`）重抽一次、
+每批推 5 首（`OUT_TOP`）；卡⑤ 侧 `WX_POOL_TAKE=300` 池、`WX_ROUND_TAKE=100` 每轮抽 100。
+
+## 0.2.73 — 2026-12-01
+
+**卡①/卡⑤ 点歌的字段在三个地方被剥掉 → 收成一份「点歌字段契约」（src/playspec.js）**
+
+取榜时三家其实都已经把点歌要的键带回来了（网易云 id、酷狗 hash+album_id、QQ songmid+media_mid），
+但路上一共断了三处，所以从卡①/卡⑤ 点歌仍要重搜一次：
+
+1. `recommend.js` 的条目映射只抄了 id/hash/albumId/mixSongId（0.2.69 加 QQ 时漏了 songmid/mediaMid）；
+2. `panel.js` 的推荐快照 `items` 把 hash/albumId/mixSongId 也剥了（卡① 连酷狗都要重搜）；
+3. `webui/panel.js` 的 `playOne` 只传 `songId`，而且读的是 `item.title` —— 卡①/卡⑤ 的条目只有 `name`，
+   等于歌名都没发出去。
+
+现在统一成一份契约 `src/playspec.js`：
+
+- `SOURCES`：一家一条 —— 要哪几个键、键的形状怎么校验、会带回哪些字段。
+  · 网易云 `id`（单键，数字 songId）；
+  · 酷狗 `hash`（32 位 hex）+ `albumId`（两键拼起来；只有 hash 只能拿匿名 128k）；
+  · QQ `songmid` + `mediaMid`（两键拼起来；**media_mid 才是拼 filename 的那一段**，songmid 换 vkey）。
+- `carryIds / carrySong`：候选池、天气池、推荐条目、面板快照统一走它 —— 加平台只改 `SOURCES`。
+- `deriveSong`：补能推得出来的（32 位 hex 的 id 当酷狗 hash、QQ 的 media_mid 缺了先用 songmid 顶），
+  空串不会冲掉 `carry` 层里的真值。
+- `readinessOf`：这家键齐没齐。`playerplay.js` 开头改成先问它（不再手写 id 形态/hash/MixSongID 三套猜测），
+  缺键时打一条 `keys` 日志（`missing` 写清缺哪个），并退回搜索 —— 行为和以前一样，但不再静默变慢。
+- 前端：`playArgsOf()` 一个出口，把快照里的 `carry` 原样铺开；榜单/记录页那张也走它。
+  以后加平台不用再改前端。
+
+顺带修掉：卡①/卡⑤ 点击以前只传 `title`，条目里其实叫 `name` → `title || name`。
+
+缓存版本：`recommend.json` v3、`wx-pool` v7（旧缓存没有 songmid，升级后会自动重算一次）。
+实测：QQ 池 120 首 100% 带 songmid/mediaMid；卡① 快照现在 `songmid=002rGOEH1hlN8o / mediaMid=002WoshK2Hs0L3`，
+后端判定「键齐、不用搜」。
+
+## 0.2.72 — 2026-12-01
+
+**卡② 顶上那行从「多少人喜欢」改成「多少条留言」，网易云/酷狗/QQ 三家统一**
+
+- 原因（用户口径）：最早走酷狗客户端读收藏数，酷狗换网页后收藏数查不到了；网易云的红心数
+  也读不到了 —— 三家只剩评论区还稳定给总数。所以这一行统一成「这首歌有多少条留言」：
+  · 网易云 `/api/v1/resource/comments/R_SO_4_<id>` 的 `total`；
+  · 酷狗 `m.comment.service.kugou.com` 榜单接口的 `count`；
+  · QQ `music.globalComment.CommentRead` 热评响应里的 `data.TotalCmNum`（= 页面「评论共 N 条」，
+    告白气球 85313，不是热评池那个 3964）。
+- 新 `src/comment.js` 的 `commentTotal / peekCommentTotal / commentCountLabel / commentSentence`：
+  数字先读缓存（`data/comment-totals.json`，成功 6 小时、失败 30 分钟），没有就后台补一次；
+  显示「3964 条留言 / 8.5 万条留言 / 1.2 亿条留言」。
+- 正在放的歌能拿到 ID 就一定带上：网易云用 `ctlState.trackId` 直查 —— 匿名搜歌基本搜不到原唱
+  （《告白气球》整页只回翻唱版、《稻香》回的是 6 条评论的版本），只有歌名时会因为「歌名+歌手
+  都必须对得上」而选择不显示，绝不挂别人的数。
+- 播报开头那句同步改成「周杰伦的《稻香》，有 9.1 万条留言。」（`world.js` 的 `sayAbout`）；
+  设置项文案跟着改。原来读红心数的 `liked.js` 在这条链路上不再使用（文件保留）。
+- 实测：晴天（id 186016）197 万条留言 145ms；稻香 酷狗 47.2 万 1.1s；稻香 QQ 9.1 万 409ms。
+
+## 0.2.71 — 2026-12-01
+
+**QQ 音乐从「只能播」补成完整音源：歌词、精彩评论、此刻识别、听歌记录**
+
+- 歌词（卡②/③）：新 `src/qqlyric.js`，走 `fcg_query_lyric_new.fcg`（匿名可读，
+  `nobase64=1` 直接给明文 LRC）。songmid 优先用 MPV 队列那一格，缺了就按歌名+歌手搜一次；
+  正文只用带时间轴的行拼，词头那串「合声编写：…／录音工程：…」不会再混进来；
+  和酷狗同一条规矩 —— QQ 的歌只认 QQ 的词，不拿网易云兜底；
+- 精彩评论（卡④）：新 `src/qqcomment.js`。原来以为 QQ 的评论接口封了（老 fcg 全 404；
+  `musicu.fcg` 的 `comment.CommentReadServer` 一律 `500003/860100005`，带 cookie、算对 g_tk
+  也一样）—— 那个模块名本身是错的。真正的入口是 `music.globalComment.CommentRead` /
+  `GetHotCommentList`，**匿名 POST 明文 JSON 就能拿到**（不需要 cookie、不需要 sign、不需要登录）：
+  `BizId` 填**数字 songid**（给 songmid 返回 `code:10000`、0 条），一页 25 条，
+  单曲 `Total` 三千多。只有 songmid 时先用 `fcg_play_single_song.fcg` 换 id、连 mid 都没有才搜一次。
+  点赞最高的 5 条里随机挑 1 条；缓存 6 小时、失败 30 分钟；
+  实测 0.7~2.4 秒看是否要搜歌，比之前起浏览器（2.8~4 秒）快一截，也不占内存。
+  页面截 DOM 那条老路（headless Edge）保留但只在接口空手时兜底；
+- 此刻页认得出 QQ 的 MPV：卡④ 的来源不再只看设置，而是跟 `mpvio` 里**正在放的那一格**
+  的 `source` 走（`panel.js` / `world.js`）；歌词同理（`lyric.js`）。
+  MPV 一条队列混三家的歌时，不会再念到另一家同名曲的热评；
+- 数据库加 QQ 专用字段：`ctlState` 透出 `trackSongmid / trackMediaMid`，
+  `listening.jsonl` 的新行写 `qmid / qmmid`，曲库 `trackdb` 按 `songmid` 认歌并存两个 mid
+  （直链 22 小时过期，重播要凭 songmid 重新取链）；`qq` 也进了流水/曲库的来源白名单；
+- 听歌记录页：歌曲榜多一列「QQ」，每行歌手后面带音源标记（`MPV·QQ`）；
+  点歌会带上 `songmid`，QQ 的歌重播不用再搜一遍；单曲时长补全（`track-dur.json`）也认 QQ 了。
+  顺手按用户口径收了两处版面：**去掉「总时长」列**（累计听歌时长还在后台流水里，只是不展示，
+  以后可能再加别的播放器列），字号收小一号（表头 11px / 单元格 12px），歌手展开表同步去掉总时长。
+
+## 0.2.70 — 2026-12-01
+
+**账号卡上直接看会员到期日：QQ 音乐、酷狗都能查到真日期了**
+
+以前卡片只能从「给不给 320k / 是不是试听」侧面猜会员还灵不灵，现在两个平台都能问出
+真正的到期时刻，并且写在卡片上 —— 折叠起来也看得见。
+
+- QQ 音乐：`userInfo.VipQueryServer / SRFVipQuery_V2`（`musicu.fcg`，只要 cookie 就能打，
+  不用开浏览器），返回 `sOverDateTime`（如 `2026-12-02 00:00:00`）与 `iCurLevel / iSuperVip`；
+  结果落 `data/qq-vip.json`，30 分钟缓存，卡片上点这一行可强制刷新；
+- 酷狗：`vip.kugou.com/recharge/roleinfo`，返回 `vipEndTime`（到期日）、
+  `rawVipEndTime`（`23:59:49` 那种当天最后一秒）、`musicEndTime`（音乐包）、`isExpiredMember`；
+  落 `data/kugou-vip.json`，同样 30 分钟缓存；
+- 酷狗的坑说清楚：这个接口不认 `songinfo` 那个 token，只认登录 cookie 里的 `KugooPwd`。
+  取 token 的时候顺手把它读回来存进配置；万一配置里没有，查到期时会去 9223 那个登录窗口
+  现读一次并补存 —— 窗口关着且没存过，才会提示「再点一次登录并获取 ID」；
+- 界面：两张卡各加一行「会员到期」（「会员 2026-12-02 00:00 到期 · 剩 1 天」这种写法，
+  过期标红），并把同一句话写进折叠态右侧的摘要行 —— 三张卡收起时也能一眼看到还有几天；
+- 日子怎么算：酷狗给的是「到期日」，按当天 23:59:59 算；QQ 给的是「到期时刻」，直接按那一刻算，
+  所以 QQ 显示 `12-02 00:00 到期` 时，最后能用的其实是 12-01 一整天。
+
+## 0.2.69 — 2026-12-01
+
+**第三个音源进场：QQ 音乐，先做 MPV 榜单这条链路**
+
+- 新增 QQ 榜单目录 `src/qqcharts.js`：30 个榜分四组（巅峰 / 地区 / 特色 / 全球），
+  默认勾「热歌榜 26 + 飙升榜 62」，最多 8 个；
+- 取榜：`musicToplist.ToplistInfoServer/GetAll` 拿目录、`fcg_v8_toplist_cp.fcg` 按
+  `song_begin` 翻页（单次硬顶 50，热歌榜 300 首、飙升榜 100 首），落 `data/chart-qq.json`，
+  与网易云 / 酷狗的缓存分文件存，互不覆盖；
+- 候选池透传 QQ 专用字段：`songmid / mediaMid / size128 / size320 / sizeFlac / needPay`，
+  下一首不必再搜一次；
+- 播放器卡新增「MPV·QQ」：榜单目录、音质档（320 / 128 / 无损 / APE）、缓存全部跟着当前音源走；
+- 播放：有 `songmid` 直取 vkey，缺就按歌名歌手搜一遍挑版本；取链一律以 `media_mid`
+  拼 filename；只能拿 60 秒试听段时标题自动加「（试听 60 秒）」，并压掉带 vkey 的长文件名；
+- 听歌记录、AI 命令（`netease_source` / `netease_play` 的 source）、别名表（QQ / QQ 音乐 /
+  MPV·QQ）都补上第三家。
+
 ## 0.2.67 — 2026-12-01
 
 **本次发布合并 0.2.58~0.2.67 十个版本，主线是「一首歌在这个音源放不了，自动换另一个音源接着放」**

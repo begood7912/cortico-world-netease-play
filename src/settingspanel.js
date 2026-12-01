@@ -292,7 +292,7 @@ export function settingsSet(ctx, cfg, a) {
   Object.assign(c, patch);
   // 0.16.60：换榜就把上一批推荐作废 —— 否则 30 分钟里还在用旧榜那批歌，像是设了没反应
   // 0.2.13：酷狗那套榜存在 chainChartsKg，也要一起作废；天气池的缓存签名会在下一次重建时接管
-  if (key === 'chainCharts' || key === 'chainChartsKg') {
+  if (key === 'chainCharts' || key === 'chainChartsKg' || key === 'chainChartsQq') {
     invalidateRecommend();
     invalidateWxReco();
   }
@@ -337,7 +337,7 @@ export function settingsSetMany(ctx, cfg, list) {
   const p = ctx && typeof ctx.persist === 'function' ? ctx.persist : null;
   if (p) p(patch);
   Object.assign(c, patch);
-  if ('chainCharts' in patch || 'chainChartsKg' in patch) {
+  if ('chainCharts' in patch || 'chainChartsKg' in patch || 'chainChartsQq' in patch) {
     invalidateRecommend();
     invalidateWxReco();
   }

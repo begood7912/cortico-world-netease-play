@@ -156,6 +156,12 @@ export const PROFILES = {
     marker: 'last', timeout: 15000, onTimeout: 'error',
     msg: { spawn: '起不来酷狗控制脚本', timeout: '控酷狗超时', parse: '酷狗控制没输出 JSON' },
   },
+  /* 0.2.79：QQ 音乐客户端 —— 状态读 SMTC、音量走混音器（控制走命令行，不经这里）。 */
+  'qq.ctl': {
+    kind: 'ps', script: 'qqctl.ps1', cwd: null, env: 'utf8',
+    marker: 'last', timeout: 15000, onTimeout: 'error',
+    msg: { spawn: '起不来 QQ 音乐控制脚本', timeout: '读 QQ 音乐状态超时', parse: 'QQ 音乐控制没输出 JSON' },
+  },
   /* 0.2.41：系统输出端点探测（所有 render endpoint 的峰值；输入不参与）。
      exe 优先，exe 起不来/输出异常时才退到这条 PowerShell 兜底。 */
   'system.audioout': {

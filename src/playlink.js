@@ -72,6 +72,15 @@ function artistHit(candArtist, wantArtist) {
   if (!c) return false;
   return c === w || c.includes(w) || w.includes(c);
 }
+/**
+ * 0.2.85（用户口径）：点歌名必须**歌名完全一致 + 歌手对得上**才算这一首。
+ * 起因（2026-12-01 现场）：点《雪霁天光》/世界之外，MPV·QQ 那边按「同名 10 分 / 同歌手 6 分」打分，
+ * 列表里根本没有这首歌，结果「歌手命中 +6」过线，把同一歌手的《重写宇宙》放了出来。
+ */
+export function strictPair(candName, candArtist, wantName, wantArtist) {
+  return exactTitle(candName, wantName) && artistHit(candArtist, wantArtist);
+}
+
 function exactTitle(candName, wantName) {
   // 只去空白，不剥括号：`蜉蝣志 (DJ版)` 不是 `蜉蝣志`，不能当原唱放。
   const c = str(candName).toLowerCase().replace(/\s+/g, '');
@@ -170,6 +179,13 @@ export function scoreSong(cand, want = {}, opts = {}) {
  * 参数顺序改成 (cfg, songId)，因为取链要知道音质档和本地 Cookie。
  * 返回 { ok, url, bytes, bitrate, level, tier, via, error }
  */
+/** 0.2.83：从「配置的那一档」开始往下排（含自己），库里没有就整条都试。 */
+export function tierLadder(order, start) {
+  const list = (order || []).filter(Boolean);
+  const i = list.indexOf(str(start));
+  return i < 0 ? list.slice() : list.slice(i);
+}
+
 export async function neteaseUrl(cfg, songId, timeoutMs = 8000, opts = {}) {
   const id = str(songId);
   if (!/^\d{4,}$/.test(id)) return { ok: false, error: `不是网易云歌曲 id：${id || '(空)'}` };
@@ -182,55 +198,62 @@ export async function neteaseUrl(cfg, songId, timeoutMs = 8000, opts = {}) {
   }
 
   if (cookie) {
-    const params = neteaseTierParams(opts.tier || neteaseTierOf(cfg));
-    try {
-      const q = `ids=${encodeURIComponent(JSON.stringify([id]))}`
-        + `&level=${encodeURIComponent(params.level)}`
-        + `&encodeType=${encodeURIComponent(params.encodeType)}`;
-      const r = await fetch(`https://music.163.com/api/song/enhance/player/url/v1?${q}`, {
-        headers: {
-          'User-Agent': UA,
-          Referer: 'https://music.163.com/',
-          Cookie: `MUSIC_U=${cookie}`,
-        },
-        signal: AbortSignal.timeout(timeoutMs),
-      });
-      const j = await r.json();
-      const d = (j && j.data && j.data[0]) || null;
-      if (j && j.code === 200 && d && str(d.url)) {
-        /* 0.2.50：API 返回的主机节点可能 403（m704/m804 实测），直接换成可用节点。
-           `d.size` 已经是完整文件大小（实测和 m701 返回的 Content-Range 一致），
-           不再对原链接做 HEAD，避免白等约 80ms。 */
-        const rawUrl = str(d.url);
-        const url = neteaseFastCdnUrl(rawUrl, Number(d.br) || 0);
-        return {
-          ok: true,
-          url,
-          rawUrl,
-          bytes: Number(d.size) || 0,
-          bitrate: Number(d.br) || 0,
-          level: str(d.level) || params.level,
-          tier: params.tier,
-          via: 'member',
-        };
-      }
-
-      /* 0.2.49：保存的 MUSIC_U 失效 → 丢掉 session，重新从本地 Cookies 解一次，再试一遍。
-         只重试一次，避免接口一直 -110 时递归。 */
-      const authFail = j && (j.code === -110 || j.code === -460 || j.code === 301);
-      if (authFail && !opts.retried) {
-        const fresh = await refreshNeteaseCookie(cfg);
-        if (fresh.ok && fresh.cookie) {
-          return neteaseUrl(cfg, id, timeoutMs, { ...opts, retried: true });
+    /* 0.2.83（用户口径）：能显示出时长 = 这一版以前在这家放过；现在放不了多半是掉档就没会员了。
+       所以从配置档开始一级一级往下试（sq → 320 → 128），全试完才落到匿名 outer。 */
+    const tiers = tierLadder(['sq', '320', '128'], opts.tier || neteaseTierOf(cfg));
+    let authRetried = false;
+    for (const tierId of tiers) {
+      const params = neteaseTierParams(tierId);
+      try {
+        const q = `ids=${encodeURIComponent(JSON.stringify([id]))}`
+          + `&level=${encodeURIComponent(params.level)}`
+          + `&encodeType=${encodeURIComponent(params.encodeType)}`;
+        const r = await fetch(`https://music.163.com/api/song/enhance/player/url/v1?${q}`, {
+          headers: {
+            'User-Agent': UA,
+            Referer: 'https://music.163.com/',
+            Cookie: `MUSIC_U=${cookie}`,
+          },
+          signal: AbortSignal.timeout(timeoutMs),
+        });
+        const j = await r.json();
+        const d = (j && j.data && j.data[0]) || null;
+        if (j && j.code === 200 && d && str(d.url)) {
+          /* 0.2.50：API 返回的主机节点可能 403（m704/m804 实测），直接换成可用节点。
+             `d.size` 已经是完整文件大小（实测和 m701 返回的 Content-Range 一致），
+             不再对原链接做 HEAD，避免白等约 80ms。 */
+          const rawUrl = str(d.url);
+          const url = neteaseFastCdnUrl(rawUrl, Number(d.br) || 0);
+          return {
+            ok: true,
+            url,
+            rawUrl,
+            bytes: Number(d.size) || 0,
+            bitrate: Number(d.br) || 0,
+            level: str(d.level) || params.level,
+            tier: params.tier,
+            via: 'member',
+          };
         }
-        memberError = '保存的 MUSIC_U 已失效，自动重读本地 Cookies 也没拿到新的';
-      } else {
-        memberError = j && j.code === -110
+
+        /* 0.2.49：保存的 MUSIC_U 失效 → 丢掉 session，重新从本地 Cookies 解一次，再试一遍。
+           只重试一次，避免接口一直 -110 时递归。 */
+        const authFail = j && (j.code === -110 || j.code === -460 || j.code === 301);
+        if (authFail && !opts.retried && !authRetried) {
+          authRetried = true;
+          const fresh = await refreshNeteaseCookie(cfg);
+          if (fresh.ok && fresh.cookie) {
+            return neteaseUrl(cfg, id, timeoutMs, { ...opts, retried: true });
+          }
+          memberError = '保存的 MUSIC_U 已失效，自动重读本地 Cookies 也没拿到新的';
+          break;
+        }
+        memberError = authFail && j.code === -110
           ? '本地 MUSIC_U 已失效（-110）'
-          : `会员接口没给直链（code=${str(j && j.code) || '空'}）`;
+          : `会员接口没给直链（code=${str(j && j.code) || '空'}，试到 ${params.tier}）`;
+      } catch (e) {
+        memberError = `会员接口请求失败：${String((e && e.message) || e)}`;
       }
-    } catch (e) {
-      memberError = `会员接口请求失败：${String((e && e.message) || e)}`;
     }
   } else if (!memberError) {
     memberError = '没有本地网易云 MUSIC_U';
@@ -463,7 +486,8 @@ export async function kugouMeta(cfg, s = {}, timeoutMs = 6000) {
  * 返回 { ok, url, bitrate, hash, albumId, via, pick, error }
  */
 export async function kugouUrl(cfg, s = {}, timeoutMs = 10000, opts = {}) {
-  const tier = opts.tier === false ? '' : str((cfg && cfg.kugouTier) || '');
+  /* 0.2.83：允许调用方显式指定这一趟要哪一档（降档链要用），`tier: false` 仍表示「客户端自己定」 */
+  const tier = opts.tier === false ? '' : str(opts.tier || (cfg && cfg.kugouTier) || '');
   let hash = hashByTier(s, tier || '320');
   let albumId = str(s.albumId);
   let name = str(s.name || s.title);

@@ -598,9 +598,15 @@
 }
 .np-rc-again:hover { border-color: rgba(107, 114, 128, 0.7); color: var(--ink, #111827); }
 .np-rc-again:disabled { opacity: 0.55; cursor: default; }
-/* 0.17.43（B6）：命令发出去、还没回来 → 按钮变黑，一眼看出"在办、别催" */
+/* 0.17.43（B6）：命令发出去、还没回来 → 按钮置灰，一眼看出"在办、别催"
+   0.2.100（用户口径）：改成灰底灰字（原来是一键变黑，看着像还能点） */
 .np-rc-again.np-rc-busy {
-  background: #111; border-color: #111; color: #fff; opacity: 1;
+  background: #f3f4f6;
+  border-color: rgba(107, 114, 128, 0.22);
+  color: #9ca3af;
+  opacity: 1;
+  cursor: default;
+  box-shadow: none;
 }
 
 /* ---- 接力点歌：她递过来的下一首（播放中也会出现） ---- */
@@ -915,24 +921,31 @@
 .np-qw-live-r1 { font-size: 13px; font-weight: 600; color: var(--ink, #1b1e24); }
 .np-qw-live-r2, .np-qw-live-r3 { margin-top: 3px; font-size: 12px; color: #6b7280; }
 
-/* 0.2.28：听歌榜按「歌名 / 歌手 / 网易云 / 酷狗 / 总时长 / 听歌次数」排。
-   歌名和歌手之间的空白收窄；网易云、酷狗两列是歌曲本身时长，总时长还是累计听歌时间。 */
+/* 0.2.28：听歌榜按「歌名 / 歌手 / 各家客户端 / 听歌次数」排。
+   网易云、酷狗、QQ 这几列是歌曲本身时长，不是累计听歌时间。
+   0.2.71（用户口径）：去掉「总时长」列，字号整体小一号（表头 11px / 单元格 12px），
+   为以后再加播放器列留位置。 */
 .np-rank-listen table.data {
   table-layout: fixed;
   width: 100%;
+  font-size: 12px;
+}
+.np-rank-listen table.data th {
+  font-size: 11px;
 }
 .np-rank-listen table.data th,
 .np-rank-listen table.data td {
-  padding-left: 7px;
-  padding-right: 7px;
+  padding-left: 6px;
+  padding-right: 6px;
 }
+/* 0.2.71：七列刚好 100%（4/18/20/14/14/14/16）。 */
 .np-rank-listen table.data th:nth-child(1) { width: 4%; text-align: center; }
-.np-rank-listen table.data th:nth-child(2) { width: 19%; }
-.np-rank-listen table.data th:nth-child(3) { width: 21%; }
+.np-rank-listen table.data th:nth-child(2) { width: 18%; }
+.np-rank-listen table.data th:nth-child(3) { width: 20%; }
 .np-rank-listen table.data th:nth-child(4),
-.np-rank-listen table.data th:nth-child(5) { width: 14%; text-align: right; }
-.np-rank-listen table.data th:nth-child(6) { width: 18%; text-align: right; }
-.np-rank-listen table.data th:nth-child(7) { width: 10%; text-align: right; }
+.np-rank-listen table.data th:nth-child(5),
+.np-rank-listen table.data th:nth-child(6) { width: 14%; text-align: right; }
+.np-rank-listen table.data th:nth-child(7) { width: 16%; text-align: right; }
 .np-rank-listen table.data td:nth-child(1) { text-align: center; }
 .np-rank-listen table.data td:nth-child(2),
 .np-rank-listen table.data td:nth-child(3) {
@@ -1004,21 +1017,6 @@
 .np-netease-login-title { margin: 0 0 4px; font-size: 13px; font-weight: 600; }
 .np-netease-login-text { margin: 0 0 8px; font-size: 12px; line-height: 1.6; }
 .np-netease-login-acts { display: flex; gap: 8px; flex-wrap: wrap; }
-.np-kg-search { display: flex; gap: 8px; }
-.np-kg-search > *:first-child { flex: 1; min-width: 0; }
-.np-kg-results { margin: 6px 0 0; }
-/* 0.1.50：酷狗搜索结果整行可点，点了直接播 */
-.np-kg-hit {
-  padding: 4px 6px;
-  border-bottom: 1px solid rgba(255,255,255,.06);
-  cursor: pointer;
-  border-radius: 5px;
-  transition: background .12s ease;
-}
-.np-kg-hit:hover { background: rgba(255,255,255,.06); }
-.np-kg-hit:focus-visible { outline: 1px solid rgba(255,255,255,.45); outline-offset: 1px; }
-.np-kg-hit-main { font-size: 12px; line-height: 1.5; }
-.np-kg-hit-sub { font-size: 11px; color: #8a8f98; }
 
 /* ---------------- 0.1.36：播放器卡 + 变灰 ----------------
  * 「模型」页最上面多了「播放器」卡（四选一）。选定后跟它无关的卡整块变灰：
@@ -1094,3 +1092,148 @@
   background: color-mix(in srgb, #b91c1c 10%, transparent);
   color: #b91c1c;
 }
+
+/* ---- 音乐搜索（0.2.87，用户口径）：一次搜三家，三栏并列 ---------------------
+   每栏一次拿 20 条、首屏 5 条，「再加载 5 条」先在本地翻，翻完了才再发请求。
+   行高 52px 两行制（歌名 / 歌手·时长），不显示专辑名；相关度最低那档淡化但仍可点。 */
+.np-sr { display: flex; flex-direction: column; gap: 10px; }
+.np-sr-head { display: flex; gap: 8px; align-items: center; }
+.np-sr-in {
+  flex: 1 1 auto;
+  min-width: 0;
+  font: inherit;
+  font-size: 13.5px;
+  padding: 9px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--line, #e5e7eb);
+  background: transparent;
+  color: var(--ink, #111827);
+}
+.np-sr-in:focus { outline: none; border-color: var(--accent, #f97316); }
+.np-sr-go {
+  flex: 0 0 auto;
+  font: inherit;
+  font-size: 13px;
+  line-height: 1;
+  padding: 9px 16px;
+  border-radius: 8px;
+  border: 1px solid var(--accent, #f97316);
+  background: var(--accent, #f97316);
+  color: #fff;
+  cursor: pointer;
+}
+.np-sr-go:hover { filter: brightness(1.06); }
+
+.np-sr-hist { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.np-sr-hist[hidden] { display: none; }
+.np-sr-chip {
+  font: inherit;
+  font-size: 11.5px;
+  line-height: 1;
+  padding: 5px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--line, #e5e7eb);
+  background: transparent;
+  color: var(--ink-dim, #6b7280);
+  cursor: pointer;
+  max-width: 12em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.np-sr-chip:hover { border-color: var(--accent, #f97316); color: var(--accent, #f97316); }
+.np-sr-chip-x { margin-left: auto; border-style: dashed; }
+
+.np-sr-cols { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; align-items: start; }
+.np-sr-col {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  padding: 8px;
+  border: 1px solid var(--line, #e5e7eb);
+  border-radius: 10px;
+}
+.np-sr-colhead {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 6px;
+  padding: 2px 2px 6px;
+  border-bottom: 1px solid var(--line, #e5e7eb);
+}
+.np-sr-ctitle { font-size: 12.5px; font-weight: 600; color: var(--ink, #111827); }
+.np-sr-count { font-size: 11px; color: var(--ink-dim, #6b7280); white-space: nowrap; }
+.np-sr-list { display: flex; flex-direction: column; gap: 2px; }
+
+.np-sr-row {
+  height: 52px;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
+  padding: 0 6px;
+  border-radius: 7px;
+  cursor: pointer;
+}
+.np-sr-row:hover { background: rgba(107, 114, 128, 0.10); }
+.np-sr-row.np-busy { opacity: 0.6; }
+.np-sr-t { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 13px; color: var(--ink, #111827); }
+.np-sr-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.np-sr-badge {
+  flex: 0 0 auto;
+  font-size: 9.5px;
+  line-height: 1;
+  padding: 2px 4px;
+  border-radius: 4px;
+  border: 1px solid color-mix(in srgb, var(--accent, #f97316) 55%, transparent);
+  color: var(--accent, #f97316);
+}
+.np-sr-reltag { flex: 0 0 auto; font-size: 10px; color: var(--ink-dim, #9ca3af); }
+.np-sr-s {
+  font-size: 11.5px;
+  color: var(--ink-dim, #6b7280);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.np-sr-dur { color: var(--ink-dim, #9ca3af); }
+.np-sr-low { opacity: 0.5; }
+.np-sr-low:hover { opacity: 0.85; }
+.np-sr-hint { padding: 4px 6px 2px; font-size: 10.5px; color: var(--ink-dim, #9ca3af); }
+.np-sr-empty { padding: 14px 8px; text-align: center; font-size: 12px; color: var(--ink-dim, #6b7280); }
+.np-sr-more {
+  margin-top: 4px;
+  width: 100%;
+  font: inherit;
+  font-size: 11.5px;
+  line-height: 1;
+  padding: 6px 0;
+  border-radius: 7px;
+  border: 1px dashed var(--line, #e5e7eb);
+  background: transparent;
+  color: var(--ink-dim, #6b7280);
+  cursor: pointer;
+}
+.np-sr-more:hover { border-color: var(--accent, #f97316); color: var(--accent, #f97316); }
+.np-sr-more[hidden] { display: none; }
+.np-sr-skel { height: 52px; border-radius: 7px; background: rgba(107, 114, 128, 0.08); animation: np-sr-pulse 1.2s ease-in-out infinite; }
+@keyframes np-sr-pulse { 0%, 100% { opacity: 0.55; } 50% { opacity: 1; } }
+.np-sr-note { font-size: 11.5px; color: var(--ink-dim, #6b7280); }
+.np-sr-note:empty { display: none; }
+
+/* 面板窄的时候三栏挤成一列，别把歌名压成三个点。 */
+@media (max-width: 620px) {
+  .np-sr-cols { grid-template-columns: minmax(0, 1fr); }
+}
+.np-sr-chor {
+  flex: 0 0 auto;
+  font-size: 9.5px;
+  line-height: 1;
+  padding: 2px 4px;
+  border-radius: 4px;
+  border: 1px solid var(--line, #e5e7eb);
+  color: var(--ink-dim, #6b7280);
+}
+.np-sr-tip { margin: 0; font-size: 11.5px; line-height: 1.5; color: var(--ink-dim, #9ca3af); }

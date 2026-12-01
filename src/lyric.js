@@ -12,6 +12,8 @@ import { cachePath, songKey, readJson, writeJson } from './store.js';
 import { runProc, payloadOf, parseLastJson, logParseFail, msgOf } from './proc.js';
 // 0.1.48：卡②/③ 歌词跟当前播放器音源走；酷狗只走酷狗，不回退网易云。
 import { readKgLyric } from './kugoulyric.js';
+// 0.2.71：QQ 同理 —— QQ 的歌只走 QQ 歌词（songmid 由 MPV 队列或搜索给）。
+import { readQQLyric } from './qqlyric.js';
 import { playerNeeds } from './playerpanel.js';
 import { current as mpvCurrent } from './mpvio.js';
 
@@ -49,12 +51,25 @@ export function peekLyric(title, artist, source = 'netease') {
  * `wantTimed`：卡② 要引用「播放到 60 秒时正在唱的那一句」，必须带时间轴。
  * 早先的缓存只有正文（cache 里 29452 字节那批），拿来定位不了，所以这种老记录要重取一次。
  */
-export async function readLyric({ title, artist, cdpPort, wantTimed = false, source = '', cfg = null, hash = '' } = {}) {
+export async function readLyric({ title, artist, cdpPort, wantTimed = false, source = '', cfg = null, hash = '', songmid = '' } = {}) {
   const needs = cfg ? playerNeeds(cfg) : null;
-  const src = String(source || (needs && needs.source) || 'netease');
+  let src = String(source || (needs && needs.source) || 'netease');
+  /* 0.2.71：MPV 一条队列里能混三家的歌，歌词得跟**正在放的这一首**走。
+     调用方没显式指定 source 时，先看 mpvio 落盘的那一格。 */
+  if (!source && needs && needs.backend === 'mpv') {
+    const curSrc = String(((mpvCurrent() || {}).source) || '').trim().toLowerCase();
+    if (curSrc === 'qq' || curSrc === 'kugou' || curSrc === 'netease') src = curSrc;
+  }
   const kgHash = strHash(hash) || (
     src === 'kugou' && needs && needs.backend === 'mpv'
       ? strHash(mpvCurrent() && mpvCurrent().hash)
+      : ''
+  );
+  /* 0.2.71：QQ 取词要 songmid。优先用调用方给的，其次 MPV 队列里那一格
+     （mpvio 的 listEntry 已经把 songmid 透传下来了），都没有就让搜索兜底。 */
+  const qqMid = String(songmid || '').trim() || (
+    src === 'qq' && needs && needs.backend === 'mpv'
+      ? String((mpvCurrent() || {}).songmid || '')
       : ''
   );
 
@@ -72,6 +87,18 @@ export async function readLyric({ title, artist, cdpPort, wantTimed = false, sou
       writeCache(c);
     }
     return kg || { ok: false, error: '酷狗歌词没返回' };
+  }
+
+  /* 0.2.71：QQ 音源走 QQ 歌词 —— 匿名接口，songmid 直接取，不拿网易云兜底
+     （同名另一首的歌词贴过来比没有更糟）。 */
+  if (src === 'qq') {
+    const qq = await readQQLyric({ title, artist, songmid: qqMid });
+    if (qq && qq.ok && qq.text) {
+      const c = readCache();
+      c[key(title, artist, src)] = { at: Date.now(), data: qq };
+      writeCache(c);
+    }
+    return qq || { ok: false, error: 'QQ 音乐歌词没返回' };
   }
 
   // 外壳（18 秒 / NCM_CDP_PORT / 末行 JSON / 失败留现场）在 proc.js 的 `netease.lyric`

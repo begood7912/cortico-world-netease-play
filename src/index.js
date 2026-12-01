@@ -1,7 +1,7 @@
 /**
  * 包入口：宿主取 default 导出的 WorldDefinition（cortico world api 6）。
  */
-import { LEDGER_DECL, PLAY_DECL, PLAYER_CTL_DECL, QUIET_DECL, RECO_DECL, SOURCE_DECL } from './tools.js';
+import { LEDGER_DECL, PLAY_DECL, PLAYER_CTL_DECL, QUIET_DECL, RECO_DECL, SEARCH_DECL, SOURCE_DECL } from './tools.js';
 import { OPTIONS_KIND, options } from './playlists.js';
 import { modelNames, cloudModelNames, cloudCacheState, refreshCloudLazy, cloudHintState, EMBED_KIND, CHAT_KIND, MODEL_SOURCE_KIND, CLOUD_MODEL_KIND, VRAM_MODE_KIND } from './ollama.js';
 import { NeteasePlayWorld } from './world.js';
@@ -118,6 +118,11 @@ export default {
       toDescribe(SOURCE_DECL, {
         zh: '换播放器（网易云/酷狗 × 客户端/MPV）；不给 target 只报现状与可选项。切源后要接着听需再点一遍歌。',
         en: 'Switch player (NetEase/Kugou x client/MPV); without target it only reports the current one and the options.',
+      }),
+      /* 0.2.91：AI 侧「搜一下」—— 只搜不点，结果在他面板上弹选择框。 */
+      toDescribe(SEARCH_DECL, {
+        zh: '搜歌：三源各取前三条并在他面板上弹选择框，他点哪条就放哪条；不点歌、不记次数。',
+        en: 'Search: top three from each source, shown as a picker; he clicks one to play it.',
       }),
     ],
     // 0.17.58：补齐 events —— 宿主的 describe-export 会展开 `def.describe.events`，

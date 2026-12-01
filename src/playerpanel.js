@@ -18,6 +18,9 @@
  */
 import { chartOptions, MAX_CHARTS, parseChartIds, chartNames, joinChartIds } from './charts.js';
 import { kugouChartOptions, kugouParseIds, kugouChartNames, kugouJoinIds, KUGOUS_MAX } from './kugoucharts.js';
+import { qqChartOptions, qqParseIds, qqChartNames, qqJoinIds, QQ_MAX } from './qqcharts.js';
+import { QQ_TIERS, qqTierOf } from './qqpanel.js';
+import { qqExe } from './qqclient.js';
 import { existsSync } from 'node:fs';
 import { kugouToken } from './kugoupanel.js';
 import { NETEASE_TIERS, neteaseTierOf } from './neteasepanel.js';
@@ -70,6 +73,17 @@ export const PLAYERS = [  {
     descEn: 'Play in the Kugou client. Pointing a song pops its window.',
   },
   {
+    id: 'qq-client',
+    label: 'QQ 音乐',
+    labelEn: 'QQ Music client',
+    source: 'qq',
+    backend: 'client',
+    /* 0.2.79：实测结论写在这里，别让人以为漏了 CDP —— QQ 客户端没有可用调试端口，
+       但命令行能把「播歌/暂停/上下首/跳进度」全做掉，且不抢焦点（~0.9 秒一条）。 */
+    desc: '用 QQ 音乐播。点歌走它自己的命令行（/playbysongid），不弹窗、不抢焦点，一条约 0.9 秒；状态读系统媒体会话，音量走混音器。',
+    descEn: 'Play in the QQ Music client via its command line (no window, no focus steal); state from SMTC, volume from the audio mixer.',
+  },
+  {
     id: 'mpv-netease',
     label: 'MPV · 网易云',
     labelEn: 'MPV · NetEase',
@@ -86,6 +100,15 @@ export const PLAYERS = [  {
     backend: 'mpv',
     desc: '从酷狗取直链，交给 MPV 在后台放。零窗口、零抢焦点，音质有 320k / 无损；取链要账号凭证。',
     descEn: 'Fetch the Kugou direct link and play it in a headless MPV.',
+  },
+  {
+    id: 'mpv-qq',
+    label: 'MPV · QQ 音乐',
+    labelEn: 'MPV · QQ Music',
+    source: 'qq',
+    backend: 'mpv',
+    desc: '从 QQ 音乐取直链，交给 MPV 在后台放。零窗口、零抢焦点；会员期能取 320k / 无损，非会员只有 128k 整首或 60 秒试听。',
+    descEn: 'Fetch the QQ Music direct link and play it in a headless MPV.',
   },
 ];
 
@@ -114,26 +137,31 @@ export function playerNeeds(cfg) {
     backend: m.backend,
     needsKugou: m.source === 'kugou',
     needsNetease: m.source === 'netease',
+    needsQq: m.source === 'qq',
     needsMpv: m.backend === 'mpv',
     needsNeteaseClient: m.backend === 'client' && m.source === 'netease',
     needsKugouClient: m.backend === 'client' && m.source === 'kugou',
+    needsQqClient: m.backend === 'client' && m.source === 'qq',
   };
 }
 
-/** 两个榜键：网易云那套 / 酷狗那套，各存一份，互不覆盖。 */
-export const CHART_KEYS = { netease: 'chainCharts', kugou: 'chainChartsKg' };
+/** 三个榜键：网易云那套 / 酷狗那套 / QQ 那套，各存一份，互不覆盖。 */
+export const CHART_KEYS = { netease: 'chainCharts', kugou: 'chainChartsKg', qq: 'chainChartsQq' };
 
 /** 当前音源用的那个榜键。 */
 export function chartKeyFor(cfg) {
-  return playerNeeds(cfg).source === 'kugou' ? CHART_KEYS.kugou : CHART_KEYS.netease;
+  const src = playerNeeds(cfg).source;
+  if (src === 'kugou') return CHART_KEYS.kugou;
+  if (src === 'qq') return CHART_KEYS.qq;
+  return CHART_KEYS.netease;
 }
 
 /** 当前音源勾了哪几个榜（已经归整过、一定非空）。 */
 export function chartIdsFor(cfg) {
-  const needs = playerNeeds(cfg);
-  return needs.source === 'kugou'
-    ? kugouParseIds(cfg && cfg.chainChartsKg)
-    : parseChartIds(cfg && cfg.chainCharts);
+  const src = playerNeeds(cfg).source;
+  if (src === 'kugou') return kugouParseIds(cfg && cfg.chainChartsKg);
+  if (src === 'qq') return qqParseIds(cfg && cfg.chainChartsQq);
+  return parseChartIds(cfg && cfg.chainCharts);
 }
 
 /** 当前音源的榜单目录（分组 + 每条的名字 + 已勾）。 */
@@ -151,6 +179,19 @@ export function chartCatalogFor(cfg) {
       names: kugouChartNames(ids),
       joined: kugouJoinIds(ids),
       defaults: ['8888', '6666'],
+    };
+  }
+  if (needs.source === 'qq') {
+    return {
+      source: 'qq',
+      key: CHART_KEYS.qq,
+      title: 'QQ 音乐榜',
+      max: QQ_MAX,
+      groups: qqChartOptions(),
+      ids,
+      names: qqChartNames(ids),
+      joined: qqJoinIds(ids),
+      defaults: ['26', '62'],
     };
   }
   return {
@@ -175,6 +216,12 @@ export function playerCaps(cfg) {
   if (needs.source === 'kugou') {
     // 酷狗客户端：SMTC 能播/停/上下首；音量走混音器；拿不到进度、不能拖
     return { playpause: true, next: true, prev: true, volume: true, mute: true, seek: false, progress: false, list: false, mode: false };
+  }
+  if (needs.id === 'qq-client') {
+    /* 0.2.79（实测）：QQ 客户端 SMTC 有在走的进度（播放中 pos/end 都对），
+       /seekto 能跳；上下首/暂停走 /playcontrol；音量走混音器。
+       客户端没有插件自己的队列，列表与播放模式仍然置灰。 */
+    return { playpause: true, next: true, prev: true, volume: true, mute: true, seek: true, progress: true, list: false, mode: false };
   }
   // 网易云客户端：ncm.py 全套命令，但进度条是客户端自己画的，面板这边不显示；
   // 客户端没有插件自己的 MPV 队列，播放列表/播放模式都置灰不可点。
@@ -203,11 +250,14 @@ export function playerSnapshot(cfg) {
     })),
     charts: cat,
     /* #38：音质三档，只在 MPV 后端露出来（客户端那条不处理音质，不是灰掉是根本不显示）；
-       0.2.48：MPV·网易云 也按同一套档位，各自存 neteaseTier / kugouTier。 */
+       0.2.48：MPV·网易云 也按同一套档位，各自存 neteaseTier / kugouTier。
+       0.2.69：MPV·QQ 用它自己的四档（320 / 128 / 无损 / APE），存 qqTier。 */
     tier: needs.source === 'kugou'
       ? (TIERS.some((t) => t.id === c.kugouTier) ? c.kugouTier : '320')
-      : neteaseTierOf(c),
-    tiers: TIERS.map((t) => ({ ...t })),
+      : needs.source === 'qq' ? qqTierOf(c) : neteaseTierOf(c),
+    tiers: needs.source === 'qq'
+      ? QQ_TIERS.map((t) => ({ id: t.value, label: t.label, labelEn: t.label }))
+      : TIERS.map((t) => ({ ...t })),
     /* 0.2.20：MPV 播放列表保留策略；面板只在 MPV 后端显示这一行。 */
     list: {
       mode: listModeOf(c),
@@ -236,6 +286,9 @@ export function playerSnapshot(cfg) {
     ready: {
       kugouToken: Boolean(kugouToken(c)),
       mpv: existsSync(MPV_DEFAULT_HOME) ? existsSync(`${MPV_DEFAULT_HOME}\\mpv.exe`) : false,
+      /* 0.2.80：QQ 客户端档要能提前知道「这台机器上装没装、路径对不对」，
+         免得切过去点歌才发现。这里只查 exe 在不在，不管有没有在跑/登录（那两样点歌时才验）。 */
+      qqClient: Boolean(qqExe(c)),
     },
   };
 }
@@ -264,10 +317,11 @@ export function playerSet(ctx, cfg, a) {
   }
   const tier = str(a && a.tier);
   if (tier) {
-    if (!TIERS.some((t) => t.id === tier)) return { ...playerSnapshot(cfg), ok: false, error: `不认识的音质档：${tier}` };
     const needs = playerNeeds(cfg);
+    const list = needs.source === 'qq' ? QQ_TIERS.map((t) => t.value) : TIERS.map((t) => t.id);
+    if (!list.includes(tier)) return { ...playerSnapshot(cfg), ok: false, error: `不认识的音质档：${tier}` };
     if (needs.backend !== 'mpv') return { ...playerSnapshot(cfg), ok: false, error: '只有 MPV 后端才有音质档' };
-    const key = needs.source === 'kugou' ? 'kugouTier' : 'neteaseTier';
+    const key = needs.source === 'kugou' ? 'kugouTier' : needs.source === 'qq' ? 'qqTier' : 'neteaseTier';
     persist(ctx, cfg, { [key]: tier });
     return { ok: true, saved: true, ...playerSnapshot(cfg) };
   }
@@ -294,7 +348,7 @@ export function playerSetCharts(ctx, cfg, a) {
   const needs = playerNeeds(cfg);
   const raw = a && a.ids;
   const list = Array.isArray(raw) ? raw : String(raw == null ? '' : raw).split(/[,，、\s]+/);
-  const max = needs.source === 'kugou' ? KUGOUS_MAX : MAX_CHARTS;
+  const max = needs.source === 'kugou' ? KUGOUS_MAX : needs.source === 'qq' ? QQ_MAX : MAX_CHARTS;
   const picked = [];
   for (const one of list) {
     const id = str(one);
@@ -304,7 +358,9 @@ export function playerSetCharts(ctx, cfg, a) {
   }
   const patch = needs.source === 'kugou'
     ? { [CHART_KEYS.kugou]: kugouJoinIds(picked.join(',')) }
-    : { [CHART_KEYS.netease]: joinChartIds(picked.join(',')) };
+    : needs.source === 'qq'
+      ? { [CHART_KEYS.qq]: qqJoinIds(picked.join(',')) }
+      : { [CHART_KEYS.netease]: joinChartIds(picked.join(',')) };
   persist(ctx, cfg, patch);
   return { ok: true, saved: true, ...playerSnapshot(cfg) };
 }

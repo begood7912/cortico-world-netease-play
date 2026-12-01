@@ -16,7 +16,7 @@
  */
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, statSync, rmSync, copyFileSync, readdirSync } from 'node:fs';
+import { existsSync, statSync, rmSync, copyFileSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DATA_DIR, ensureDir } from './store.js';
 
@@ -185,11 +185,134 @@ export function kugouSnapshot(cfg) {
     profile: KUGOU_PROFILE,
     browser: findBrowser(),
     mpv: Boolean(existsSync('D:\\Dev\\mpvx\\mpv.exe')),
+    /* 0.2.70：会员到期日（缓存里那份；没缓存就先空着，卡片上会写「点一下查」）。 */
+    vip: has ? kugouVipCached(kugouUserid(c)) : null,
+    vipReady: Boolean(str(c.kugouPwd)),
   };
 }
 
-/** 拼酷狗签名：参数按键名升序、`k=v` 直接空串连接，再前后各加一次密钥。 */
-export function kugouSign(params) {
+/* ------------------------------------------------------------------ */
+/* 会员有效期（0.2.70）                                                */
+/*                                                                     */
+/* 酷狗 VIP 官网登录后右上角就写着「【会员到期日】2026-12-01」，那行字是    */
+/* 这个接口给的：                                                       */
+/*   GET https://vip.kugou.com/recharge/roleinfo                       */
+/*   Cookie: kg_mid=..; kg_dfid=..; KuGoo=KugooID=<userid>&KugooPwd=<..> */
+/* 注意鉴权靠 **KugooPwd**（登录时下发的 32 位大写十六进制），不是        */
+/* songinfo 那个 token —— 实测把 KugooPwd 换掉直接 errno=105。           */
+/* 所以取 token 的时候顺手把这串 cookie 一起读回来存进配置。               */
+/* 回来的字段：vipEndTime '2026-12-01'（VIP 到期日）、                    */
+/* rawVipEndTime '2026-12-01 23:59:49'（当天最后一秒）、                  */
+/* musicEndTime（音乐包到期日）、vipRemains / isExpiredMember。            */
+/* ------------------------------------------------------------------ */
+
+const KG_VIP_FILE = join(DATA_DIR, 'kugou-vip.json');
+const KG_VIP_TTL_MS = 30 * 60 * 1000;
+
+function readKgVipCache() {
+  try { return JSON.parse(readFileSync(KG_VIP_FILE, 'utf8')); } catch { return null; }
+}
+
+/** 面板第一屏用：只读本地缓存，不发请求。 */
+export function kugouVipCached(userid) {
+  const c = readKgVipCache();
+  if (!c || !c.ok) return null;
+  if (userid && String(c.userid) !== String(userid)) return null;
+  return c;
+}
+
+export function kugouVipCookie(cfg) {
+  const c = cfg || {};
+  const userid = kugouUserid(c);
+  const pwd = str(c.kugouPwd);
+  if (!userid || !pwd) return '';
+  const parts = [];
+  if (str(c.kugouMid)) parts.push(`kg_mid=${str(c.kugouMid)}`);
+  if (str(c.kugouDfid)) parts.push(`kg_dfid=${str(c.kugouDfid)}`);
+  parts.push(`KuGoo=KugooID=${userid}&KugooPwd=${pwd}`);
+  return parts.join('; ');
+}
+
+/** 配置里没 KugooPwd 时，去 9223 那个登录窗口现读一次（窗口开着才有效，关着就当没有）。 */
+async function harvestKugouPwd() {
+  if (!(await debugUp(KUGOU_DEBUG_PORT))) return '';
+  const targets = await listTargets(KUGOU_DEBUG_PORT);
+  const page = (targets || []).find((t) => t && t.webSocketDebuggerUrl && /kugou\.com/.test(String(t.url || '')));
+  if (!page) return '';
+  const r = await evalInPage(page.webSocketDebuggerUrl, 'document.cookie', 4000);
+  const m = (r && r.ok) ? /KugooPwd=([0-9A-Fa-f]{32})/.exec(String(r.value || '')) : null;
+  return m ? m[1].toUpperCase() : '';
+}
+
+/**
+ * 查酷狗会员到期日。
+ * 返回 { ok, userid, endDate:'2026-12-01', endAt:'2026-12-01 23:59:49', musicEndDate, expired, role, at }
+ */
+export async function kugouVipInfo(cfg, opts = {}) {
+  const c = cfg || {};
+  const userid = kugouUserid(c);
+  if (!userid) return { ok: false, error: '还没取到酷狗 ID（先在卡片里点「登录并获取 ID」）' };
+  /* 0.2.70：配置里没凭据就去登录窗口现读一次，省得为了看个到期日再点一遍按钮；
+     读到了顺手存进配置（下次窗口关着也能查）。 */
+  if (!str(c.kugouPwd)) {
+    const got = await harvestKugouPwd();
+    if (got) {
+      persist(opts.ctx, c, { kugouPwd: got });
+      c.kugouPwd = got;
+    }
+  }
+  const cookie = kugouVipCookie(c);
+  if (!cookie) return { ok: false, error: '没有酷狗会员查询用的登录凭据 —— 再点一次「登录并获取 ID」就会补上' };
+
+  const hit = readKgVipCache();
+  if (!opts.force && hit && hit.ok && String(hit.userid) === String(userid)
+    && Date.now() - (Number(hit.at) || 0) < KG_VIP_TTL_MS) {
+    return hit;
+  }
+
+  let j = null;
+  try {
+    const r = await fetch(`https://vip.kugou.com/recharge/roleinfo?n=${Math.random()}`, {
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36',
+        Referer: 'https://vip.kugou.com/',
+        Cookie: cookie,
+      },
+      signal: AbortSignal.timeout(10000),
+    });
+    j = await r.json();
+  } catch (e) {
+    return { ok: false, error: `查会员信息失败：${String((e && e.message) || e)}` };
+  }
+  if (!j || Number(j.errno) !== 0) {
+    return {
+      ok: false,
+      error: `会员接口拒绝了（errno=${(j && j.errno) || '?'}）—— 浏览器里重新登录一次再取 ID`,
+    };
+  }
+
+  const endDate = str(j.vipEndTime);
+  const rec = {
+    ok: true,
+    at: Date.now(),
+    userid,
+    endDate,
+    endAt: str(j.rawVipEndTime) || endDate,
+    musicEndDate: str(j.musicEndTime),
+    expired: Boolean(j.isExpiredMember) || (endDate ? endDate < new Date().toISOString().slice(0, 10) : true),
+    remains: Number(j.vipRemains) || 0,
+    role: Number(j.role) || 0,
+    userType: Number(j.user_type) || 0,
+    svipEndAt: str(j.su_vip_end_time),
+  };
+  try {
+    ensureDir(DATA_DIR);
+    writeFileSync(KG_VIP_FILE, JSON.stringify(rec), 'utf8');
+  } catch { /* 写不了不影响本次 */ }
+  return rec;
+}
+
+/** 拼酷狗签名：参数按键名升序、`k=v` 直接空串连接，再前后各加一次密钥。 */export function kugouSign(params) {
   const raw = Object.keys(params)
     .sort()
     .map((k) => `${k}=${params[k]}`)
@@ -531,6 +654,13 @@ export async function kugouFetchToken(ctx, cfg, opts = {}) {
     kugouDfid: auth.dfid || str(cfg && cfg.kugouDfid),
     kugouTokenAt: Date.now(),
   };
+  /* 0.2.70：会员到期日那个接口只认 KuGoo cookie 里的 KugooPwd（登录时下发的 32 位十六进制）。
+     取 token 是同一个浏览器窗口，顺手把这串读回来 —— 以后查会员到期就不用再开浏览器。 */
+  const cookieRead = await evalInPage(page.webSocketDebuggerUrl, 'document.cookie', 4000);
+  if (cookieRead && cookieRead.ok) {
+    const m = /KugooPwd=([0-9A-Fa-f]{32})/.exec(String(cookieRead.value || ''));
+    if (m) patch.kugouPwd = m[1].toUpperCase();
+  }
   // 先拿新 token 做一次验活；验活通过才写配置。
   // 之前是先存再验，30020 的坏 token 也会落盘，面板还显示成功。
   const trialCfg = { ...(cfg || {}), ...patch };
@@ -557,7 +687,7 @@ export async function kugouFetchToken(ctx, cfg, opts = {}) {
 
 /** 忘掉本地存的 token（浏览器 profile 里的登录态不动）。 */
 export function kugouClear(ctx, cfg) {
-  const patch = { kugouUserid: '', kugouToken: '', kugouMid: '', kugouDfid: '', kugouTokenAt: 0 };
+  const patch = { kugouUserid: '', kugouToken: '', kugouMid: '', kugouDfid: '', kugouPwd: '', kugouTokenAt: 0 };
   persist(ctx, cfg, patch);
   Object.assign(cfg || {}, patch);
   // 清掉登录态就把探针缓存一起清掉，别让卡片还挂着「登录失效/会员过期」的旧结论。
@@ -752,6 +882,9 @@ export async function kugouSearch(keyword, opts = {}) {
     mixSongId: String(x.MixSongID || ''),
     mvHash: String(x.MvHash || ''),
     fee: Number(x.PayType != null ? x.PayType : x.Fee) || 0,
+    /* 0.2.87：酷狗的付费标记是 PayType/Fee === 3（会员/付费），0 是免费。
+       以前只有网易云认 1/4、酷狗这一格谁都没管，搜索页的 VIP 标就永远不亮。 */
+    vip: Number(x.PayType != null ? x.PayType : x.Fee) === 3,
   }));
   return { ok: true, keyword: kw, page, total: Number(d.total) || 0, list };
 }

@@ -62,7 +62,7 @@ export function trackDurOf(kind, title, artist) {
 }
 
 /** 把缺的那几列补进 `durByClient`；已有的不动（流水里的更权威，带 at）。 */
-export function fillDurByClient(item, kinds = ['netease', 'kugou']) {
+export function fillDurByClient(item, kinds = ['netease', 'kugou', 'qq']) {
   if (!item || !item.title) return item;
   const have = item.durByClient || {};
   const out = { ...have };

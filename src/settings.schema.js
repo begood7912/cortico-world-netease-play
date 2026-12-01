@@ -71,6 +71,10 @@ export const SETTING_SCHEMA = Object.fromEntries([
   /* 0.1.37（用户口径）：酷狗那套榜单**另存一个键** —— 切音源时旧设置原样保留，
      只是当前不用它。默认 TOP500 + 飙升，跟酷狗目录里的默认一致。 */
   def('chainChartsKg', 'str', '8888,6666', { group: 'chain', affects: ['reco', 'chain'] }),
+  /* 0.2.69（用户口径）：QQ 音乐那套榜也**另存一个键**，默认热歌 + 飙升（topid 26 / 62）。 */
+  def('chainChartsQq', 'str', '26,62', { group: 'chain', affects: ['reco', 'chain'] }),
+  /* 0.2.69：MPV·QQ 的音质档（320 / 128 / flac / ape），单独一个键。 */
+  def('qqTier', 'str', '320', { group: 'chain', affects: ['chain', 'cards'] }),
   /* 0.1.36（用户口径）：播放器四选一 —— 歌从哪来（网易云/酷狗）× 谁来放（客户端/MPV）。
      实际写盘走「模型」页播放器卡的 playerSet（ctx.persist 不校验 schema），
      这里登记一份只是为了让 DEFAULTS 里也有它，别人 grep 得到。 */
@@ -98,6 +102,8 @@ export const SETTING_SCHEMA = Object.fromEntries([
      代码里会在运行期把 cdpPort 补回内存（world.js），所以老配置里留下的端口值不会生效。
      想恢复成可填，把 webui/panel.js 里那行 cdpPort 加回来即可。 */
   def('clientExe', 'str', '', { group: 'music', affects: ['account'] }),
+  /* 0.2.79：QQ 客户端安装目录常带版本号子目录（QQMusic2282.10.44.10），自动扫描兜不住时手填。 */
+  def('qqClientPath', 'str', '', { group: 'music', affects: ['account'] }),
 
   // 模型与语音（store）
   def('modelSource', 'str', 'local', { group: 'store', affects: ['cards', 'reco'] }),

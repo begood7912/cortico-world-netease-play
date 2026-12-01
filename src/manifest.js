@@ -43,7 +43,7 @@ export const ENDPOINTS = {
 export const MANIFEST = [
   // L1 接口层
   { id: 'index', layer: 'L1', status: 'current', kind: 'internal', entry: ['index.js', 'world.js', 'events.js'], affects: ['panel', 'settings', 'chain', 'cards', 'reco', 'account', 'voice'], note: '包入口与装配；events.js 是事件自描述的唯一真源（推送与 describe 共用）' },
-  { id: 'tools', layer: 'L1', status: 'current', kind: 'internal', entry: ['tools.js'], affects: ['chain', 'account'], note: '五个工具的声明与结果格式化' },
+  { id: 'tools', layer: 'L1', status: 'current', kind: 'internal', entry: ['tools.js'], affects: ['chain', 'account'], note: '七个工具的声明与结果格式化（0.2.91 加 netease_search）' },
   { id: 'panel', layer: 'L1', status: 'current', kind: 'internal', entry: ['panel.js'], affects: ['panel'], note: '面板四个页签的快照，只读' },
 
   // L2 业务层
@@ -56,8 +56,15 @@ export const MANIFEST = [
   // L3 服务层（对端全部在这一层，业务层不许直接连）
   { id: 'netease', layer: 'L3', status: 'current', kind: 'endpoint', endpoints: ['netease'], entry: ['client.js', 'playlists.js', 'recoPlaylist.js', 'recoClear.js', 'songid.js'], affects: ['account', 'reco'], note: '客户端在不在、歌单读写、每天清零、歌曲 id 解析（账本/流水/排名页统一按 id 记）' },
   { id: 'play', layer: 'L3', status: 'current', kind: 'endpoint', endpoints: ['netease'], entry: ['play.js', 'fastplay.js', 'recoPick.js'], affects: ['chain', 'account'], note: '快慢路径放歌、落哪张歌单' },
-  { id: 'player', layer: 'L3', status: 'current', kind: 'mixed', endpoints: ['netease', 'kugou', 'proc'], entry: ['playerpanel.js', 'playerctl.js', 'playerplay.js', 'mpvio.js', 'playlink.js', 'neteasepanel.js', 'kgqueue.js'], affects: ['panel', 'chain', 'account'], note: '播放器选择与控制、MPV 起播、酷狗/网易云取链、客户端排队' },
+  { id: 'player', layer: 'L3', status: 'current', kind: 'mixed', endpoints: ['netease', 'kugou', 'proc'], entry: ['playerpanel.js', 'playerctl.js', 'playerplay.js', 'mpvio.js', 'playlink.js', 'neteasepanel.js', 'kgqueue.js'], affects: ['panel', 'chain', 'account'], note: '播放器选择与控制、MPV 起播、酷狗/网易云取链、客户端排队；「这一家要哪几个键」统一问 playspec（L4）' },
   { id: 'kugou', layer: 'L3', status: 'current', kind: 'mixed', endpoints: ['kugou', 'proc'], entry: ['kugoupanel.js', 'kugoucomment.js', 'kugoulyric.js', 'kugoucharts.js'], affects: ['panel', 'cards', 'reco', 'account'], note: '酷狗账号/搜索、歌词、评论、榜单' },
+  /* 0.2.68：QQ 音乐一边走公开网页接口取字段，一边起客户端命令行放歌，所以是 mixed + proc。
+     0.2.69：加上榜单目录与 MPV 取链（匿名接口，不需要客户端在跑）。 */
+  { id: 'qq', layer: 'L3', status: 'current', kind: 'mixed', endpoints: ['proc'], entry: ['qqpanel.js', 'qqcharts.js', 'qqlyric.js', 'qqcomment.js', 'qqclient.js', 'qqid.js'], affects: ['panel', 'account', 'chain', 'reco'], note: 'QQ 音乐客户端发现、匿名搜索（songid/歌手/专辑/时长/付费标记）、榜单目录与取榜、vkey 取直链、命令行点歌与控制（/playbysongid、/playcontrol、/seekto）、客户端状态与音量（SMTC + Core Audio）、songmid→songid 换算（落盘，先用 ID 再搜索）、歌词（fcg_query_lyric_new）、精彩评论（music.globalComment 明文接口，按数字 songid）' },
+  /* 0.2.87（用户口径）：「听歌排名」后面那页「音乐搜索」——
+     一次搜三家、三栏并列、四档相关度重排，点哪栏用哪栏的 MPV 后端。
+     自己没有 adapter，三家的搜索各自留在 netease / kugou / qq 三块里。 */
+  { id: 'search', layer: 'L3', status: 'current', kind: 'internal', entry: ['searchpanel.js'], affects: ['panel'], note: '音乐搜索页后端：三家并行搜（各 20 条一页）、歌名/歌手两套四档排序、搜索历史（本机最多 10 条）' },
   { id: 'audioout', layer: 'L3', status: 'current', kind: 'endpoint', endpoints: ['proc'], entry: ['audioout.js'], affects: ['panel', 'chain'], note: '原生 C++/WASAPI 系统输出端点峰值探测：任意声卡有声就不算安静，输入不参与' },
   { id: 'py', layer: 'L3', status: 'current', kind: 'endpoint', endpoints: ['proc'], entry: ['python.js', 'proc.js', 'nowplaying.js', 'progress.js'], affects: ['chain', 'account', 'voice'], note: '子进程统一外壳（proc.js 参数表）与 SMTC 读取' },
   { id: 'model', layer: 'L3', status: 'current', kind: 'endpoint', endpoints: ['model'], entry: ['ollama.js', 'embed.js', 'cloudpanel.js'], affects: ['cards', 'reco'], note: '本机与云端模型、显存模式、向量' },
@@ -67,7 +74,7 @@ export const MANIFEST = [
 
   // L4 基础层
   { id: 'constants', layer: 'L4', status: 'current', kind: 'internal', entry: ['constants.js'], affects: AFFECTS.slice(), note: '全部数值常量；采样 10 秒与切歌 10 秒并排放' },
-  { id: 'source', layer: 'L4', status: 'current', kind: 'internal', entry: ['source.js'], affects: ['chain', 'reco', 'cards'], note: '推荐来源的唯一真源：接力挑歌、播报话术、刷新门控都走 activeSource()' },
+  { id: 'source', layer: 'L4', status: 'current', kind: 'internal', entry: ['source.js', 'playspec.js'], affects: ['chain', 'reco', 'cards'], note: '推荐来源的唯一真源：接力挑歌、播报话术、刷新门控都走 activeSource()；playspec.js 是「点歌字段契约」的唯一真源（每家要哪几个键、键怎么校验、字段怎么搬运，加平台只改这里）' },
   { id: 'artists', layer: 'L4', status: 'current', kind: 'internal', entry: ['artists.js'], affects: ['panel', 'chain', 'cards'], note: '歌手名拆分：把流水里的整串拆成可点击成员，不改原始记录' },
   { id: 'userAction', layer: 'L4', status: 'current', kind: 'internal', entry: ['userAction.js'], affects: ['chain', 'panel'], note: '用户动作统一入口：点歌/切歌/换来源 → 接力自动停止；以后加判断只改这里' },
   { id: 'track', layer: 'L3', status: 'current', kind: 'mixed', endpoints: ['netease'], entry: ['track.js'], affects: ['chain', 'cards', 'panel', 'account'], note: '当前曲目的唯一入口：CDP 取 id/在播 + 详情接口取歌名/歌手，PowerShell 只兜底' },

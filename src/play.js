@@ -53,7 +53,7 @@ export async function playSong(c, a, by = 'user') {
      0.2.62（用户口径）：失败提示框上的「换源」按钮直接指定后端，只允许 MPV 两档 ——
      换源就是立刻用 MPV 放，不拉客户端、不等打开。 */
   const forceRaw = String((a && a.forceBackend) || '').trim();
-  const force = forceRaw === 'mpv-netease' || forceRaw === 'mpv-kugou' ? forceRaw : '';
+  const force = ['mpv-netease', 'mpv-kugou', 'mpv-qq'].includes(forceRaw) ? forceRaw : '';
   const needs = playerNeeds(c);
   if (force) return playOnBackend(c, { ...a, title, artist, id }, by, force);
   if (needs.id !== 'netease-client') {

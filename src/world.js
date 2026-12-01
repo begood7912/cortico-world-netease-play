@@ -8,14 +8,15 @@ import { DEFAULT_PLAYLIST, PKG_ROOT } from './python.js';
 import { OPTIONS_KIND, nameById, refresh as refreshPlaylists } from './playlists.js';
 import { panelInvoke } from './panel.js';
 // 0.2.53：启动时把 MPV 的播放模式补一遍（默认随机）—— MPV 常驻，光等 ensureRunning 等不到
-import { ensureMode as ensureMpvMode, startIdleWatch, stopIdleWatch } from './mpvio.js';
-import { startSampler, stopSampler, setAnnouncer, setWarmer, setLikeSayer, setCommentSayer, setIdleSayer, setIdleSec, setIdleRepeat, setIdleAnchor, setChainGate, idleSecs, lastPlayedAt, lastTrack } from './listening.js';
+import { ensureMode as ensureMpvMode, startIdleWatch, stopIdleWatch, current as mpvCurrent } from './mpvio.js';
+import { startSampler, stopSampler, setAnnouncer, setWarmer, setLikeSayer, setCommentSayer, setIdleSayer, setIdleSec, setIdleRepeat, setIdleAnchor, setChainGate, idleSecs, lastPlayedAt, lastTrack, readListens } from './listening.js';
 import { refresh as refreshOllama, refreshCloud, setCloudHint, cloudCfgOnDisk, cloudModelNames, EMBED_KIND, CHAT_KIND, MODEL_SOURCE_KIND, VRAM_MODE_KIND, hasModel } from './ollama.js';
 import { peekTake, generateTake } from './take.js';
-import { getLiked, likedSentence } from './liked.js';
+/* 0.2.72：卡② 开头那句改成「多少条留言」，数据来自 ./comment.js（三家统一）；
+   原来读网易云红心数的 liked.js 在这儿已不再使用。 */
 import { hearCardOn, takeBodyOn, composeHear } from './cards.js';
 import { peekLike, generateLike, readPersonaNote, rotateLike } from './like.js';
-import { peekComment, generateComment } from './comment.js';
+import { peekComment, generateComment, commentTotal, commentSentence } from './comment.js';
 import { playerNeeds } from './playerpanel.js';
 import { ctlState } from './playerctl.js';
 import { currentTrack } from './track.js';
@@ -56,7 +57,9 @@ const CLEAR_FAIL_COOLDOWN_MS = 5 * 60 * 1000;
 const PICK_DELAY_MS = 10_000;
 import { cdpAlive, lastAlive, findClientExe } from './client.js';
 import { peekRecommend, generateRecommend } from './recommend.js';
-import { peekWxReco, nextWxSong, startWxWarmup } from './wxreco.js';
+import { peekWxReco, nextWxSong, startWxWarmup, refreshWxReco, isWxRecoBusy } from './wxreco.js';
+/* 0.2.91：AI「搜一下」只取数，排序/字段归一仍在 searchpanel 里。 */
+import { searchOne } from './searchpanel.js';
 // 0.17.39：来源开关（设置里那个 2 选 1）现在同时决定接力挑歌、播报话术、以及哪一路允许刷新。
 import { activeSource, isHistoryActive, isWeatherActive } from './source.js';
 // 0.17.36：天气只有一个来源 —— 后台每 qwInterval（15 分钟）查一次并落盘
@@ -217,6 +220,14 @@ export class NeteasePlayWorld {
             : 'How many times each song was listened to, top 3 highlighted.',
         },
         {
+          /* 0.2.87（用户口径）：听歌排名后面加一页「音乐搜索」—— 一次搜索跨三家。 */
+          id: 'search',
+          title: zh ? '音乐搜索' : 'Music search',
+          description: zh
+            ? '一次搜网易云 / 酷狗 / QQ 三家，三栏并列；点哪一行就用那一家的 MPV 放那首。'
+            : 'Search NetEase, Kugou and QQ at once; click a row to play it from that source.',
+        },
+        {
           id: 'model',
           title: zh ? '模型' : 'Models',
           description: zh
@@ -267,6 +278,314 @@ export class NeteasePlayWorld {
   tools() {
     if (!this._tools) this._tools = makeTools(this);
     return this._tools;
+  }
+
+  /**
+   * 0.2.91（用户口径）：AI 侧的「搜一下」—— 只搜、不点歌。
+   * 三家各取前 `limit` 条，存进 `_aiPick`，面板轮询到就弹选择框；他自己点哪条就用哪一栏的音源放。
+   * 明确点歌仍走 netease_play 的严格匹配，这条路不改动。
+   */
+  async searchPick({ keyword = '', limit = 3 } = {}) {
+    const c = (this.ctx && this.ctx.cfg) || {};
+    const kw = String(keyword || '').trim().slice(0, 60);
+    if (!kw) return { ok: false, kw: '', items: [], error: '没给关键词' };
+    const one = (src) => searchOne(c, { kw, page: 1, src }).catch((e) => ({
+      ok: false, src, mode: 'title', col: { list: [], error: String((e && e.message) || e) },
+    }));
+    const [ne, kg, qq] = await Promise.all([one('netease'), one('kugou'), one('qq')]);
+    const SRC = ['netease', 'kugou', 'qq'];
+    const rowOf = { netease: ne, kugou: kg, qq };
+    const pools = {};
+    for (const s of SRC) {
+      const list = (rowOf[s] && rowOf[s].col && rowOf[s].col.list) || [];
+      pools[s] = list.map((it) => ({ ...it, src: s }));
+    }
+    /* 0.2.93（用户口径）：总数固定凑满 9 条 —— 每家先拿 3 条；某家挂了/条数不够，
+       差额由其余几家轮流补（例如只剩两家 → 5+4）。 */
+    const target = Math.max(9, limit * 3);
+    const items = [];
+    const used = { netease: 0, kugou: 0, qq: 0 };
+    for (const s of SRC) {
+      for (let i = 0; i < limit && used[s] < pools[s].length; i += 1) {
+        items.push(pools[s][used[s]]);
+        used[s] += 1;
+      }
+    }
+    let grew = true;
+    while (items.length < target && grew) {
+      grew = false;
+      for (const s of SRC) {
+        if (items.length >= target) break;
+        if (used[s] >= pools[s].length) continue;
+        items.push(pools[s][used[s]]);
+        used[s] += 1;
+        grew = true;
+      }
+    }
+    this._aiPick = items.length ? { kw, at: Date.now(), items } : null;
+    /* 0.2.94（用户口径）：弹窗只给两个选项 —— 先各源挑一条（优先非 VIP、跨源、不重名），
+       挑不满再按顺序补。序号是 items 里的下标，前端直接用。 */
+    const suggest = [];
+    {
+      const seen = new Set();
+      const order = items.map((it, i) => ({ it, i })).sort((a, b) => Number(!!a.it.vip) - Number(!!b.it.vip));
+      for (const { it, i } of order) {
+        const name = String(it.name || '');
+        if (!name || seen.has(name)) continue;
+        if (suggest.some((k) => items[k].src === it.src)) continue;
+        seen.add(name);
+        suggest.push(i);
+        if (suggest.length >= 2) break;
+      }
+      for (let i = 0; i < items.length && suggest.length < 2; i += 1) {
+        if (!suggest.includes(i)) suggest.push(i);
+      }
+      if (this._aiPick) this._aiPick.suggest = suggest;
+    }
+    return {
+      ok: items.length > 0, kw, items, suggest,
+      cols: { netease: (ne && ne.col) || null, kugou: (kg && kg.col) || null, qq: (qq && qq.col) || null },
+    };
+  }
+
+  /** 0.2.98（用户口径）：只说了歌名、没说谁唱时用 —— 搜 5 个不同歌手的版本给他挑。
+   *  不是「放」，不写账本；挑完再用 netease_play 带 name + artist（或 id）走原来的严格路径。 */
+  async searchVersions({ title = '', limit = 5 } = {}) {
+    const c = (this.ctx && this.ctx.cfg) || {};
+    const name = String(title || '').trim().slice(0, 60);
+    if (!name) return { ok: false, items: [], error: '没给歌名' };
+    const norm = (s) => String(s || '').toLowerCase()
+      .replace(/（/g, '(').replace(/）/g, ')')
+      .replace(/\s+/g, '').trim();
+    const want = norm(name);
+    const one = (src) => searchOne(c, { kw: name, page: 1, src }).catch(() => ({ col: { list: [] } }));
+    const [ne, kg, qq] = await Promise.all([one('netease'), one('kugou'), one('qq')]);
+    const SRC = ['netease', 'kugou', 'qq'];
+    const pools = [ne, kg, qq].map((r) => ((r && r.col && r.col.list) || []));
+    /* 0.2.98：光看网易云会被翻唱刷屏（搜「晴天」前 20 条没有周杰伦）。
+       所以三家一起收，按「几个源都有这个歌手 + 最好名次」排：原唱通常在三个源里都靠前。 */
+    const agg = new Map();
+    pools.forEach((list, si) => {
+      let rank = 0;
+      const seenHere = new Set();
+      for (const it of list) {
+        rank += 1;
+        if (!it || norm(it.name) !== want) continue;
+        const artist = String(it.artist || '').trim();
+        if (!artist) continue;
+        /* 按「第一歌手」去重：不然「周杰伦」和「周杰伦 / 林俊杰」会算成两个版本。 */
+        const key = norm(String(artist).split(/[\/、,&]/)[0]);
+        if (seenHere.has(key)) continue;
+        seenHere.add(key);
+        const cur = agg.get(key);
+        if (!cur) {
+          agg.set(key, { item: { ...it, src: SRC[si] }, hits: 1, best: rank, sum: rank, pri: si });
+        } else {
+          cur.hits += 1;
+          cur.sum += rank;
+          if (rank < cur.best) { cur.best = rank; cur.item = { ...it, src: SRC[si] }; cur.pri = si; }
+        }
+      }
+    });
+    const rows = [...agg.values()]
+      .sort((a, b) => b.hits - a.hits || a.sum - b.sum || a.best - b.best || a.pri - b.pri)
+      .slice(0, limit)
+      .map((x) => x.item);
+    this._aiPick = rows.length
+      ? { kw: name, at: Date.now(), items: rows, suggest: rows.slice(0, 3).map((_, i) => i), kind: 'versions' }
+      : null;
+    return { ok: rows.length > 0, kw: name, items: rows };
+  }
+
+  /** 3.0.0（用户口径）：只说了歌手、没说歌名（「放周杰伦的歌」）——
+   *  取这位歌手的 5 首（三家并发，按跨源命中排），交给 AI 弹「一、A｜二、B｜全部都放」。
+   *  不是「放」，不写账本。 */
+  async searchArtistTop({ artist = '', limit = 5 } = {}) {
+    const c = (this.ctx && this.ctx.cfg) || {};
+    const want = String(artist || '').trim().slice(0, 40);
+    if (!want) return { ok: false, items: [], error: '没给歌手' };
+    const norm = (s) => String(s || '').toLowerCase()
+      .replace(/（/g, '(').replace(/）/g, ')')
+      .replace(/\s+/g, '').trim();
+    const w = norm(want);
+    const one = (src) => searchOne(c, { kw: want, page: 1, src }).catch(() => ({ col: { list: [] } }));
+    const [ne, kg, qq] = await Promise.all([one('netease'), one('kugou'), one('qq')]);
+    const SRC = ['netease', 'kugou', 'qq'];
+    const pools = [ne, kg, qq].map((r) => ((r && r.col && r.col.list) || []));
+    /* 歌手比歌名好判：搜出来的条目里 artist 含他就算（合唱也算），
+       去重按歌名，排序照 searchVersions 那套「几个源都有 → 名次靠前」。 */
+    const agg = new Map();
+    pools.forEach((list, si) => {
+      let rank = 0;
+      const seenHere = new Set();
+      for (const it of list) {
+        rank += 1;
+        const name = String((it && it.name) || '').trim();
+        const ar = String((it && it.artist) || '').trim();
+        if (!name || !ar) continue;
+        if (!norm(ar).includes(w)) continue;
+        const key = norm(name);
+        if (seenHere.has(key)) continue;
+        seenHere.add(key);
+        const cur = agg.get(key);
+        if (!cur) {
+          agg.set(key, { item: { ...it, src: SRC[si] }, hits: 1, best: rank, sum: rank, pri: si });
+        } else {
+          cur.hits += 1;
+          cur.sum += rank;
+          if (rank < cur.best) { cur.best = rank; cur.item = { ...it, src: SRC[si] }; cur.pri = si; }
+        }
+      }
+    });
+    const rows = [...agg.values()]
+      .sort((a, b) => b.hits - a.hits || a.sum - b.sum || a.best - b.best || a.pri - b.pri)
+      .slice(0, Math.max(1, Math.min(10, Math.trunc(Number(limit) || 5))))
+      .map((x) => x.item);
+    this._aiPick = rows.length
+      ? { kw: want, at: Date.now(), items: rows, suggest: rows.slice(0, 2).map((_, i) => i), kind: 'artist' }
+      : null;
+    return { ok: rows.length > 0, artist: want, items: rows };
+  }
+
+  /** 3.0.0（用户口径）：「随便来一首 / 随便来几首」——现场取歌，不等预热。
+   *  **严格按后台「接力按哪张卡挑」**：选天气就只从天气取，选今天听什么就只从今天听什么取，
+   *  两边不互相兜底（以前天气不够会偷偷换到推荐，跟设置对不上）。 */
+  async drawRandomSongs({ count = 1, exclude = [] } = {}) {
+    const c = (this.ctx && this.ctx.cfg) || {};
+    const n = Math.max(1, Math.min(5, Math.trunc(Number(count) || 1)));
+    const skip = (Array.isArray(exclude) ? exclude : [])
+      .map((x) => String(x || '').trim()).filter(Boolean);
+    const isSkip = (name) => skip.some((s) => sameKey(s, name));
+    const shape = (it) => ({
+      name: String(it.name || it.title || ''),
+      artist: String(it.artist || ''),
+      id: String(it.id || ''),
+      hash: String(it.hash || ''),
+      albumId: String(it.albumId || ''),
+      mixSongId: String(it.mixSongId || ''),
+    });
+    const out = [];
+    const push = (pool) => {
+      for (const it of (pool || [])) {
+        if (out.length >= n) break;
+        if (!it) continue;
+        const name = String(it.name || it.title || '').trim();
+        if (!name || isSkip(name)) continue;
+        if (out.some((x) => sameKey(x.name, name))) continue;
+        out.push(shape({ ...it, name }));
+      }
+    };
+    const pushListens = async () => {
+      if (out.length >= n) return;
+      let listens = null;
+      try { listens = await readListens(); } catch { listens = null; }
+      const rows = ((listens && listens.items) || [])
+        .filter((x) => x && x.title && x.lastAt)
+        .sort((a, b) => String(b.lastAt).localeCompare(String(a.lastAt)))
+        .map((x) => ({ name: x.title, artist: x.artist, id: '' }));
+      push(rows);
+    };
+
+    /* 选了「按天气」：只走天气 —— 下一句配的那首 → 这一批 5 句对应的歌 → 还不够就用 nextWxSong 逐个补。
+       天气那批还没算好就**现场算一次**（等同「换一批」，绕开开机 4 分钟的预热窗口），再取一次；
+       还算不出来就如实返回空，绝不拿推荐顶替。 */
+    if (isWeatherActive(c)) {
+      /* kick:false：先别顺手起后台预热 —— 一起来 state.busy 就为真，后面的「现场算」会被直接跳过。
+         真要算，走下面的 refreshWxReco(explicit) 并等它算完。 */
+      const waitBusy = async (ms = 40_000) => {
+        const t0 = Date.now();
+        while (isWxRecoBusy() && Date.now() - t0 < ms) {
+          await new Promise((r) => setTimeout(r, 300));
+        }
+      };
+      const pickWeather = async () => {
+        if (n === 1) {
+          let nx0 = null;
+          try { nx0 = await peekNextWx(c, { exclude: skip }); } catch { nx0 = null; }
+          if (nx0 && nx0.name && !isSkip(nx0.name)) { out.push(shape(nx0)); return; }
+        }
+        try {
+          const w = peekWxReco(c, { kick: false });
+          push((w && w.ok && Array.isArray(w.items)) ? w.items : []);
+        } catch { /* 下面就逐个要 */ }
+        let guard = 0;
+        while (out.length < n && guard < n + 2) {
+          guard += 1;
+          let nx = null;
+          try {
+            nx = await nextWxSong(c, { exclude: [...skip, ...out.map((x) => x.name)] });
+          } catch { nx = null; }
+          if (!nx || !nx.name) break;
+          push([nx]);
+        }
+      };
+      await waitBusy();
+      await pickWeather();
+      if (!out.length) {
+        /* 这一批还没算好（开机 4 分钟窗口内也是这种状态）：现场算一次，等同「换一批」。 */
+        try { await refreshWxReco(c, { explicit: true }); } catch { /* 算不出来就往下兜 */ }
+        await waitBusy();
+        await pickWeather();
+      }
+      /* 3.0.0（用户口径）：天气那边确实一首都没有（算完还是空），才按顺序兜底 ——
+         今天听什么 → 听歌历史。只要天气能给出来，就绝不换源。 */
+      if (!out.length) {
+        let rec = peekRecommend(c);
+        if (!rec || !Array.isArray(rec.items) || !rec.items.length) {
+          try { await generateRecommend(c); } catch { /* 还有听歌历史 */ }
+          rec = peekRecommend(c);
+        }
+        push((rec && rec.items) || []);
+      }
+      if (!out.length) await pushListens();
+      return out.slice(0, n);
+    }
+
+    /* 选了「今天听什么」：推荐池（缓存空就现场算一次）→ 听歌历史。都不碰天气。 */
+    if (n === 1) {
+      let one = null;
+      try { one = await pickIdleSong(c, { exclude: skip }); } catch { one = null; }
+      return one && one.name ? [one] : [];
+    }
+    let rec = peekRecommend(c);
+    if (!rec || !Array.isArray(rec.items) || !rec.items.length) {
+      try { await generateRecommend(c); } catch { /* 算不出来还有听歌历史 */ }
+      rec = peekRecommend(c);
+    }
+    push((rec && rec.items) || []);
+    if (out.length < n) await pushListens();
+    return out.slice(0, n);
+  }
+
+  /** 0.2.93：从上次搜到的清单里放第 index 条（1 起），不再重搜。
+   *  0.2.94：1 / 2 优先按弹窗里的「一、二」解释（= suggest），跟嘴上说的序号对齐。 */
+  async searchPickPlay(index) {
+    const p = this._aiPick;
+    if (!p || !Array.isArray(p.items) || !p.items.length) return { ok: false, message: '这边还没有搜到的清单，先说要搜什么。' };
+    if (Date.now() - Number(p.at || 0) > 180_000) {
+      this._aiPick = null;
+      return { ok: false, message: '上次搜的清单过期了（超过 3 分钟），再说一遍要搜什么。' };
+    }
+    const i = Math.trunc(Number(index) || 0);
+    const sug = Array.isArray(p.suggest) ? p.suggest : [];
+    let it = null;
+    if (i >= 1 && i <= 2 && sug.length >= i) it = p.items[sug[i - 1]];
+    if (!it) it = p.items[i - 1];
+    if (!it) return { ok: false, message: `清单里没有第 ${i} 条（一共 ${p.items.length} 条）。` };
+    const r = await this.panelInvoke('now', 'pickSearchPlay', { ...it, title: it.name });
+    return r || { ok: false, message: '没放成。' };
+  }
+
+  /** 0.2.93：清单里 9 首按顺序全放（先放第 1 首，其余排队）。 */
+  async searchPickPlayAll() {
+    const p = this._aiPick;
+    if (!p || !Array.isArray(p.items) || !p.items.length) return { ok: false, message: '这边还没有搜到的清单，先说要搜什么。' };
+    if (Date.now() - Number(p.at || 0) > 180_000) {
+      this._aiPick = null;
+      return { ok: false, message: '上次搜的清单过期了（超过 3 分钟），再说一遍要搜什么。' };
+    }
+    const r = await this.panelInvoke('now', 'pickSearchPlayAll', {});
+    return r || { ok: false, message: '没放成。' };
   }
 
   /** 面板数据入口：WebUI 的 ctx.invoke(method, args) 会走到这里。 */
@@ -486,7 +805,21 @@ export class NeteasePlayWorld {
       // 卡④ 的热评只是两次 HTTP，不占模型，顺手先抓回来 ——
       // 到听满 1 分半的时候只剩合成要等（这段 211 字的合成要 10 秒）。
       if (on && cc.cardComment !== false) {
-        generateComment({ title, artist, gen, source: playerNeeds(cc).source, withPic: cc.cardCommentPic === true }).catch(() => { /* 失败照样到点再试 */ });
+        /* 0.2.77（用户口径）：带图过滤只对酷狗生效，别的音源一律不带这个条件。
+           0.2.78：QQ 顺手把队列里的 songmid/songid 带过去 —— 预热也不该先搜一遍歌。 */
+        const srcNow = playerNeeds(cc).source;
+        let preMid = '';
+        let preSid = '';
+        if (srcNow === 'qq') {
+          const cur = mpvCurrent() || null;
+          preMid = String((cur && cur.songmid) || '');
+          preSid = /^\d{4,}$/.test(String((cur && cur.songid) || '')) ? String(cur.songid) : '';
+        }
+        generateComment({
+          title, artist, gen, source: srcNow,
+          withPic: cc.cardCommentPic === true && srcNow === 'kugou',
+          songmid: preMid, songid: preSid,
+        }).catch(() => { /* 失败照样到点再试 */ });
       }
     });
     // 听歌次数采集器：常驻，每 10 秒读一次当前曲目，换曲时结算。
@@ -556,12 +889,30 @@ export class NeteasePlayWorld {
       if (!text) return { ok: false, reason: 'empty' };
     }
 
-    // 开头那句：先说「谁唱的、多少人喜欢」，读不到人数就退回老口径（只点歌名），不编数字。
+    // 开头那句：先说「谁唱的、多少条留言」，读不到就不点数字，退回老口径（只点歌名）。
+    // 0.2.72（用户口径）：不再是「多少人喜欢」—— 三家都只剩评论总数读得到，统一成留言数。
     let head = '';
     if (headOn) {
       try {
-        const lk = await getLiked({ title, artist, cdpPort: c.cdpPort });
-        if (lk && lk.ok && lk.label) head = likedSentence({ artist, title, label: lk.label });
+        const needsH = playerNeeds(c);
+        let hsrc = needsH.source;
+        let hmid = '';
+        let hid = '';
+        if (needsH.backend === 'mpv') {
+          const cur = mpvCurrent() || null;
+          const cs = String((cur && cur.source) || '').trim().toLowerCase();
+          if (cs === 'qq' || cs === 'kugou' || cs === 'netease') hsrc = cs;
+          if (hsrc === 'qq') hmid = String((cur && cur.songmid) || '');
+        }
+        /* 网易云匿名搜歌搜不到原唱（只回翻唱），有正在放的 songId 就带上 —— ctlState 走本机管道，十几毫秒。 */
+        if (hsrc === 'netease') {
+          try {
+            const st = await ctlState(c);
+            if (st && st.trackId) hid = String(st.trackId);
+          } catch { /* 读不到就靠搜歌 */ }
+        }
+        const tt = await commentTotal({ title, artist, source: hsrc, songid: hid, songmid: hmid });
+        if (tt && tt.ok && Number(tt.total) > 0) head = commentSentence({ artist, title, count: tt.total });
       } catch { /* 读不到就不点人数，别为一行字把这次播报拖垮 */ }
       if (!head) head = `《${title}》这首歌。`;
     }
@@ -637,8 +988,24 @@ export class NeteasePlayWorld {
     if (inQuietHours(c)) return { ok: false, reason: 'quiet-hours', quiet: true };
     if (c.announce === false) return { ok: false, reason: 'off' };
     if (c.cardsOn === false || c.cardComment === false) return { ok: false, reason: 'card-off' };
-    const csrc = playerNeeds(c).source;
-    const picOnly = c.cardCommentPic === true;
+    /* 0.2.71：播报这条评论也要跟**实际在放的那首**走 —— MPV 里放 QQ 的歌时，
+       不能再按设置里的音源去取评论（会念到另一家同名曲的热评）。 */
+    const needsC = playerNeeds(c);
+    let csrc = needsC.source;
+    let qqMid = '';
+    /* 0.2.78：数字 songid 一起拿出来，评论能直查就不再回退搜索。 */
+    let qqSid = '';
+    if (needsC.backend === 'mpv') {
+      const cur = mpvCurrent() || null;
+      const curSrc = String((cur && cur.source) || '').trim().toLowerCase();
+      if (curSrc === 'qq' || curSrc === 'kugou' || curSrc === 'netease') csrc = curSrc;
+      if (csrc === 'qq') {
+        qqMid = String((cur && cur.songmid) || '');
+        qqSid = /^\d{4,}$/.test(String((cur && cur.songid) || '')) ? String(cur.songid) : '';
+      }
+    }
+    /* 0.2.77（用户口径）：「只看带图」只对酷狗生效 —— 播报这条也按 csrc 判，QQ/网易云不过滤。 */
+    const picOnly = c.cardCommentPic === true && csrc === 'kugou';
 
     /* 0.1.48：采样器给过来的歌手偶尔为空（MPV 队列没写歌手 / SMTC 只报歌名）。
        评论是按「歌名 + 歌手」找的，空歌手会搜到同名另一个版本，念出来就和面板对不上。
@@ -663,7 +1030,7 @@ export class NeteasePlayWorld {
 
     let cm = peekComment(title, a, gen, csrc, picOnly);
     if (!cm || !cm.text) {
-      const r = await generateComment({ title, artist: a, gen, source: csrc, withPic: picOnly });
+      const r = await generateComment({ title, artist: a, gen, source: csrc, withPic: picOnly, songmid: qqMid, songid: qqSid });
       if (!r.ok) return r;
       cm = { text: r.text, nick: r.nick };
     }
@@ -983,15 +1350,28 @@ export class NeteasePlayWorld {
     if (!isHistoryActive(c)) {
       return { ok: false, reason: 'inactive', count: 0, items: [] };
     }
-    setPickWait(PICK_DELAY_MS);
-    const r = await generateRecommend(c);
-    const ok = !!(r && r.ok);
-    return {
-      ok,
-      count: ok ? (r.items || []).length : 0,
-      reason: ok ? '' : (r && r.reason) || 'fail',
-      items: ok ? (r.items || []).slice(0, 5).map((x) => ({ name: x.name, artist: x.artist })) : [],
-    };
+    /* 0.2.100（用户口径）：**只跑一次**。
+       每点一次「换一批」都要把 300 首候选重算一遍向量（冷态 10~13 秒、CPU 打满），
+       以前没有在跑闸，连点几下就并行开好几轮，面板那张卡看着像一直在刷新。
+       现在：上一轮没算完就再点，直接回 busy，不在后台另起第二轮；
+       AI 工具那条 `startRecoRefresh` 算的也是同一件事，共用这把闸。 */
+    if (this._recoRefreshing || this._recoJob) {
+      return { ok: false, reason: 'busy', count: 0, items: [] };
+    }
+    this._recoRefreshing = true;
+    try {
+      setPickWait(PICK_DELAY_MS);
+      const r = await generateRecommend(c);
+      const ok = !!(r && r.ok);
+      return {
+        ok,
+        count: ok ? (r.items || []).length : 0,
+        reason: ok ? '' : (r && r.reason) || 'fail',
+        items: ok ? (r.items || []).slice(0, 5).map((x) => ({ name: x.name, artist: x.artist })) : [],
+      };
+    } finally {
+      this._recoRefreshing = false;
+    }
   }
 
   /**
@@ -1005,7 +1385,7 @@ export class NeteasePlayWorld {
     const c0 = (this.ctx && this.ctx.cfg) || {};
     // 0.17.39：来源不是历史 → 不排队、不算（工具那边会改走天气路的排队）。
     if (!isHistoryActive(c0)) return { busy: false, reason: 'inactive' };
-    if (this._recoJob) return { busy: true };
+    if (this._recoJob || this._recoRefreshing) return { busy: true };
     const c = (this.ctx && this.ctx.cfg) || {};
     this._recoJob = generateRecommend(c)
       .then(async (r) => {

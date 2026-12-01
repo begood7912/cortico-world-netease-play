@@ -18,7 +18,9 @@ import { cachePath, songKey, readJson, writeJson } from './store.js';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 // 0.1.39：卡④ 跟当前音源走 —— 酷狗客户端/MPV·酷狗时读酷狗评论区，网易云时仍走本文件。
-import { peekKgComment, peekKgCommentFail, isKgCommentPending, generateKgComment } from './kugoucomment.js';
+import { peekKgComment, peekKgCommentFail, isKgCommentPending, generateKgComment, peekKgCommentTotal, kgCommentTotal } from './kugoucomment.js';
+// 0.2.71：QQ 音源的评论走「精彩评论」页面抓取（接口已封，详见 qqcomment.js 头部说明）。
+import { peekQqComment, peekQqCommentFail, isQqCommentPending, generateQqComment, peekQqCommentTotal, qqCommentTotal } from './qqcomment.js';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const FILE = cachePath('comments.json');
@@ -49,6 +51,7 @@ function writeCache(obj) {
 /** 同步读结果。没有（或过期）返回 null。 */
 export function peekComment(title, artist, gen = null, source = 'netease', withPic = false) {
   if (source === 'kugou') return peekKgComment(title, artist, gen, withPic);
+  if (source === 'qq') return peekQqComment(title, artist, gen);
   const c = readCache()[key(title, artist)];
   if (!c || !c.text) return null;
   if (Date.now() - (c.at || 0) > TTL_MS) return null;
@@ -60,6 +63,7 @@ export function peekComment(title, artist, gen = null, source = 'netease', withP
 /** 同步读失败记录。返回 reason 字符串或 null。 */
 export function peekCommentFail(title, artist, source = 'netease', withPic = false) {
   if (source === 'kugou') return peekKgCommentFail(title, artist, withPic);
+  if (source === 'qq') return peekQqCommentFail(title, artist);
   const c = readCache()[key(title, artist)];
   if (!c || c.text) return null;
   if (Date.now() - (c.at || 0) > FAIL_TTL_MS) return null;
@@ -68,7 +72,134 @@ export function peekCommentFail(title, artist, source = 'netease', withPic = fal
 
 export function isCommentPending(title, artist, source = 'netease', withPic = false) {
   if (source === 'kugou') return isKgCommentPending(title, artist, withPic);
+  if (source === 'qq') return isQqCommentPending(title, artist);
   return inflight.has(key(title, artist));
+}
+
+/* ------------------------------------------------------------------ */
+/* 卡② 顶上那行的「多少条留言」（三家统一口径）                        */
+/* ------------------------------------------------------------------ */
+/*
+ * 用户口径（0.2.72）：原来显示「多少人喜欢」——酷狗换网页后收藏数查不到，
+ * 网易云的红心数也读不到了，三家只剩评论接口还稳定给总数。所以这一行统一成
+ * 「多少条留言」：网易云 `total`、酷狗 `count`、QQ `data.TotalCmNum`（= 页面「评论共 N 条」）。
+ */
+
+const TOT_FILE = cachePath('comment-totals.json');
+const TOT_TTL_MS = 6 * 60 * 60 * 1000;
+const TOT_FAIL_MS = 30 * 60 * 1000;
+let totCache = null;
+const totInflight = new Map();
+
+function readTot() {
+  if (!totCache) totCache = readJson(TOT_FILE, {});
+  return totCache;
+}
+
+function writeTot(obj) {
+  totCache = obj;
+  writeJson(TOT_FILE, obj);
+}
+
+const totKey = (source, title, artist) => `${source}|${songKey(title, artist)}`;
+
+/** 数字 → 「1.2 万条留言」/「3964 条留言」；0 返回空串（不显示）。 */
+export function commentCountLabel(n) {
+  const v = Math.max(0, Math.round(Number(n) || 0));
+  if (v <= 0) return '';
+  const trim = (x) => String(Math.round(x * 10) / 10).replace(/\.0$/, '');
+  if (v >= 100000000) return `${trim(v / 100000000)} 亿条留言`;
+  if (v >= 10000) return `${trim(v / 10000)} 万条留言`;
+  return `${v} 条留言`;
+}
+
+/** 播报开头那句：「周杰伦的《稻香》，有 9.1 万条留言。」 */
+export function commentSentence({ artist, title, count } = {}) {
+  const who = String(artist || '').trim();
+  const name = String(title || '').trim();
+  const lb = commentCountLabel(count);
+  if (!name || !lb) return '';
+  return `${who ? `${who}的` : ''}《${name}》，有 ${lb}。`;
+}
+
+/** 同步读：先看总数缓存，再退回卡④ 的评论缓存（三家各取各的字段）。 */
+export function peekCommentTotal(title, artist, source = 'netease') {
+  const t = String(title || '').trim();
+  if (!t) return 0;
+  const hit = readTot()[totKey(source, t, artist)];
+  if (hit && hit.total > 0 && Date.now() - (hit.at || 0) <= TOT_TTL_MS) return Number(hit.total) || 0;
+  if (source === 'kugou') return peekKgCommentTotal(t, artist);
+  if (source === 'qq') return peekQqCommentTotal(t, artist);
+  const c = readCache()[key(t, artist)];
+  if (!c || !c.text) return 0;
+  if (Date.now() - (c.at || 0) > TTL_MS) return 0;
+  return Number(c.total) || 0;
+}
+
+/** 网易云这一首的留言数：有正在放的 songId 就直接查，没有才搜歌（匿名搜出来的常常是翻唱版）。 */
+async function neteaseTotal(title, artist, songid = '') {
+  const direct = String(songid || '').trim();
+  if (/^\d{4,}$/.test(direct)) {
+    try {
+      const j = await api(`/api/v1/resource/comments/R_SO_4_${direct}?limit=1&offset=0`);
+      if (j && (!j.code || j.code === 200)) return { ok: true, total: Number(j.total) || 0, songId: Number(direct) };
+    } catch { /* 直接查失败再走搜歌 */ }
+  }
+  const cands = await findSongs(title, artist);
+  if (!cands.length) return { ok: false, total: 0, error: '网易云搜不到这首歌' };
+  /* 匿名搜索里原唱常常整页都没有（《告白气球》只回翻唱版，《稻香》回的是 6 条评论的版本）。
+     这一行只负责显示数字，宁可不显示也不能挂错人的数：必须歌名 + 歌手都对得上才算。 */
+  const strict = cands.filter((c) => c.nameHit && c.artistHit);
+  if (!strict.length) return { ok: false, total: 0, error: '匿名搜索没有原唱版本' };
+  let best = null;
+  let lastErr = '';
+  for (const cand of strict) {
+    try {
+      const j = await api(`/api/v1/resource/comments/R_SO_4_${cand.id}?limit=1&offset=0`);
+      if (!j || (j.code && j.code !== 200)) { lastErr = `code ${j && j.code}`; continue; }
+      const n = Number(j.total) || 0;
+      /* 同一档里挑留言最多的那个：匿名搜索里排第一的常是翻唱（《稻香》就搜到过只有 6 条的版本）。 */
+      if (!best || n > best.total) best = { ok: true, total: n, songId: cand.id };
+    } catch (e) {
+      lastErr = String((e && e.message) || e);
+      if (/冷却/.test(lastErr)) break;
+    }
+  }
+  return best || { ok: false, total: 0, error: lastErr || '没读到留言数' };
+}
+
+/**
+ * 取「这首歌有多少条留言」。同一首并发合并，成功缓存 6 小时、失败 30 分钟。
+ * 卡② 面板只在没有缓存时后台补一次；播报开头那句会等它（最多一次网络往返）。
+ */
+export function commentTotal({ title, artist, source = 'netease', songmid = '', songid = '' } = {}) {
+  const t = String(title || '').trim();
+  if (!t) return Promise.resolve({ ok: false, total: 0, error: 'no-song' });
+  const k = totKey(source, t, artist);
+  const hit = readTot()[k];
+  if (hit && Date.now() - (hit.at || 0) < (hit.total > 0 ? TOT_TTL_MS : TOT_FAIL_MS)) {
+    return Promise.resolve({ ok: hit.total > 0, total: Number(hit.total) || 0, cached: true, error: hit.error || '' });
+  }
+  const running = totInflight.get(k);
+  if (running) return running;
+
+  const p = (async () => {
+    let r;
+    try {
+      if (source === 'kugou') r = await kgCommentTotal({ title: t, artist });
+      else if (source === 'qq') r = await qqCommentTotal({ title: t, artist, songmid, songid });
+      else r = await neteaseTotal(t, artist, songid);
+    } catch (e) {
+      r = { ok: false, total: 0, error: String((e && e.message) || e) };
+    }
+    const obj = readTot();
+    obj[k] = { at: Date.now(), total: Number(r.total) || 0, error: r.ok ? '' : String(r.error || '') };
+    writeTot(obj);
+    return r;
+  })().finally(() => totInflight.delete(k));
+
+  totInflight.set(k, p);
+  return p;
 }
 
 async function api(path, init) {
@@ -226,8 +357,10 @@ async function run({ title, artist }) {
 }
 
 /** 读一首歌的一条热评。同一首歌并发调用会合并成一次。 */
-export function generateComment({ title, artist, gen = null, source = 'netease', withPic = false }) {
+export function generateComment({ title, artist, gen = null, source = 'netease', withPic = false, songmid = '', songid = '' }) {
   if (source === 'kugou') return generateKgComment({ title, artist, gen, withPic });
+  // 0.2.71：QQ 走「精彩评论」接口；0.2.78：有数字 songid 就直接查，songmid 也能就地换算，都没有才搜索。
+  if (source === 'qq') return generateQqComment({ title, artist, gen, withPic, songmid, songid });
   const k = key(title, artist);
   const running = inflight.get(k);
   if (running) return running;

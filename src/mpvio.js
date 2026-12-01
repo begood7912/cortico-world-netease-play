@@ -172,6 +172,11 @@ function saveNow(it) {
       hash: String(it.hash || ''),
       albumId: String(it.albumId || ''),
       id: entryId(it),
+      // 0.2.71：mpv-now 是 current() 的最后一路兜底，QQ 的 mid 也要写进来
+      songmid: String(it.songmid || ''),
+      mediaMid: String(it.mediaMid || ''),
+      /* 0.2.78：QQ 的数字 songid（评论区/留言数只认它）。有它就不用再从 songmid 换算、更不用搜。 */
+      songid: String(it.songid || ''),
       source: String(it.source || ''),
       at: Date.now(),
     }), 'utf8');
@@ -194,6 +199,11 @@ const listEntry = (it) => ({
   hash: String(it.hash || ''),
   albumId: String(it.albumId || ''),
   id: entryId(it),
+  // 0.2.69：QQ 那条队列要能凭 songmid 重新取链（链接 22 小时后失效，队列里的旧 URL 会 403）
+  songmid: String(it.songmid || ''),
+  mediaMid: String(it.mediaMid || ''),
+  // 0.2.78：数字 songid —— 卡② 留言数、卡④ 评论拿它直查，省掉 mid→id 换算与搜索
+  songid: String(it.songid || ''),
   source: String(it.source || ''),
 });
 
@@ -240,6 +250,12 @@ export function cleanMpvTitle(v) {
   const lower = t.toLowerCase();
   if (lower.startsWith('obj%2f') || lower.startsWith('obj/')) return '';
   if (/^https?:\/\//i.test(t)) return '';
+  /* 0.2.69：QQ 音乐试听段没有 ID3，mpv 报的 media-title 是**相对文件名带签名串**——
+     形如 `RS02003Qui1q2u1Zho.mp3?guid=...&vkey=...`，不像 0.2.45 那种 obj%2F 开头，
+     以前漏过去了，面板就显示成长长一串「乱码」。带 vkey/guid 查询串的一律当文件名挡掉，
+     让 status() 用队列里的真歌名兜底。 */
+  if (/[?&](?:vkey|guid)=/i.test(t)) return '';
+  if (/\.(?:mp3|m4a|flac|ogg|ape|aac)(?:\?|$)/i.test(t) && t.length > 28) return '';
   if (/%2f/i.test(t) && /\.mp3(?:$|\?)/i.test(t)) return '';
   if (t.length > MAX_MPV_TITLE_LEN) return '';
   return t;
@@ -261,6 +277,8 @@ const sourceFromUrl = (u) => {
   const s = String(u || '');
   if (/music\.163\.com/i.test(s)) return 'netease';
   if (/webfs\.kugou\.com|kugou\.com/i.test(s)) return 'kugou';
+  // 0.2.69：QQ 音乐的直链都在 *.qq.com（aqqmusic.tc.qq.com / ws*.stream.qqmusic.qq.com）
+  if (/qqmusic\.qq\.com|tc\.qq\.com/i.test(s)) return 'qq';
   return '';
 };
 let queueSig = '';
@@ -719,7 +737,14 @@ export async function playUrl(url, meta = {}) {
       home: MPV_HOME,
     };
   }
-  const item = listEntry({ title: meta.title || '', artist: meta.artist || '', url, hash: meta.hash || '', albumId: meta.albumId || '', id: meta.id || '', mixSongId: meta.mixSongId || '', source: meta.source || '' });
+  const item = listEntry({
+    title: meta.title || '', artist: meta.artist || '', url, hash: meta.hash || '',
+    albumId: meta.albumId || '', id: meta.id || '', mixSongId: meta.mixSongId || '',
+    /* 0.2.71：QQ 的两个 mid 必须跟着队列走 —— 卡②/③ 找词、卡④ 找评论、流水记 qmid
+       都要从 current() 里读到它们，丢了就只能退回按歌名搜（同名另一首就串了）。 */
+    songmid: meta.songmid || '', mediaMid: meta.mediaMid || '',
+    source: meta.source || '',
+  });
   let r;
   if (mode === 'clear') {
     r = await ipc(['loadfile', String(url), 'replace'], 5000);
@@ -772,7 +797,13 @@ export async function enqueueUrl(url, meta = {}) {
   if (!up) return { ok: false, reason: 'no-mpv', error: 'mpv 起不来' };
   const r = await ipc(['loadfile', String(url), 'append'], 5000);
   if (!r || (r.error && r.error !== 'success')) return { ok: false, error: 'mpv 不收这个地址' };
-  state.queue.push(listEntry({ title: meta.title || '', artist: meta.artist || '', url, hash: meta.hash || '', albumId: meta.albumId || '', id: meta.id || '', mixSongId: meta.mixSongId || '', source: meta.source || '' }));
+  state.queue.push(listEntry({
+    title: meta.title || '', artist: meta.artist || '', url, hash: meta.hash || '',
+    albumId: meta.albumId || '', id: meta.id || '', mixSongId: meta.mixSongId || '',
+    /* 0.2.71：同 playUrl，QQ 队列也要留住 songmid / media_mid。 */
+    songmid: meta.songmid || '', mediaMid: meta.mediaMid || '',
+    source: meta.source || '',
+  }));
   if (state.index < 0) {
     state.index = 0;
     saveNow(state.queue[0]);
