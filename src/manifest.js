@@ -63,6 +63,7 @@ export const MANIFEST = [
   { id: 'model', layer: 'L3', status: 'current', kind: 'endpoint', endpoints: ['model'], entry: ['ollama.js', 'embed.js', 'cloudpanel.js'], affects: ['cards', 'reco'], note: '本机与云端模型、显存模式、向量' },
   { id: 'voice', layer: 'L3', status: 'current', kind: 'endpoint', endpoints: ['voice'], entry: ['speak.js', 'winvoice.js', 'edgevoice.js'], affects: ['cards', 'voice'], note: 'TTS 合成、分段、校验、播放（0.1.02 起多一条 Windows 自带语音，0.1.09 起多一条微软在线神经语音）' },
   { id: 'store', layer: 'L3', status: 'current', kind: 'internal', entry: ['store.js'], affects: ['panel', 'chain', 'cards', 'reco'], note: 'data 路径唯一出处：state / cache / log 三类，文件名不变，只收口路径' },
+  { id: 'prune', layer: 'L3', status: 'current', kind: 'internal', entry: ['prune.js'], affects: ['panel', 'account'], note: '垃圾流水清理：某条听歌记录解析不到 id 累计 20 次 → 从 listening.jsonl 删掉那条，派生缓存一并清掉，不拉黑（记录没了自然不再查）' },
 
   // L4 基础层
   { id: 'constants', layer: 'L4', status: 'current', kind: 'internal', entry: ['constants.js'], affects: AFFECTS.slice(), note: '全部数值常量；采样 10 秒与切歌 10 秒并排放' },
@@ -71,6 +72,8 @@ export const MANIFEST = [
   { id: 'userAction', layer: 'L4', status: 'current', kind: 'internal', entry: ['userAction.js'], affects: ['chain', 'panel'], note: '用户动作统一入口：点歌/切歌/换来源 → 接力自动停止；以后加判断只改这里' },
   { id: 'track', layer: 'L3', status: 'current', kind: 'mixed', endpoints: ['netease'], entry: ['track.js'], affects: ['chain', 'cards', 'panel', 'account'], note: '当前曲目的唯一入口：CDP 取 id/在播 + 详情接口取歌名/歌手，PowerShell 只兜底' },
   { id: 'trackdb', layer: 'L3', status: 'current', kind: 'mixed', endpoints: ['netease', 'kugou'], entry: ['trackdb.js'], affects: ['panel', 'chain', 'account'], note: '按音源 + 专用 ID 记的曲库：只增不删，MPV 只给部分信息时按 ID/歌名补全' },
+  { id: 'trackdur', layer: 'L3', status: 'current', kind: 'internal', entry: ['trackdur.js'], affects: ['panel'], note: '点歌取到的「这首歌多长」落盘（data\track-dur.json）：排名页切页/重启后按音源补缺列，不覆盖流水里已有的' },
+  { id: 'songalts', layer: 'L3', status: 'current', kind: 'internal', entry: ['songalts.js'], affects: ['panel', 'chain'], note: '换源记录（data\\song-notes.json）：这一源放不了、另一源用哪个 id/hash；点过一次就不再搜，失败提示框的「换源放」靠它' },
   { id: 'artistfix', layer: 'L3', status: 'current', kind: 'mixed', endpoints: ['kugou'], entry: ['artistfix.js'], affects: ['panel', 'account'], note: '未知歌手反查：按歌名查一次酷狗，查到唯一歌手就落缓存，不直接改流水' },
   { id: 'identity', layer: 'L3', status: 'current', kind: 'mixed', endpoints: ['kugou'], entry: ['identity.js'], affects: ['panel', 'chain', 'account'], note: '播放记录身份校验：hash 串歌时不信旧歌手，按歌名反查正式原唱' },
   { id: 'schema', layer: 'L4', status: 'current', kind: 'internal', entry: ['settingspanel.js', 'prompts.js', 'settings.schema.js', 'quietHours.js'], affects: ['settings'], note: '40+ 个键的类型、默认值、白名单；安静时间的窗口判定' },

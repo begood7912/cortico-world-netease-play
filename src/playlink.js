@@ -14,8 +14,10 @@
  *   · 匿名兜底 `trackercdn.kugou.com/i/v2` 只覆盖约六成；
  *   · 酷狗客户端那条路不用取链，直接给 `kugou://play/?p=<base64>` 让它自己放。
  */
-import { kugouSign, kugouSearch, kugouToken, kugouUserid, kugouAutoRefresh } from './kugoupanel.js';
+import { kugouSign, kugouSearch, kugouToken, kugouUserid, kugouAutoRefresh, KUGOU_STATE, kugouStateText, kugouLastState, kugouEnsureProbe, noteKugouEvidence } from './kugoupanel.js';
 import { getNeteaseCookie, refreshNeteaseCookie, neteaseTierOf, neteaseTierParams } from './neteasepanel.js';
+import { altFromRecords, rememberAlt, forgetAlt, forgetBad, badOf } from './songalts.js';
+import { cachedId } from './songid.js';
 
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)';
 const str = (v) => String(v == null ? '' : v).trim();
@@ -505,52 +507,85 @@ export async function kugouUrl(cfg, s = {}, timeoutMs = 10000, opts = {}) {
   const userId = kugouUserid(cfg);
   const token = kugouToken(cfg);
   let lastErrCode = 0;
+  let authState = '';
+  // 0.2.59：err_code=0、data 也有，但 play_url 是空串 —— 会员过期/付费歌，酷狗一条直链都不给。
+  let sawEmptyUrl = false;
+  // 0.2.59：30010 = 这一档音质的 hash 在酷狗已经没有资源了（返回 data:[]）。
+  // 高品/无损常有、但默认 128k 还在 —— 所以按「高→低」依次降级，别把整首歌判死。
+  const tierHash = hash;
+  const spareHash = [str(hit && hit.hash), str(s.hash)]
+    .find((h) => h && h.toUpperCase() !== tierHash.toUpperCase()) || '';
+  const hashPlan = [tierHash, spareHash].filter(Boolean);
+  let downgraded = false;
   if (userId && token) {
-    const p = {
-      srcappid: '2919',
-      clientver: '20000',
-      clienttime: String(Date.now()),
-      mid: str(cfg && cfg.kugouMid),
-      uuid: str(cfg && cfg.kugouMid),
-      dfid: str(cfg && cfg.kugouDfid),
-      appid: '1014',
-      platid: '4',
-      hash,
-      album_id: albumId,
-      token,
-      userid: userId,
-    };
-    p.signature = kugouSign(p);
-    const qs = Object.keys(p).map((k) => `${k}=${encodeURIComponent(p[k])}`).join('&');
     try {
       // 0.2.1：songinfo 偶发超时/被重置时只打一次会直接掉到匿名兜底，
       // 付费歌（fee=3）兜底又没有直链，面板就会报「取链失败（）」并停掉接力。
       // 这里对同一首歌再用同一枚 token 重试一次；仍是失败才走兜底。
       let j = null;
-      for (let attempt = 0; attempt < 2; attempt++) {
-        try {
-          const r = await fetch(`https://wwwapi.kugou.com/play/songinfo?${qs}`, {
-            headers: { 'User-Agent': UA, Referer: 'https://www.kugou.com/' },
-            signal: AbortSignal.timeout(timeoutMs),
-          });
-          j = await r.json();
-        } catch {
-          j = null;
+      for (const useHash of hashPlan) {
+        const p = {
+          srcappid: '2919',
+          clientver: '20000',
+          clienttime: String(Date.now()),
+          mid: str(cfg && cfg.kugouMid),
+          uuid: str(cfg && cfg.kugouMid),
+          dfid: str(cfg && cfg.kugouDfid),
+          appid: '1014',
+          platid: '4',
+          hash: useHash,
+          album_id: albumId,
+          token,
+          userid: userId,
+        };
+        p.signature = kugouSign(p);
+        const qs = Object.keys(p).map((k) => `${k}=${encodeURIComponent(p[k])}`).join('&');
+        let gotNoRes = false;
+        for (let attempt = 0; attempt < 2; attempt++) {
+          try {
+            const r = await fetch(`https://wwwapi.kugou.com/play/songinfo?${qs}`, {
+              headers: { 'User-Agent': UA, Referer: 'https://www.kugou.com/' },
+              signal: AbortSignal.timeout(timeoutMs),
+            });
+            j = await r.json();
+          } catch {
+            j = null;
+          }
+          if (j && j.err_code && j.err_code !== 0) lastErrCode = Number(j.err_code) || lastErrCode;
+          const d = (j && j.data) || {};
+          if (j && j.err_code === 0 && d.play_url) {
+            const freePart = Number(d.is_free_part) || 0;
+            const br = Number(d.bitrate) || 0;
+            // 0.2.59：会员过期时接口不报错，只给一段 128k 试听 —— 必须说清楚，不能当「正常播」。
+            // 只认服务端的 is_free_part：用户自己把音质设成 128 时，128k 是正常结果，不能误判成会员过期。
+            const vipExpired = freePart > 0;
+            // 0.2.60：真放出来的结果当证据回写探针缓存（拿到 320k → 会员有效；
+            // 只给试听 → 会员过期），卡片上的「登录状态」跟着立刻改口。
+            try { noteKugouEvidence({ bitrate: br, freePart }); } catch { /* 回写失败不影响这次播放 */ }
+            return {
+              ok: true, url: str(d.play_url), bitrate: br,
+              hash: useHash, albumId, name, artist, via, pick, mixSongId, freePart,
+              durationMs: Number(d.timelength) || 0,
+              vipExpired,
+              downgraded: downgraded || useHash !== tierHash,
+              state: vipExpired ? KUGOU_STATE.vipExpired : KUGOU_STATE.ok,
+              note: vipExpired
+                ? kugouStateText(KUGOU_STATE.vipExpired)
+                : (useHash !== tierHash ? '这首歌的高品/无损已没有资源，自动降到 128k' : ''),
+            };
+          }
+          // 这一档没资源：换下一档，不用再重试同一档
+          if (j && Number(j.err_code) === 30010) { gotNoRes = true; break; }
+          if (j && Number(j.err_code) === 0 && !d.play_url) sawEmptyUrl = true;
+          if (attempt === 0) await new Promise((resolve) => setTimeout(resolve, 400));
         }
-        if (j && j.err_code && j.err_code !== 0) lastErrCode = Number(j.err_code) || lastErrCode;
-        const d = (j && j.data) || {};
-        if (j && j.err_code === 0 && d.play_url) {
-          return {
-            ok: true, url: str(d.play_url), bitrate: Number(d.bitrate) || 0,
-            hash, albumId, name, artist, via, pick, mixSongId, freePart: Number(d.is_free_part) || 0,
-            durationMs: Number(d.timelength) || 0,
-          };
-        }
-        if (attempt === 0) await new Promise((resolve) => setTimeout(resolve, 400));
+        if (!gotNoRes) break; // 不是「没资源」（超时/网络），别盲目降级
+        if (useHash !== spareHash) downgraded = true;
       }
     } catch { /* 落匿名兜底 */ }
     via = 'trackercdn';
   } else {
+    authState = KUGOU_STATE.noLogin;
     via = 'trackercdn';
   }
 
@@ -568,30 +603,95 @@ export async function kugouUrl(cfg, s = {}, timeoutMs = 10000, opts = {}) {
       return {
         ok: true, url: str(urls[0]), bitrate: 128, hash, albumId, name, artist, via, pick, mixSongId,
         durationMs: Number(hit && hit.duration) > 0 ? Number(hit.duration) * 1000 : 0,
+        state: authState || KUGOU_STATE.ok,
+        note: authState ? '酷狗登录已失效，这条是匿名 128k 直链' : '',
       };
     }
     if (opts.autoRefresh && lastErrCode === 30020) {
+      // 30020 = 登录态被拒：先拿浏览器里的登录态重取一次 token，取到就重试取链。
       const rf = await kugouAutoRefresh(cfg);
-      if (rf && rf.ok) {
+      if (rf && rf.ok && rf.saved) {
         const retry = await kugouUrl(cfg, s, timeoutMs, { ...opts, autoRefresh: false });
         return { ...retry, autoRefresh: true };
       }
+      // 用户口径：走到这里说明「本地有 token，但被 30020 拒了」，重取又没成功 ——
+      // 无论内部是没抓到还是抓到不能用，对用户一律是「登录已失效，请重新扫码登录」。
+      const state = KUGOU_STATE.loginExpired;
       return {
         ok: false,
         hash,
         albumId,
         pick,
         authExpired: true,
-        needLogin: Boolean(rf && rf.needLogin),
-        error: rf && rf.needLogin
-          ? '酷狗登录已失效，请在「酷狗账号」卡点「登录并获取 ID」重新登录'
-          : `酷狗 token 自动刷新失败：${(rf && rf.error) || '未知原因'}`,
+        needLogin: true,
+        state,
+        errCode: 30020,
+        refreshError: String((rf && (rf.error || rf.text)) || ''),
+        error: kugouStateText(state),
       };
     }
-    const why = str(j && (j.error || j.msg || j.err_code)) || 'trackercdn 没返回直链';
-    return { ok: false, error: `取链失败（${why}）`, hash, albumId, pick };
+    if (lastErrCode === 30020) {
+      return {
+        ok: false,
+        hash,
+        albumId,
+        pick,
+        authExpired: true,
+        needLogin: true,
+        state: KUGOU_STATE.loginExpired,
+        errCode: 30020,
+        error: kugouStateText(KUGOU_STATE.loginExpired),
+      };
+    }
+    if (authState === KUGOU_STATE.noLogin) {
+      return {
+        ok: false, hash, albumId, pick,
+        needLogin: true, authExpired: false, state: KUGOU_STATE.noLogin,
+        error: kugouStateText(KUGOU_STATE.noLogin),
+      };
+    }
+    // 降级到最低档还是 30010 → 这首歌在酷狗真没有可播资源了（下架/没版权），跟登录无关。
+    if (lastErrCode === 30010) {
+      return {
+        ok: false, hash, albumId, pick,
+        state: KUGOU_STATE.unavailable, errCode: 30010,
+        error: kugouStateText(KUGOU_STATE.unavailable),
+      };
+    }
+    // 登录通、err_code 也是 0，但两档 hash 都没给 play_url。
+    // 0.2.60：以前一律说「会员过期」—— 会员续上以后《雪霁天光》这类付费数字专辑
+    // 照样没直链，提示就错了。这里先确认会员到底有没有（探针 5 分钟内复用），再分三种说法：
+    //   会员有效 → 这首要单独买；会员过期 → 会员过期；查不成 → 中性说法。
+    if (sawEmptyUrl && !lastErrCode) {
+      let probe = null;
+      try { probe = await kugouEnsureProbe(cfg, 90 * 1000); } catch { /* 探针失败按「查不成」说 */ }
+      const st = String((probe && probe.state) || (kugouLastState() && kugouLastState().state) || '');
+      if (st === KUGOU_STATE.ok) {
+        return {
+          ok: false, hash, albumId, pick,
+          state: KUGOU_STATE.paid, errCode: 0,
+          error: kugouStateText(KUGOU_STATE.paid),
+        };
+      }
+      if (st === KUGOU_STATE.vipExpired) {
+        return {
+          ok: false, hash, albumId, pick,
+          state: KUGOU_STATE.needVip, errCode: 0, vipExpired: true,
+          error: kugouStateText(KUGOU_STATE.needVip),
+        };
+      }
+      return {
+        ok: false, hash, albumId, pick,
+        state: KUGOU_STATE.noLink, errCode: 0,
+        error: kugouStateText(KUGOU_STATE.noLink),
+      };
+    }
+    const why = lastErrCode
+      ? `err_code=${lastErrCode}`
+      : (str(j && (j.error || j.msg || j.err_code)) || 'trackercdn 没返回直链');
+    return { ok: false, error: `取链失败（${why}）`, hash, albumId, pick, state: KUGOU_STATE.error };
   } catch (e) {
-    return { ok: false, error: String((e && e.message) || e), hash, albumId };
+    return { ok: false, error: String((e && e.message) || e), hash, albumId, state: authState || KUGOU_STATE.error };
   }
 }
 
@@ -700,4 +800,129 @@ export function kugouClientUrl({ hash, name, artist }) {
     }],
   }), 'utf8').toString('base64');
   return `kugou://play/?p=${payload}`;
+}
+
+/**
+ * 0.2.62：这首歌在**另一个音源**里能不能放 —— 失败提示框上那个「换网易云放」按钮的数据来源。
+ *
+ * 用户口径：换源就走 MPV，不经客户端；数据库里记过的直接用，不要每次重搜。
+ *   1. 先查本地记录（`songalts.altFromRecords`），命中就 0 请求返回；
+ *   2. 没记录：网易云侧按「歌名 + 歌手」搜一次，拿到 id 后**真打一次 neteaseUrl 验活**
+ *      （实测 158ms），验不过就不给按钮 —— 免得点了又失败；
+ *   3. 酷狗侧按「歌名」搜一次，取同名同歌手那条的 hash / albumId / MixSongID；
+ *   4. 拿到就落记录，下次同一首秒回。
+ *
+ * 只返回「另一源」那一个最靠谱的版本，不做多版本列表（提示框就那么大）。
+ * 返回 null 表示另一源也没戏，调用方只显示原因。
+ */
+/** 0.2.63：换源记录多久算「还是新鲜的」——10 分钟内直接用，超过就花 250ms 重验一次。 */
+const ALT_RECORD_TTL_MS = 10 * 60 * 1000;
+
+/**
+ * 0.2.63：这条「另一源」的结论现在还能不能真放。
+ * 真打一次取链接口 —— 宁可多花 250ms，也不能给一个点了必失败的按钮。
+ * 128k 试听（vipExpired）不算「能放」：用户要听整首，不是听 30 秒。
+ */
+async function altPlayable(cfg, alt, timeoutMs = 10000) {
+  try {
+    if (alt.kind === 'netease') {
+      if (!str(alt.id)) return false;
+      const u = await neteaseUrl(cfg, alt.id);
+      return Boolean(u && u.ok && !u.vipExpired);
+    }
+    if (alt.kind === 'kugou') {
+      if (!/^[0-9A-Fa-f]{32}$/.test(str(alt.hash))) return false;
+      const m = await kugouUrl(cfg, {
+        title: str(alt.title), artist: str(alt.artist), hash: str(alt.hash),
+        albumId: str(alt.albumId), mixSongId: str(alt.mixSongId),
+      }, timeoutMs);
+      return Boolean(m && m.ok && !m.vipExpired);
+    }
+  } catch { /* 网络问题就当验不过，不给按钮 */ }
+  return false;
+}
+
+/**
+ * 0.2.62：这首歌在**另一个音源**里能不能放 —— 失败提示框上那个「换网易云放 / 换酷狗放」按钮的数据来源。
+ *
+ * 用户口径：换源就走 MPV，不经客户端；数据库里记过的直接用，不要每次重搜。
+ *   1. 先查本地记录（`songalts.altFromRecords`），命中且没过期就 0 请求返回；
+ *      记录超过 7 天、或者这一源出过「放不了」的坏消息 → 重验一次，验不过就删记录重新搜；
+ *   2. 网易云侧按「歌名 + 歌手」搜一次，拿到 id 后真打 neteaseUrl 验活；
+ *   3. 酷狗侧按「歌名」搜一次，取同名那几条的 hash，**并发验活最多 3 条**，第一条真能放的胜出
+ *      （0.2.63：以前只取第一条不验活，结果常常推回去的还是付费版）；
+ *   4. 拿到就落记录，下次同一首秒回。
+ *
+ * 只返回「另一源」那一个最靠谱的版本，不做多版本列表（提示框就那么大）。
+ * 返回 null 表示另一源也没戏，调用方只显示原因。
+ */
+export async function altAcross(cfg, kind, title, artist, timeoutMs = 4000) {
+  const k = str(kind).toLowerCase();
+  const nm = str(title);
+  const ar = str(artist);
+  if (!nm || (k !== 'kugou' && k !== 'netease')) return null;
+
+  const rec = altFromRecords(k, nm, ar);
+  if (rec && (rec.id || rec.hash)) {
+    const fresh = Date.now() - (Number(rec.okAt || rec.at) || 0) < ALT_RECORD_TTL_MS;
+    const bad = badOf(rec.kind, nm, ar);
+    if (fresh && !bad) return { ...rec, via: 'record' };
+    if (await altPlayable(cfg, rec)) {
+      if (bad) { try { forgetBad(rec.kind, nm, ar); } catch { /* 清不掉不影响 */ } }
+      try { rememberAlt(k, nm, ar, { ...rec, okAt: Date.now() }); } catch { /* 刷不上不影响这次 */ }
+      return { ...rec, via: 'record-verified' };
+    }
+    try { forgetAlt(k, nm, ar); } catch { /* 删不掉也会被下次验活拦住 */ }
+  }
+
+  if (k === 'kugou') {
+    let id = cachedId(nm, ar);
+    let name = nm;
+    let singer = ar;
+    if (!id) {
+      let r = await neteaseResolve({ name: nm, artist: ar }, timeoutMs);
+      if (!r.ok && Array.isArray(r.candidates) && r.candidates.length) {
+        // 同名多版时 neteaseResolve 会拒；这里只要「歌名完全相等」的第一条
+        const c = r.candidates.find((x) => str(x.name) === nm);
+        if (c && c.id) r = { ok: true, id: c.id, name: c.name, artist: c.artist };
+      }
+      if (!r.ok || !r.id) return null;
+      id = str(r.id);
+      name = str(r.name) || nm;
+      singer = str(r.artist) || ar;
+    }
+    const u0 = await neteaseUrl(cfg, id);
+    if (!u0.ok || u0.vipExpired) return null;
+    const alt = {
+      kind: 'netease', id, title: name, artist: singer,
+      bitrate: Number(u0.bitrate) || 0, backend: 'mpv-netease', via: 'search',
+      fee: Number(r.fee) || 0,
+    };
+    rememberAlt(k, nm, ar, alt);
+    return alt;
+  }
+
+  // 网易云放不了 → 找酷狗那一版：先同名，再 exact，最多验 3 条
+  const r = await kugouCandidates(nm, ar);
+  const list = Array.isArray(r && r.list) ? r.list : [];
+  const same = list.filter((c) => str(c.name) === nm);
+  const pool = (same.length ? same : list.filter((c) => c.exact))
+    .filter((c) => /^[0-9A-Fa-f]{32}$/.test(str(c.hash)))
+    .slice(0, 3);
+  if (!pool.length) return null;
+  const checked = await Promise.all(pool.map(async (hit) => {
+    const alt = {
+      kind: 'kugou',
+      hash: str(hit.hash), highHash: str(hit.highHash), sqHash: str(hit.sqHash),
+      albumId: str(hit.albumId), mixSongId: str(hit.mixSongId),
+      title: str(hit.name) || nm, artist: str(hit.singer) || ar,
+      backend: 'mpv-kugou', via: 'search',
+      fee: Number(hit.fee) || 0,
+    };
+    return { alt, ok: await altPlayable(cfg, alt) };
+  }));
+  const found = checked.find((x) => x.ok);
+  if (!found) return null;
+  rememberAlt('netease', nm, ar, found.alt);
+  return found.alt;
 }

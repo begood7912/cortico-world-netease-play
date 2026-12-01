@@ -49,8 +49,13 @@ export async function playSong(c, a, by = 'user') {
   const wantDur = !!(a && a.needDuration === true);
 
   /* 0.1.37（用户口径）：点歌按**当前选的播放器**触发 ——
-     只有「网易云客户端」这一档继续走下面那套 CDP 链路，其余三种交给 playerplay。 */
+     只有「网易云客户端」这一档继续走下面那套 CDP 链路，其余三种交给 playerplay。
+     0.2.62（用户口径）：失败提示框上的「换源」按钮直接指定后端，只允许 MPV 两档 ——
+     换源就是立刻用 MPV 放，不拉客户端、不等打开。 */
+  const forceRaw = String((a && a.forceBackend) || '').trim();
+  const force = forceRaw === 'mpv-netease' || forceRaw === 'mpv-kugou' ? forceRaw : '';
   const needs = playerNeeds(c);
+  if (force) return playOnBackend(c, { ...a, title, artist, id }, by, force);
   if (needs.id !== 'netease-client') {
     return playOnBackend(c, { ...a, title, artist, id }, by, needs.id);
   }

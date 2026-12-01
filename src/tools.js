@@ -90,6 +90,9 @@ export const PLAY_DECL = {
     + '一次多首时按末尾【批量回执】办，第一首之外还要把排队歌名逐首报出来。'
     + '不是原唱（翻唱、别人的版本、搬运号）必须当场说清「没找到{原唱}的原唱，现在放的是{实际歌手}的版本《{歌名}》」，不要用原唱的名字冒充。'
     + '判断依据是工具返回里写的「实际歌手」，不要自己猜哪个是原唱。'
+    + '**换源要交代**：如果工具回执里出现「已用{某源}放」「换了音源」这类话，'
+    + '回话必须先说「{原音源}没有这首（或没有对得上的版本），已用{实际音源}放的」，'
+    + '不能只说「现在为你播放」就带过 —— 用户要知道听的是哪个源。默认音源没变，别顺口说「已经切到{某源}」。'
     + CUA_RULE,
   parameters: {
     type: 'object',
@@ -117,6 +120,12 @@ export const PLAY_DECL = {
         },
       },
       playlist: { type: 'string', description: '歌单名，默认"小菱的歌单"' },
+      source: {
+        type: 'string',
+        enum: ['netease', 'kugou', 'mpv-netease', 'mpv-kugou'],
+        description: '只这一批歌换音源放（对方说「用网易云放这首」「这首从酷狗放」时传），'
+          + '播完默认音源不变。整批都换的话传一次就行。要改默认请用 netease_source，别用这个。',
+      },
       auto: {
         type: 'boolean',
         description: '你自己挑的歌传 true：照常播放但不记次数。对方开口点的歌传 false 或不传',
@@ -217,6 +226,9 @@ export const SOURCE_DECL = {
     + 'netease-client（网易云客户端）、kugou-client（酷狗客户端）、'
     + 'mpv-netease（MPV 放网易云的歌）、mpv-kugou（MPV 放酷狗的歌）。'
     + '对方说「换到酷狗」「用 MPV 放」「切回网易云客户端」时用。'
+    + '**这个工具会改「以后默认用哪个」**：只有对方明确要改默认（「以后都从酷狗放」「默认换成 MPV」）才调它。'
+    + '如果只是**这一首要**从网易云 / 酷狗放（「用网易云放这首」「这首从酷狗放」），'
+    + '**不要**用这个工具 —— 直接在 netease_play 里传 source，播完默认音源一个字都不变。'
     + '不传 target 只报现在用的是哪个、有哪些可选，不切换。'
     + '切源不会把正在放的这首带过去；要接着听就在切完之后再用 netease_play 放一遍同一首。',
   parameters: {
@@ -232,6 +244,17 @@ export const SOURCE_DECL = {
   },
   tags: ['act'],
 };
+
+/** 0.2.66：一次性指定音源 → MPV 后端 id。认不出就回空串（走默认音源）。 */
+export function perCallBackend(raw) {
+  const v = String(raw || '').trim().toLowerCase();
+  return {
+    netease: 'mpv-netease',
+    kugou: 'mpv-kugou',
+    'mpv-netease': 'mpv-netease',
+    'mpv-kugou': 'mpv-kugou',
+  }[v] || '';
+}
 
 /** 口语 / 缩写 → 四个正式 id。模型偶尔会把中文或简写塞进 target，这里兜一层。
  *  比对前统一去空格、连字符和间隔号（「MPV · 酷狗」「酷狗MPV」「mpv-kugou」认成同一个）。 */
@@ -421,7 +444,11 @@ export function makeTools(world) {
         }
         if (!songs.length) return '没给歌名。';
         // 0.1.38：当前播放器 —— 后面所有「要不要拉网易云」的判断都看它
-        const backend = playerNeeds(c).id;
+        /* 0.2.66（用户实测）：AI 为了「这首用网易云放」去调了 netease_source，
+           结果把**默认音源**也改了（现场：playerBackend 从 mpv-kugou 变成 mpv-netease）。
+           现在支持一次性指定：source:'netease'/'kugou' 只影响这一次播放，配置一个字不动。 */
+        const backendOverride = perCallBackend((args && args.source));
+        const backend = backendOverride || playerNeeds(c).id;
         /* 0.17.65：先认「这一次是不是接受她刚才的安静提议」。
            判据两样：这条提议还没作答、而且这次要放的就是她提议的那一首（单曲、歌名归一化比）。
            时间锚点两选一（见 recentIdleOffer）：他点了「放《X》」就按**点击时刻**算 30 秒（0.17.65 主路径，
@@ -532,6 +559,9 @@ export function makeTools(world) {
               r = await playOnBackend(c, oneTry, by, backend, {
                 // 0.2.18：批量时第一首真起播，其余进 MPV 队列，不再一首顶掉一首。
                 enqueue: isBatch && okd.length > 0,
+                /* 0.2.64（用户口径）：AI 点歌直接跨源 —— 当前源没有对得上的版本，
+                   就去另一个 MPV 源找同一首（歌名+歌手对上）放，并提示用了哪个源。 */
+                crossSource: isMpv && !backendOverride,
               });
               if (r.ok) break;
             }
@@ -544,7 +574,7 @@ export function makeTools(world) {
                   id: String(cand.id || ''), hash: String(cand.hash || ''), albumId: String(cand.albumId || ''),
                   mixSongId: String(cand.mixSongId || ''), highHash: String(cand.highHash || ''),
                 };
-                r = await playOnBackend(c, oneTry, by, backend, { enqueue: okd.length > 0 });
+                r = await playOnBackend(c, oneTry, by, backend, { enqueue: okd.length > 0, crossSource: isMpv && !backendOverride });
                 if (r.ok) break;
               }
             }
@@ -597,10 +627,34 @@ export function makeTools(world) {
             }
             if (randomTakeover) lines.push('（随机接管：接力点歌已开启。）');
             if (acceptOffer) lines.push('（这是他接受了她刚才的提议。）');
+            if (backendOverride) lines.push('（这次只是这批指定了音源，默认音源没改。）');
+            /* 0.2.67：批量里也有换源的，逐首点出来，别让 AI 只报「都在放」。 */
+            const sw = okd.filter((x) => x.switchedTo);
+            for (const x of sw) lines.push(String(x.message || `《${x.title}》换了音源放`) + '。');
+            if (sw.length) lines.push('【必须交代】有歌换了音源，回话时要说清换了哪个源，默认音源没变。');
             return lines.join('\n');
           }
-          const label = playerMeta(c).label;
-          const lines = [`已在${label}播放：${okd.map((x) => `《${x.title}》`).join('、')}`];
+          /* 0.2.66：临时指定音源时，回执要说**这次用的是哪个**，
+             并且点明默认音源没动 —— 否则 AI 容易顺口说「已经切到网易云了」。
+             0.2.67（用户实测）：跨源之后回执必须**明说换了源** ——
+             原来的「已在MPV·网易云播放」让 AI 以为一切照常，一句都没跟用户交代，
+             用户看到的是「歌换了源放，但没人告诉我」。 */
+          const switched = okd.filter((x) => x.switchedTo);
+          const label = backendOverride
+            ? (((playerSnapshot(c).players || []).find((p) => p.id === backend) || {}).label || backend)
+            : playerMeta(c).label;
+          const lines = switched.length === okd.length
+            ? [`已播放：${okd.map((x) => `《${x.title}》`).join('、')}`]
+            : [`已在${label}播放：${okd.map((x) => `《${x.title}》`).join('、')}`];
+          for (const x of switched) {
+            // 这句就是给人看的那句（《X》网易云没有对得上的版本 · 已用酷狗放）
+            lines.push(String(x.message || `《${x.title}》当前源放不了，已换源播放`) + '。');
+          }
+          if (switched.length) {
+            lines.push('【必须交代】上面这几首改用了别的音源，回话时要说清「{原音源}没有，已用{实际音源}放」，'
+              + '不能只说「现在为你播放」。默认音源没有变。');
+          }
+          if (backendOverride) lines.push('（这次只是这首指定了音源，默认音源没改。）');
           if (randomTakeover) lines.push('（随机接管：接力点歌已开启。）');
           if (acceptOffer) lines.push('（这是他接受了她刚才的提议。）');
           if (queued) lines.push(`其余 ${queued} 首已排队；按控制条「下一首」会依次放（不自动抢下一首）。`);

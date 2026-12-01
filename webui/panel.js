@@ -40,6 +40,141 @@ function savePrefs(p) {
   }
 }
 
+/**
+ * 0.2.59：宿主 `ui.toast` 只活 2 秒（CSS 动画 1.9 秒），而且面板重绘时会提前消失
+ * （实测 0.3 秒就看不见了）。用户口径：2 秒看不全，提示要留 3 秒。
+ * 这里自己往 `document.body` 上挂一个，卡片怎么重绘都不影响它；连续来两条就替换内容、重新计时。
+ */
+let npToastEl = null;
+let npToastTimer = 0;
+let npToastGone = 0;
+let npToastLeft = 0;
+let npToastAt = 0;
+let npToastOn = false;
+
+function clearToastTimers() {
+  clearTimeout(npToastTimer);
+  clearTimeout(npToastGone);
+  npToastTimer = 0;
+  npToastGone = 0;
+}
+
+function hideToast() {
+  clearToastTimers();
+  npToastOn = false;
+  if (!npToastEl) return;
+  npToastEl.classList.remove('show');
+  const el = npToastEl;
+  npToastEl = null;
+  npToastGone = setTimeout(() => { if (el.isConnected) el.remove(); }, 200);
+}
+
+/** 0.2.62（用户口径）：3 秒不变，**鼠标悬在提示上看它的时候就不消失**；移开接着走剩下的时间。 */
+function startToastTimer(ms) {
+  clearToastTimers();
+  npToastLeft = Math.max(0, ms);
+  npToastAt = Date.now();
+  const tick = () => {
+    if (!npToastEl) return;
+    npToastTimer = setTimeout(() => { hideToast(); }, Math.max(0, npToastLeft));
+  };
+  tick();
+}
+
+function pauseToast() {
+  if (!npToastEl || !npToastTimer) return;
+  clearTimeout(npToastTimer);
+  npToastTimer = 0;
+  npToastLeft = Math.max(0, npToastLeft - (Date.now() - npToastAt));
+}
+
+function resumeToast() {
+  if (!npToastEl || npToastTimer) return;
+  npToastAt = Date.now();
+  npToastTimer = setTimeout(() => { hideToast(); }, Math.max(0, npToastLeft));
+}
+
+/**
+ * 0.2.62：提示框可以带**一个按钮**（`action = { label, onClick }`）。
+ * 用来接「这首歌在酷狗放不了，但网易云能放」—— 点一下立刻换源播，不用等客户端。
+ */
+function toast(message, kind, action) {
+  const text = message == null ? '' : String(message);
+  if (!text && !action) return;
+  if (!npToastEl || !npToastEl.isConnected) {
+    npToastEl = document.createElement('div');
+    npToastEl.addEventListener('mouseenter', pauseToast);
+    npToastEl.addEventListener('mouseleave', resumeToast);
+    document.body.appendChild(npToastEl);
+  }
+  npToastEl.className = kind === 'bad' ? 'np-toast bad' : 'np-toast';
+  npToastEl.replaceChildren();
+  const span = document.createElement('span');
+  span.className = 'np-toast-txt';
+  span.textContent = text;
+  npToastEl.appendChild(span);
+  if (action && action.label) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'np-toast-btn';
+    btn.textContent = action.label;
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      hideToast();
+      try { if (action.onClick) action.onClick(); } catch { /* 点一下没成不该炸掉面板 */ }
+    });
+    npToastEl.appendChild(btn);
+  }
+  void npToastEl.offsetWidth; // 让 transition 每次从头走
+  npToastEl.classList.add('show');
+  npToastOn = true;
+  startToastTimer(3000);
+}
+
+const SOURCE_NAME = { netease: '网易云', kugou: '酷狗' };
+
+/** 点了「换源放」：只走 MPV，不拉客户端、不等客户端起来。 */
+async function playAltFromToast(r, invoke, zh) {
+  const alt = r && r.alt;
+  if (!alt) return;
+  const name = SOURCE_NAME[String(alt.kind || '')] || '另一源';
+  toast(zh ? `正在换${name}放…` : 'Switching source…', 'ok');
+  try {
+    const res = await invoke('play', [{
+      title: alt.title || r.title,
+      artist: alt.artist || r.artist,
+      songId: alt.id || alt.hash || '',
+      id: alt.id || '',
+      hash: alt.hash || '',
+      highHash: alt.highHash || '',
+      sqHash: alt.sqHash || '',
+      albumId: alt.albumId || '',
+      mixSongId: alt.mixSongId || '',
+      source: alt.kind || '',
+      forceBackend: alt.backend || (alt.kind === 'netease' ? 'mpv-netease' : 'mpv-kugou'),
+    }]);
+    if (res && res.ok) toast(res.message || (zh ? `已换${name}放` : 'Playing'), 'ok');
+    else toast((res && (res.error || res.message)) || (zh ? `换${name}也没放成` : 'Failed'), 'bad');
+  } catch (e) {
+    toast(e instanceof Error ? e.message : String(e), 'bad');
+  }
+}
+
+/** 点歌结果统一出口：失败且另一源能放 → 提示框上挂「换源放」按钮。 */
+function showPlayResult(r, invoke, zh) {
+  const ok = !!(r && r.ok);
+  const msg = (r && (r.message || r.error))
+    || (ok ? (zh ? '已开始播放' : 'Playing') : (zh ? '播放失败' : 'Failed'));
+  if (!ok && r && r.alt) {
+    toast(msg, 'bad', {
+      label: r.altLabel || (zh ? `换${SOURCE_NAME[String(r.alt.kind || '')] || '源'}放` : 'Switch source'),
+      onClick: () => { void playAltFromToast(r, invoke, zh); },
+    });
+    return;
+  }
+  toast(msg, ok ? 'ok' : 'bad');
+}
+
 export default {
   panels: {
     rank: {
@@ -305,7 +440,8 @@ export default {
               needDuration,
               durationSource: kind,
             }]);
-            ui.toast(r.message || (r.ok ? (zh ? '已开始播放' : 'Playing') : (zh ? '播放失败' : 'Failed')), r.ok ? 'ok' : 'bad');
+            // 0.2.62：点歌结果统一出口 —— 失败且另一源能放时，提示框上挂「换源放」按钮（只走 MPV）
+            showPlayResult(r, (m, args) => ctx.invoke(m, args), zh);
             // 只补这一格：不 tick、不清表、不重排、不动滚动位置。
             if (needDuration && Number(r.durationMs) > 0 && (r.durationSource === kind || !r.durationSource)) {
               setClientDurCell(row, kind, Number(r.durationMs));
@@ -313,7 +449,7 @@ export default {
               item.durByClient[kind] = { sec: Math.round(Number(r.durationMs) / 1000), at: new Date().toISOString() };
             }
           } catch (e) {
-            ui.toast(e instanceof Error ? e.message : String(e), 'bad');
+            toast(e instanceof Error ? e.message : String(e), 'bad');
           } finally {
             busyPlay = false;
             target.classList.remove('np-busy');
@@ -395,13 +531,13 @@ export default {
           artistPlayAll.textContent = zh ? '起播中…' : 'starting…';
           try {
             const r = await ctx.invoke('artistPlayAll', [{ artist: activeArtist }]);
-            ui.toast(
+            toast(
               (r && (r.message || r.error)) || (r && r.ok ? (zh ? '已开始播放' : 'Playing') : (zh ? '播放失败' : 'Failed')),
               r && r.ok ? 'ok' : 'bad',
             );
             if (r && r.ok) void tick();
           } catch (e) {
-            ui.toast(e instanceof Error ? e.message : String(e), 'bad');
+            toast(e instanceof Error ? e.message : String(e), 'bad');
           } finally {
             artistPlayAllBusy = false;
             artistPlayAll.textContent = oldText;
@@ -860,14 +996,15 @@ export default {
               // 的播报口径，自动接力挑哪一路仍按设置里的二选一开关。
               source: source || '',
             }]);
-            ui.toast(r.message || (r.ok ? (zh ? '已开始播放' : 'Playing') : (zh ? '播放失败' : 'Failed')), r.ok ? 'ok' : 'bad');
+            // 0.2.62：统一出口 —— 这首放不了但另一源能放时，提示框上挂「换源放」按钮
+            showPlayResult(r, (m, args) => ctx.invoke(m, args), zh);
             if (r.ok) {
               /* 0.17.39：点天气卡里的一首不再整批重算（模型写一句 + 100 条向量）。
                  服务端收到 source==='wx' 时只把这首从名单里划掉并补位，这一帧就能看到。 */
               void tick();
             }
           } catch (e) {
-            ui.toast(e instanceof Error ? e.message : String(e), 'bad');
+            toast(e instanceof Error ? e.message : String(e), 'bad');
           } finally {
             busyPlay = false;
             sentKey = '';
@@ -886,13 +1023,13 @@ export default {
           try {
             const r = await ctx.invoke('answerIdle', [{ yes }]);
             if (yes && r && r.ok === false) {
-              ui.toast(r.error || r.reason || (zh ? '没放成' : 'Could not start'), 'bad');
+              toast(r.error || r.reason || (zh ? '没放成' : 'Could not start'), 'bad');
             } else if (yes && r && r.played) {
-              ui.toast(zh ? '好，这首放上了，后面我接着挑' : 'Starting now', 'ok');
+              toast(zh ? '好，这首放上了，后面我接着挑' : 'Starting now', 'ok');
             }
             void tick(true);
           } catch (e) {
-            ui.toast(e instanceof Error ? e.message : String(e), 'bad');
+            toast(e instanceof Error ? e.message : String(e), 'bad');
           }
         };
 
@@ -906,9 +1043,9 @@ export default {
           btn.textContent = t.recoAgainBusy;
           try {
             const r = await ctx.invoke('recoRefresh', [{}]);
-            if (r && r.ok === false) ui.toast(r.reason === 'inactive' ? t.inactive : (r.reason || (zh ? '没算出来' : 'Failed')), 'bad');
+            if (r && r.ok === false) toast(r.reason === 'inactive' ? t.inactive : (r.reason || (zh ? '没算出来' : 'Failed')), 'bad');
           } catch (e) {
-            ui.toast(e instanceof Error ? e.message : String(e), 'bad');
+            toast(e instanceof Error ? e.message : String(e), 'bad');
           } finally {
             recoBusy = false;
             btn.disabled = false;
@@ -928,9 +1065,9 @@ export default {
           btn.textContent = t.recoAgainBusy;
           try {
             const r = await ctx.invoke('wxRecoRefresh', [{}]);
-            if (r && r.ok === false) ui.toast(r.reason === 'inactive' ? t.inactive : (r.error || r.reason || (zh ? '没算出来' : 'Failed')), 'bad');
+            if (r && r.ok === false) toast(r.reason === 'inactive' ? t.inactive : (r.error || r.reason || (zh ? '没算出来' : 'Failed')), 'bad');
           } catch (e) {
-            ui.toast(e instanceof Error ? e.message : String(e), 'bad');
+            toast(e instanceof Error ? e.message : String(e), 'bad');
           } finally {
             wxBusy = false;
             btn.disabled = false;
@@ -948,12 +1085,12 @@ export default {
           try {
             const r = await ctx.invoke('wxNextPlay', [{}]);
             if (r && r.ok === false) {
-              ui.toast(r.reason === 'inactive' ? t.inactive : (r.error || r.reason || (zh ? '没放成' : 'Failed')), 'bad');
+              toast(r.reason === 'inactive' ? t.inactive : (r.error || r.reason || (zh ? '没放成' : 'Failed')), 'bad');
             } else if (r && r.message) {
-              ui.toast(r.message, 'ok');
+              toast(r.message, 'ok');
             }
           } catch (e) {
-            ui.toast(e instanceof Error ? e.message : String(e), 'bad');
+            toast(e instanceof Error ? e.message : String(e), 'bad');
           } finally {
             wxBusy = false;
             nm.classList.remove('np-busy');
@@ -969,12 +1106,12 @@ export default {
           try {
             const r = await ctx.invoke('wxTakeCand', [{ id: (cd && cd.id) || '', name: (cd && cd.name) || '' }]);
             if (r && r.ok === false) {
-              ui.toast(r.reason === 'inactive' ? t.inactive : (r.error || r.reason || (zh ? '没放成' : 'Failed')), 'bad');
+              toast(r.reason === 'inactive' ? t.inactive : (r.error || r.reason || (zh ? '没放成' : 'Failed')), 'bad');
             } else if (r && r.message) {
-              ui.toast(r.message, 'ok');
+              toast(r.message, 'ok');
             }
           } catch (e) {
-            ui.toast(e instanceof Error ? e.message : String(e), 'bad');
+            toast(e instanceof Error ? e.message : String(e), 'bad');
           } finally {
             wxBusy = false;
             nm.classList.remove('np-busy');
@@ -987,6 +1124,17 @@ export default {
         let ctlBusy = false;
         let progHold = false;
         let lastDur = 0;
+        /* 0.2.58：最近一次快照给的进度（pos/dur/时刻/是否在放），给下面的本地插值用。 */
+        let lastPos = null;
+        const paintProgress = (posIn, durIn) => {
+          const d = Number(durIn) || 0;
+          if (!d) return;
+          const pos = Math.max(0, Math.min(d, Number(posIn) || 0));
+          const ratio = pos / d;
+          prog.value = String(Math.round(ratio * 1000));
+          prog.style.setProperty('--np-pct', `${Math.round(ratio * 100)}%`);
+          progVal.textContent = `${fmtClock(pos)} / ${fmtClock(d)}`;
+        };
         /* 控制条动作回包时还要用「实际在出声」那一行；st 是 draw() 里的局部变量，
            这里必须自己留一份最近快照，否则会抛 st is not defined。 */
         let lastActual = [];
@@ -1070,12 +1218,17 @@ export default {
           lastDur = Number(pc.durSec) || 0;
           progWrap.style.display = caps.progress && pc.durSec ? '' : 'none';
           if (caps.progress && pc.durSec) {
-            const ratio = Math.max(0, Math.min(1, (Number(pc.posSec) || 0) / Number(pc.durSec)));
-            if (!progHold) {
-              prog.value = String(Math.round(ratio * 1000));
-              prog.style.setProperty('--np-pct', `${Math.round(ratio * 100)}%`);
-            }
-            progVal.textContent = `${fmtClock(pc.posSec)} / ${fmtClock(pc.durSec)}`;
+            /* 0.2.58：轮询 3 秒一次，进度条原来就是「每 3 秒跳一格」。这里把快照的时刻和进度记下来，
+               交给下面 500ms 的 ticker 按本地时间往前补 —— 观感顺了，轮询间隔反而不必为它缩短。 */
+            lastPos = {
+              pos: Number(pc.posSec) || 0,
+              dur: Number(pc.durSec) || 0,
+              at: Date.now(),
+              playing: pc.playing === true,
+            };
+            if (!progHold) paintProgress(lastPos.pos, lastPos.dur);
+          } else {
+            lastPos = null;
           }
         };
         const SRC_TEXT = {
@@ -1164,11 +1317,11 @@ export default {
           try {
             const r = await ctx.invoke('ctl', [{ action, ...(extra || {}) }]);
             if (r && r.ctl) ctlPaint(r.ctl, lastActual);
-            if (r && r.ok === false && r.error) ui.toast(String(r.error), 'bad');
+            if (r && r.ok === false && r.error) toast(String(r.error), 'bad');
             // 动作成功后再拉一次整页快照，标题跟着换（不等 3 秒那一轮）
             if (r && r.ok) setTimeout(() => void tick(), 220);
           } catch (e) {
-            ui.toast(e instanceof Error ? e.message : String(e), 'bad');
+            toast(e instanceof Error ? e.message : String(e), 'bad');
           } finally {
             ctlBusy = false;
             btnToggle.classList.remove('np-ctl-busy');
@@ -1695,6 +1848,13 @@ export default {
         void tick();
         /* 3 秒一轮：播放器那边本来就按秒推，再快也没用。 */
         ctx.interval(() => void tick(), 3000);
+        /* 0.2.58：进度条本地插值 —— 每 500ms 只把上次快照的进度按本地时间往前推一格，
+           不发起任何调用。暂停/拖拽/没进度能力时不动，等下一条快照把它校正回来。 */
+        ctx.interval(() => {
+          if (!lastPos || progHold) return;
+          if (!lastPos.playing || !lastPos.dur) return;
+          paintProgress(lastPos.pos + (Date.now() - lastPos.at) / 1000, lastPos.dur);
+        }, 500);
       },
     },
 
@@ -2169,6 +2329,7 @@ export default {
               tok: 'token',
               mid: '机器标识',
               at: '上次获取',
+              state: '登录状态',
               brow: '浏览器',
               noId: '未配置',
               noTok: '未配置',
@@ -2205,6 +2366,7 @@ export default {
               tok: 'token',
               mid: 'Machine ids',
               at: 'Last grab',
+              state: 'Login state',
               brow: 'Browser',
               noId: 'not set',
               noTok: 'not set',
@@ -2300,6 +2462,19 @@ export default {
           function paintKugou() {
             rows.replaceChildren();
             if (!kgSnap) { kgAddRow(k.id, k.loading); return; }
+            // 0.2.59：状态先说清楚（未登录 / 登录失效 / 会员过期 / 正常），一眼知道下一步做什么。
+            const st = kgSnap.state || '';
+            const stTxt = kgSnap.stateText || kgSnap.text || '';
+            if (stTxt) {
+              const row = el('div', 'np-kg-row np-kg-state');
+              const v = el('span', 'np-kg-v', stTxt);
+              if (st && st !== 'ok' && st !== 'unknown') v.classList.add('bad');
+              // 0.2.60：点一下重新检测（会员续费后不用等 5 分钟，也不用重新扫码）
+              row.title = zh ? '点一下重新检测酷狗登录/会员状态' : 'Click to re-check';
+              row.addEventListener('click', () => { void kgProbeNow(); });
+              row.append(el('span', 'np-kg-k', k.state), v);
+              rows.append(row);
+            }
             kgAddRow(k.id, kgSnap.userid || k.noId);
             kgAddRow(k.tok, kgSnap.tokenSet ? `${k.tokTail}${kgSnap.tokenTail}` : k.noTok);
             kgAddRow(k.mid, kgSnap.mid ? `${kgSnap.mid} · ${kgSnap.dfid}` : k.noId);
@@ -2423,12 +2598,12 @@ export default {
                 albumId: s.albumId,
                 source: 'kugou-search',
               });
-              ui.toast(
+              toast(
                 (r && r.message) || (r && r.ok ? (zh ? '已开始播放' : 'Playing') : (r && r.error) || (zh ? '播放失败' : 'Failed')),
                 r && r.ok ? 'ok' : 'bad',
               );
             } catch (e) {
-              ui.toast(e instanceof Error ? e.message : String(e), 'bad');
+              toast(e instanceof Error ? e.message : String(e), 'bad');
             } finally {
               kgPlayBusy = false;
               row.classList.remove('np-busy');
@@ -2436,9 +2611,31 @@ export default {
             }
           }
 
+          /* 0.2.60：状态行点一下就重新检测（会员刚续费、或者卡片开着一整天了）。
+             探针 600ms，只打一次 songinfo，不碰浏览器。 */
+          async function kgProbeNow() {
+            try {
+              const p = await call('kugouProbe');
+              if (p && p.state) {
+                kgSnap = { ...(kgSnap || {}), state: p.state, stateText: p.text || '', probedAt: Date.now() };
+                paintKugou();
+              }
+            } catch { /* 探针失败就保持原样 */ }
+          }
+
           async function kgReload() {
             try {
               kgSnap = await call('kugouSnapshot');
+              // 0.2.60：以前只在「还没探过」时探一次，探针结果一直不失效 ——
+              // 会员续费后卡片还挂着「会员已过期」。现在超过 5 分钟（PROBE_TTL_MS）就重探。
+              const age = Date.now() - Number(kgSnap && kgSnap.probedAt || 0);
+              const stale = !kgSnap || !kgSnap.state || kgSnap.state === 'unknown' || !(age < 5 * 60 * 1000);
+              if (kgSnap && kgSnap.ready && stale) {
+                try {
+                  const p = await call('kugouProbe');
+                  if (p && p.state) kgSnap = { ...kgSnap, state: p.state, stateText: p.text || '', probedAt: Date.now() };
+                } catch { /* 探针失败不影响卡面 */ }
+              }
               paintKugou();
             } catch (e) {
               kgNote = { text: e instanceof Error ? e.message : String(e), bad: true };
@@ -2454,12 +2651,13 @@ export default {
             kgPaintNote();
             try {
               const r = await call('kugouFetchToken');
-              if (r && r.ok && r.ready) {
+              // 0.2.59：只认「ok 且真的写回配置」；会员过期虽然登录成功，也要把那句话显示出来。
+              if (r && r.ok && r.saved) {
                 kgSnap = r;
-                kgNote = { text: k.ok + k.okTail };
+                kgNote = { text: r.text || (k.ok + k.okTail), bad: r.state === 'vip-expired' };
               } else if (r && r.needLogin) {
                 kgSnap = r;
-                kgNote = { text: (r.hint || k.guide), bad: true };
+                kgNote = { text: r.hint || r.text || k.guide, bad: true };
                 guide.hidden = false;
               } else {
                 kgSnap = (r && r.ok !== undefined) ? r : await call('kugouSnapshot');
@@ -2698,12 +2896,12 @@ export default {
                 id: s.id,
                 source: 'netease-search',
               });
-              ui.toast(
+              toast(
                 (r && r.message) || (r && r.ok ? (zh ? '已开始播放' : 'Playing') : (r && r.error) || (zh ? '播放失败' : 'Failed')),
                 r && r.ok ? 'ok' : 'bad',
               );
             } catch (e) {
-              ui.toast(e instanceof Error ? e.message : String(e), 'bad');
+              toast(e instanceof Error ? e.message : String(e), 'bad');
             } finally {
               npPlayBusy = false;
               row.classList.remove('np-busy');

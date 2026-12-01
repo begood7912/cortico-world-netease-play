@@ -12,7 +12,8 @@
  */
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { neteaseUrl, neteaseResolve, kugouUrl, kugouClientUrl } from './playlink.js';
+import { neteaseUrl, neteaseResolve, kugouUrl, kugouClientUrl, altAcross } from './playlink.js';
+import { rememberAlt, rememberBad, altLabel } from './songalts.js';
 import { resolveIdentity } from './identity.js';
 import { fillTrackDuration, getTrack } from './trackdb.js';
 import * as mpvio from './mpvio.js';
@@ -94,7 +95,7 @@ function openKugou(exe, url) {
  * 播一首。`s` 形状：{ name|title, artist, id, hash, albumId }。
  * 返回跟 playSong 同一套 {ok, message, title, artist, reason, ms}。
  */
-export async function playOnBackend(cfg, s, by, backendId, opts = {}) {
+export async function playOnce(cfg, s, by, backendId, opts = {}) {
   const t0 = Date.now();
   const c = cfg || {};
   const enqueue = opts.enqueue === true;
@@ -162,6 +163,9 @@ export async function playOnBackend(cfg, s, by, backendId, opts = {}) {
       message: r.message || (r.ok ? `正在放：${r.title || title}` : (r.error || '没放成')),
       ms: Date.now() - t0,
       backend: backendId,
+      /* 0.2.62：失败时如果另一个音源能放，就把「换源」这条路一起带回去 ——
+         前端把它画成提示框上的一个按钮，点一下就走 MPV 播，不用等客户端。 */
+      ...(r.alt ? { alt: r.alt, altLabel: r.altLabel || altLabel(r.alt), altState: str(r.altState) } : {}),
       ...(Array.isArray(r.candidates) && r.candidates.length ? {
         candidates: r.candidates.slice(0, 5).map((c) => ({
           name: str(c.name), artist: str(c.artist || c.singer), id: str(c.id), hash: str(c.hash),
@@ -238,7 +242,25 @@ export async function playOnBackend(cfg, s, by, backendId, opts = {}) {
         const dm = wantDur
           ? await fillTrackDuration(c, { source: 'kugou', id: str(meta.mixSongId) || mixSongId, hash: str(meta.hash) || hash, title, artist, albumId: albumId }, 5000)
           : 0;
-        return finish({ ok: false, error: meta.error || '取不到酷狗的直链', pick: meta.pick, candidates: meta.candidates, durationMs: dm, durationSource: 'kugou' });
+        /* 0.2.62（用户口径）：酷狗放不了（要单独买 / 没资源 / 会员不覆盖）时，
+           先看**另一个音源**能不能放 —— 记录过的直接用，没记录就搜一次并验活，
+           把「换网易云放」带回去做按钮。换了就走 MPV，不经客户端。
+           有按钮时提示语要短：框就那么大，原因一句、办法交给按钮。 */
+        let alt = null;
+        const st = str(meta.state);
+        if (st === 'paid' || st === 'unavailable' || st === 'need-vip') {
+          try { alt = await altAcross(c, 'kugou', title, artist); } catch { alt = null; }
+          try { rememberBad('kugou', title, artist, st); } catch { /* 记不上不影响这次提示 */ }
+        }
+        const shortNote = alt
+          ? (st === 'paid' ? `《${title}》酷狗要单独购买 · 会员不含`
+            : st === 'need-vip' ? `《${title}》会员过期，连试听都不给`
+              : `酷狗没有《${title}》的可播资源`)
+          : '';
+        return finish({
+          ok: false, error: meta.error || '取不到酷狗的直链', pick: meta.pick, candidates: meta.candidates,
+          message: shortNote || '', durationMs: dm, durationSource: 'kugou', alt, altState: st,
+        });
       }
       const dm = wantDur
         ? await fillTrackDuration(c, {
@@ -250,11 +272,20 @@ export async function playOnBackend(cfg, s, by, backendId, opts = {}) {
       const now = { title: meta.name || title, artist: meta.artist || artist, hash: meta.hash, albumId: meta.albumId, mixSongId: meta.mixSongId, source: 'kugou', ...listOpts };
       const r = enqueue ? await mpvio.enqueueUrl(meta.url, now) : await mpvio.playUrl(meta.url, now);
       if (!r.ok) return finish({ ok: false, error: r.error || 'MPV 没放起来', reason: r.reason || '', durationMs: dm, durationSource: 'kugou' });
+      // 0.2.62：这一版真放上了 → 记下来，万一以后网易云那侧放不了，反手就能用这条。
+      try {
+        rememberAlt('netease', title, artist, {
+          kind: 'kugou', hash: str(meta.hash), albumId: str(meta.albumId),
+          mixSongId: str(meta.mixSongId) || mixSongId, title: meta.name || title, artist: meta.artist || artist,
+        });
+      } catch { /* 记不上不影响播放 */ }
       return finish({
         ok: true, title: meta.name || title, artist: meta.artist || artist,
-        message: enqueue ? `已加入队列：${meta.name || title}` : `MPV 正在放：${meta.name || title}`,
+        // 0.2.59：会员过期会拿到 128k 试听（放一小段就停），必须把原因跟着回执说清楚。
+        message: `${enqueue ? `已加入队列：${meta.name || title}` : `MPV 正在放：${meta.name || title}`}${meta.note ? `（${meta.note}）` : ''}`,
         sid: str(meta.mixSongId) || str(meta.hash) || mixSongId, pick: meta.pick,
         durationMs: dm, durationSource: 'kugou',
+        vipExpired: Boolean(meta.vipExpired), state: meta.state || '',
       });
     }
 
@@ -310,7 +341,20 @@ export async function playOnBackend(cfg, s, by, backendId, opts = {}) {
         const dm = wantDur
           ? await fillTrackDuration(c, { source: 'netease', id: str(sid), hash: '', title, artist }, 5000)
           : 0;
-        return finish({ ok: false, error: meta.error || '取不到网易云直链', sid, durationMs: dm, durationSource: 'netease' });
+        /* 0.2.62：网易云这边放不了（会员/无版权）→ 看酷狗那一版能不能放，带回去做按钮。
+           0.2.63：有按钮时提示语压成一句，说清「为什么」—— VIP 和没版权是两回事。 */
+        let alt = null;
+        try { alt = await altAcross(c, 'netease', title, artist); } catch { alt = null; }
+        try { rememberBad('netease', title, artist, 'unavailable'); } catch { /* 记不上不影响提示 */ }
+        const raw = String(meta.error || '');
+        const why = /vip|会员|付费|code=200/i.test(raw) ? '网易云要 VIP'
+          : /版权|copyright/i.test(raw) ? '网易云没这首歌的版权'
+            : '网易云取不到直链';
+        return finish({
+          ok: false, error: meta.error || '取不到网易云直链', sid,
+          message: alt ? `《${title}》${why} · 酷狗有这一版` : '',
+          durationMs: dm, durationSource: 'netease', alt,
+        });
       }
       const finalTitle = nm || title;
       const dm = wantDur
@@ -322,6 +366,11 @@ export async function playOnBackend(cfg, s, by, backendId, opts = {}) {
       const now = { title: finalTitle, artist: ar2 || artist, source: 'netease', id: str(sid), ...listOpts };
       const r = enqueue ? await mpvio.enqueueUrl(meta.url, now) : await mpvio.playUrl(meta.url, now);
       if (!r.ok) return finish({ ok: false, error: r.error || 'MPV 没放起来', reason: r.reason || '', sid, durationMs: dm, durationSource: 'netease' });
+      // 0.2.62：这条网易云 id 真能放 → 记下来；以后酷狗那侧放不了，直接用它换源。
+      try {
+        rememberAlt('kugou', title, artist, { kind: 'netease', id: str(sid), title: finalTitle, artist: ar2 || artist });
+        if (finalTitle !== title) rememberAlt('kugou', finalTitle, ar2 || artist, { kind: 'netease', id: str(sid) });
+      } catch { /* 记不上不影响播放 */ }
       return finish({ ok: true, message: enqueue ? `已加入队列：${finalTitle}` : `MPV 正在放：${finalTitle}`, sid, durationMs: dm, durationSource: 'netease' });
     }
   } catch (e) {
@@ -329,4 +378,74 @@ export async function playOnBackend(cfg, s, by, backendId, opts = {}) {
   }
 
   return finish({ ok: false, error: `不认识的播放后端：${backendId || '(空)'}` });
+}
+
+const SRC_CN = { kugou: '酷狗', netease: '网易云' };
+
+/**
+ * 0.2.64（用户口径）：AI 点歌**自己跨源**，不用等人点按钮。
+ *
+ * 用户原话：「AI 点歌那边直接做跨源搜索，首先是当前源，歌曲和歌手对得上直接播；
+ * 对不上跨源搜索，能够找到播放就直接播放，并且提示当前源没有、已用什么源播放」，
+ * 「这个也是只针对 MPV，如果是客户端正常提示」；
+ * 又补：「不是 VIP 也跨源，正常提示；两边都有、两边都没有、或者一边有需要 VIP」。
+ *
+ * 所以这里只做一件事：当前源放不了（含「没有完全对得上的版本」）→ 拿 `altAcross` 找的那一版
+ * 直接在**另一个 MPV 后端**上放；放成了就把提示改成「当前源没有 · 已用X放（VIP 情况）」。
+ * 客户端档（netease-client / kugou-client）调用方不会传 crossSource，行为一字不改。
+ */
+export async function playOnBackend(cfg, s, by, backendId, opts = {}) {
+  const out = await playOnce(cfg, s, by, backendId, opts);
+  if (!out || out.ok !== false || opts.crossSource !== true) return out;
+  /* 播放器本身出问题（MPV 起不来、后端名不认得、没歌名）不是「这个源没有」，
+     跨源也救不了，原样返回。 */
+  const infra = /MPV 没放起来|起不来|不认识的播放后端|没给歌名|找不到/.test(
+    `${out.message || ''} ${out.reason || ''}`,
+  );
+  if (infra) return out;
+
+  /* 0.2.64：失败可能发生在**搜索阶段**（歌名+歌手对不上、只搜到别的版本），
+     那时候 playOnce 还没走到取链，手里没有 alt —— 这里补一次跨源搜索。 */
+  let alt = out.alt;
+  if (!alt) {
+    const k = backendId === 'mpv-kugou' ? 'kugou' : 'netease';
+    try { alt = await altAcross(cfg, k, String((s && (s.title || s.name)) || ''), String((s && s.artist) || '')); } catch { alt = null; }
+  }
+  if (!alt) return out;
+
+  const other = alt.kind === 'kugou' ? 'mpv-kugou' : 'mpv-netease';
+  if (other === backendId) return out;   // 同一档就不要再绕一圈
+
+  let r2 = null;
+  try {
+    r2 = await playOnce(cfg, {
+      title: alt.title || out.title,
+      artist: alt.artist || out.artist,
+      id: alt.kind === 'netease' ? String(alt.id || '') : '',
+      hash: String(alt.hash || ''),
+      albumId: String(alt.albumId || ''),
+      mixSongId: String(alt.mixSongId || ''),
+      needDuration: s && s.needDuration === true,
+    }, by, other, { ...opts, crossSource: false });
+  } catch (e) {
+    r2 = { ok: false, error: String((e && e.message) || e) };
+  }
+  if (!r2 || !r2.ok) return out;
+
+  const from = SRC_CN[backendId === 'mpv-kugou' ? 'kugou' : 'netease'];
+  const to = SRC_CN[alt.kind === 'kugou' ? 'kugou' : 'netease'];
+  /* VIP 情况照用户口径说清：那边免费 / 两边都要会员。
+     「两边都没有」「一边有」都落在这两句里，不再细分，提示框就一行。 */
+  const vip = Number(alt.fee) > 0 ? '两边都要会员' : '那边免费';
+  /* 提示语优先沿用当前源给的那句（「酷狗要单独购买」「网易云要 VIP」这类《》开头的人话），
+     搜索阶段那种「请按候选定准歌名/歌手」是给 AI 看的，不能念给用户听，落回通用句。 */
+  const raw = String(out.message || '').trim().replace(/\s*·\s*(酷狗|网易云)有这一版\s*$/, '');
+  const base = /^《/.test(raw) ? raw : '';
+  const head = base || `《${out.title || (s && (s.title || s.name)) || ''}》${from}没有对得上的版本`;
+  return {
+    ...r2,
+    message: `${head} · 已用${to}放${base ? '' : `（${vip}）`}`,
+    switchedFrom: backendId,
+    switchedTo: other,
+  };
 }

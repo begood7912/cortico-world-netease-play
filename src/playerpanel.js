@@ -219,8 +219,12 @@ export function playerSnapshot(cfg) {
     },
     /* 这一页里其他卡要不要灰掉，全看这几个布尔 —— 前端不自己算规则。 */
     dim: {
-      kugouCard: !needs.needsKugou,
-      neteaseCard: !needs.needsNetease,
+      /* 0.2.65（用户口径）：**两张账号卡永远不变灰**。
+         原话：「这个 MPV 那边选定变灰就没用了，那个取消，可以都填」。
+         现在点歌会跨源（酷狗放不了自动用网易云、反之亦然），两边账号/token 都得能填，
+         不能因为当前选了酷狗就把「网易云账号」锁死。 */
+      kugouCard: false,
+      neteaseCard: false,
       mpvBlock: !needs.needsMpv,
       /* 设置页「听歌设置」卡只对网易云客户端有效：歌单/加喜欢/重启客户端都走它 */
       listeningCard: !needs.needsNeteaseClient,

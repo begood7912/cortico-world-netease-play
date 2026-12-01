@@ -173,8 +173,18 @@ const bar = () => ev(`(()=>{
      3.1.10 实测：暂停时播放键的图标是 cmd-icon-play，播放时同一处是 cmd-icon-pause。
      以前这里只读 id 和文本，所以「双击把正在播的那首切成了暂停」这种失败看不见
      （id 对得上 → 判定成功 → 播报说播了，其实静音）。 */
-  const host=hits.length ? hits[0].e : null;
-  if (host) playing=!!host.querySelector('[class*="cmd-icon-pause"]');
+  /* 0.2.58：原来读 '[class*="cmd-icon-pause"]' 在不在。实测播放条里 play / pause 两个图标
+     同时挂在 DOM 里、都是 24×24 可见（computed display 都是 block），这段判定恒为 true ——
+     等于「永远在放」，暂停时也报成功。
+     改成读播放键自己的 data-log：params.type 是 "pause"（按下去会暂停＝正在放）
+     还是 "play"（按下去会播放＝已经停了）。2026-11-30 实测按一下翻一次，和进度条完全同步。 */
+  const btn=document.querySelector('[data-log*="btn_pc_minibar_play"]');
+  if (btn) {
+    try {
+      const bt=(JSON.parse(btn.getAttribute('data-log')||'{}').params||{}).type||'';
+      if (bt==='pause') playing=true; else if (bt==='play') playing=false;
+    } catch(e){}
+  }
   return JSON.stringify({t:t,cid:cid,n:n,playing:playing});
 })()`);
 const pageHead = () => ev(`(()=>{const h=document.querySelector('h1,h2');return h?(h.textContent||'').trim():''})()`);
@@ -345,9 +355,51 @@ async function firstRowUsable() {
   return raw ? JSON.parse(raw) : null;
 }
 
+/* 0.2.58（2026-11-30 实测）：网易云客户端现在 add 完**不会自动刷新当前歌单页的列表** ——
+   服务端 300ms 就把歌顶到 #1，页面 DOM 连 3 秒都不变，于是 ④「等第一行变成目标」永远等不到，
+   每趟白耗 2.5 秒、三趟全废。用户看到的就是「歌都加进歌单了，一首都不播」。
+   点「同名那个歌单项」没用（路由没变就不重新取数，实测连点三次还是旧列表）；
+   **切到别的歌单再切回来**才会按新数据重挂载一次，实测 250ms 列表就刷新到位，
+   而且不打断正在播放的歌（进度 00:28→00:31 连续）。
+   返回 false 表示侧栏只有这一个歌单、切不动（那就只能靠调用方超时收场）。 */
+async function remountPlaylist(name) {
+  if (!name) return false;
+  const other = await ev(`(()=>{
+    const want=${JSON.stringify(name)};
+    const items=[...document.querySelectorAll('[class*=PlayListItemContent]')]
+      .filter(e=>(e.textContent||'').trim() && (e.textContent||'').trim()!==want)
+      .filter(e=>{const g=e.getBoundingClientRect();return g.width>8;});
+    const t=items[0];
+    if(!t) return '';
+    const o={bubbles:true,cancelable:true,view:window,button:0};
+    t.dispatchEvent(new PointerEvent('pointerdown',o));
+    t.dispatchEvent(new MouseEvent('mousedown',o));
+    t.dispatchEvent(new MouseEvent('mouseup',o));
+    t.dispatchEvent(new MouseEvent('click',o));
+    return (t.textContent||'').trim();
+  })()`);
+  if (!other) return false;
+  // 等它真的离开目标歌单（标题变了），再点回来
+  for (let i = 0; i < 8; i += 1) {
+    await sleep(70);
+    const h = await pageHead();
+    if (h && h !== name) break;
+  }
+  if (!(await sidebarClick(name))) return false;
+  for (let i = 0; i < 12; i += 1) {
+    await sleep(80);
+    if ((await pageHead()) === name) break;
+  }
+  // 标题对上≠列表画完：再等第一行真的冒出来
+  for (let i = 0; i < 13; i += 1) {
+    if (await firstRow()) return true;
+    await sleep(80);
+  }
+  return false;
+}
+
 async function dblRow(row) {
-  await click(row.x, row.y, 1);
-  await sleep(70);
+  await click(row.x, row.y, 1);  await sleep(70);
   await click(row.x, row.y, 2);
 }
 
@@ -649,13 +701,10 @@ try {
     if (pid2 && String(pid2) !== String(pid)) {
       pid = pid2;
       /* 光换 id 还不够：页面这会儿挂的是「已经不存在的那个歌单」的旧内容
-         （实测：head 对得上，列表里却是旧歌单那几行）—— 得重新点一次同名侧栏项，
-         逼它按新 id 再拉一遍，否则后面「等第一行」永远等不到目标。 */
-      await sidebarClick(wantPlaylist);
-      for (let i = 0; i < 8; i += 1) {
-        await sleep(120);
-        if ((await pageHead()) === wantPlaylist) break;
-      }
+         （实测：head 对得上，列表里却是旧歌单那几行）—— 得让它按新 id 重拉一遍。
+         0.2.58：原来这里点「同名侧栏项」，实测是空转（路由没变 → 不重新取数，
+         点三次列表还是旧的）；改成跟 ④ 同一招「切走再切回」。 */
+      await remountPlaylist(wantPlaylist);
       added = await addTo();
     }
   }
@@ -670,14 +719,24 @@ try {
   // 0.1.21：12×90（1.1 秒）→ 26×90（2.3 秒）。实测加完 345~563ms 就到位，这里给足余量；
   // 超时才是真失败（以前 1.1 秒卡死过几次「第一行还没刷新出来」）。
   // 0.17.41：`rowMatches` 已提到文件上方（① 分支也要用，原来这里有 TDZ）。
+  /* 0.2.58：客户端已经不会自己刷新列表了（见 remountPlaylist 上面那段）。
+     先给 0.45 秒看它自己会不会换（旧版本会，新版本不会）；
+     没换就「切走再切回」强制重挂载一次，再等 1.2 秒。
+     正常一趟：api 260ms + 等 450ms + 重挂载 ~500ms + 行到位 ~150ms ≈ 1.4 秒；
+     原来这条路上是 2.5 秒白等 + 三趟全废（约 8.7 秒、一首都不播）。 */
   let row = null;
-  for (let i = 0; i < 26; i += 1) {
+  let remounted = false;
+  for (let i = 0; i < 40; i += 1) {
     await sleep(90);
     const r = await firstRowUsable();
     if (isTargetRow(r)) { row = r; break; }
+    if (!remounted && i >= 4) {
+      remounted = await remountPlaylist(wantPlaylist);
+      if (remounted) { how = `${how}+remount`; mark("remount"); }
+    }
   }
   mark("row");
-  if (!row) done({ ok: false, reason: "first-row-not-target", how, id: wantId, searched, wantName, wantArtist });
+  if (!row) done({ ok: false, reason: "first-row-not-target", how, id: wantId, searched, wantName, wantArtist, remounted });
   // 0.1.30：坐标必须真的落在这一行上，否则点了也只会点到别的东西（黑胶页/浮层）
   if (!(await pointOnRow(row.x, row.y))) {
     done({ ok: false, reason: "row-covered", how, id: wantId, played: row.txt, searched, wantName, wantArtist });

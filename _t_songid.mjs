@@ -1,4 +1,10 @@
-import { resolveId, remember, cachedId, cachedIds, resolveMany, _resetForTest } from './src/songid.js';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+
+// 0.2.58：失败计数会落盘，测试别写到真 data 目录里去
+process.env.NCM_SONGID_MISS_FILE = join(tmpdir(), `ncm-miss-test-${process.pid}-${Date.now()}.json`);
+
+const { resolveId, remember, cachedId, cachedIds, resolveMany, _resetForTest } = await import('./src/songid.js');
 
 let pass = 0;
 let fail = 0;

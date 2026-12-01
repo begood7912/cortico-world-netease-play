@@ -76,13 +76,105 @@ export function setKugouPersist(fn) {
   kugouPersistHook = typeof fn === 'function' ? fn : null;
 }
 
+/* ------------------------------------------------------------------ */
+/* 0.2.59：登录态四态。30020 单看分不出「没登录」和「登录失效」，          */
+/* 会员过期更是不报错（err_code=0 + is_free_part=1 + 128k 试听），        */
+/* 所以统一由一次探针定态，文案直接告诉用户下一步做什么。                  */
+/* ------------------------------------------------------------------ */
+
+export const KUGOU_STATE = {
+  ok: 'ok',
+  vipExpired: 'vip-expired',
+  loginExpired: 'login-expired',
+  noLogin: 'no-login',
+  error: 'error',
+  net: 'net',
+  unknown: 'unknown',
+  // 0.2.59：30010 = 这一档音质在酷狗已经没有资源（返回 data:[]），高品/无损常见。
+  unavailable: 'unavailable',
+  // 0.2.59：err_code=0 但 play_url 是空串 —— 会员过期/付费歌，连试听都不给。
+  needVip: 'need-vip',
+  // 0.2.60：会员确认有效、但这首歌是付费数字专辑/单曲（要单独买）—— 跟会员无关。
+  paid: 'paid',
+  // 0.2.60：没直链，而且会员状态没查成（网络/探针失败）—— 不硬说「会员过期」。
+  noLink: 'no-link',
+};
+
+/** 一句话说清「现在什么状态、你要做什么」。 */
+export const KUGOU_STATE_TEXT = {
+  ok: '酷狗登录正常，会员有效',
+  'vip-expired': '酷狗会员已过期：目前只能取到 128k 试听片段（约 30 秒），续费后自动恢复，不用重新登录',
+  'login-expired': '酷狗登录已失效：请重新扫码登录（设置 → 酷狗账号 → 登录并获取 ID）',
+  'no-login': '还没登录酷狗：请先扫码登录（设置 → 酷狗账号 → 登录并获取 ID）',
+  error: '酷狗接口返回异常，稍后重试',
+  net: '连不上酷狗接口：检查网络或代理后重试',
+  unknown: '已保存 token，还没验证：点「登录并获取 ID」验一次',
+  unavailable: '酷狗没有这首歌的可播资源（可能已下架或没版权）：换一首，或在设置里换回网易云音源',
+  'need-vip': '酷狗会员已过期：这首歌连试听都不给（会员/付费专享），续费后自动恢复；先换一首，或在设置里换回网易云音源',
+  paid: '这首在酷狗要单独购买（付费数字专辑/单曲），会员也放不了：换一首，或在设置里换回网易云音源',
+  'no-link': '酷狗没给这首歌直链（可能是付费专享，会员状态也没查成）：换一首，或在设置里换回网易云音源',
+};
+
+export function kugouStateText(state) {
+  return KUGOU_STATE_TEXT[state] || KUGOU_STATE_TEXT.error;
+}
+
+/** 最近一次探针结果（卡片和失败提示共用，避免每屏都打一次接口）。 */
+let kugouLastProbe = null;
+export function kugouLastState() {
+  return kugouLastProbe;
+}
+
+/**
+ * 0.2.60：探针有有效期。以前探过一次就一直用那个结论 —— 用户续了会员，
+ * 卡片上还挂着「会员已过期」，只能靠「登录并获取 ID」或重启才刷新。
+ * 5 分钟内复用，过期就重打一次 songinfo（约 600ms）。
+ */
+export const PROBE_TTL_MS = 5 * 60 * 1000;
+
+/** 只给测试用：清掉探针缓存，让下一次 ensure 一定真打接口。 */
+export function _resetKugouProbe() { kugouLastProbe = null; }
+
+export async function kugouEnsureProbe(cfg, maxAgeMs = PROBE_TTL_MS) {
+  const p = kugouLastProbe;
+  if (p && Number(p.at) && Date.now() - Number(p.at) < maxAgeMs) return p;
+  return kugouProbeToken(cfg);
+}
+
+/**
+ * 0.2.60：拿「真放出来的结果」当证据回写探针缓存 —— 不服的话以接口探针为准。
+ * 只认两种硬证据：
+ *   · 拿到 320k/无损且不是试听 → 会员有效（没会员不可能给 320k）；
+ *   · is_free_part>0 → 会员过期（只给试听）。
+ * 128k 且 free=0 什么都不说明（普通歌本来就给 128k），不动缓存。
+ */
+export function noteKugouEvidence({ bitrate, freePart } = {}) {
+  const br = Number(bitrate) || 0;
+  const fp = Number(freePart) || 0;
+  if (fp > 0) {
+    kugouLastProbe = { state: KUGOU_STATE.vipExpired, at: Date.now(), errCode: 0, bitrate: br, isFreePart: fp };
+    return kugouStateText(KUGOU_STATE.vipExpired);
+  }
+  if (br >= 320) {
+    kugouLastProbe = { state: KUGOU_STATE.ok, at: Date.now(), errCode: 0, bitrate: br, isFreePart: 0 };
+    return kugouStateText(KUGOU_STATE.ok);
+  }
+  return '';
+}
+
 /** 页面第一屏要的全部信息。token 只回尾号，不把明文送到前端去。 */
 export function kugouSnapshot(cfg) {
   const c = cfg || {};
   const token = kugouToken(c);
+  const has = Boolean(token && kugouUserid(c));
+  const probe = kugouLastProbe;
+  const state = probe && probe.state ? probe.state : (has ? KUGOU_STATE.unknown : KUGOU_STATE.noLogin);
   return {
     ok: true,
-    ready: Boolean(token && kugouUserid(c)),
+    state,
+    stateText: kugouStateText(state),
+    probedAt: Number(probe && probe.at) || 0,
+    ready: has,
     userid: kugouUserid(c),
     tokenSet: Boolean(token),
     tokenTail: token ? token.slice(-6) : '',
@@ -106,13 +198,16 @@ export function kugouSign(params) {
 }
 
 /**
- * 用当前 token 真打一次 songinfo，确认这枚 token 还能用。
- * 返回 { ok, errCode, bitrate }。失败不抛。
+ * 用当前 token 真打一次 songinfo，确认这枚 token 还能用，并顺手定出四态。
+ * 返回 { ok, state, text, errCode, bitrate, isFreePart }。失败不抛。
  */
 export async function kugouProbeToken(cfg, timeoutMs = 8000) {
   const userId = kugouUserid(cfg);
   const token = kugouToken(cfg);
-  if (!userId || !token) return { ok: false, reason: 'no-token' };
+  if (!userId || !token) {
+    kugouLastProbe = { state: KUGOU_STATE.noLogin, at: Date.now() };
+    return { ok: false, state: KUGOU_STATE.noLogin, text: kugouStateText(KUGOU_STATE.noLogin), reason: 'no-token' };
+  }
   const p = {
     srcappid: '2919',
     clientver: '20000',
@@ -138,14 +233,28 @@ export async function kugouProbeToken(cfg, timeoutMs = 8000) {
     });
     const j = await r.json();
     const d = (j && j.data) || {};
+    const errCode = Number(j && j.err_code) || 0;
+    const bitrate = Number(d.bitrate) || 0;
+    const isFreePart = Number(d.is_free_part) || 0;
+    // 30020 = 登录态被拒（没登录、token 过期、假 token 都报这个码）；
+    // err_code=0 但有直链且 is_free_part=1 = 登录没问题、只是没会员，只给 128k 试听。
+    let state;
+    if (errCode === 0 && d.play_url) state = isFreePart ? KUGOU_STATE.vipExpired : KUGOU_STATE.ok;
+    else if (errCode === 30020) state = KUGOU_STATE.loginExpired;
+    else state = KUGOU_STATE.error;
+    kugouLastProbe = { state, at: Date.now(), errCode, bitrate, isFreePart };
     return {
-      ok: j.err_code === 0 && Boolean(d.play_url),
-      errCode: j.err_code,
-      bitrate: d.bitrate,
-      isFreePart: d.is_free_part,
+      // ok 只表示「登录本身是通的」，会员过期也算通，取链层再按 freePart 决定说什么。
+      ok: state === KUGOU_STATE.ok || state === KUGOU_STATE.vipExpired,
+      state,
+      text: kugouStateText(state),
+      errCode,
+      bitrate,
+      isFreePart,
     };
   } catch (e) {
-    return { ok: false, reason: 'net', error: String((e && e.message) || e) };
+    kugouLastProbe = { state: KUGOU_STATE.net, at: Date.now() };
+    return { ok: false, state: KUGOU_STATE.net, text: kugouStateText(KUGOU_STATE.net), reason: 'net', error: String((e && e.message) || e) };
   }
 }
 
@@ -172,15 +281,32 @@ export async function kugouAutoRefresh(cfg, opts = {}) {
     try {
       const ctx = kugouPersistHook ? { persist: kugouPersistHook } : null;
       const r = await kugouFetchToken(ctx, cfg, { waitMs, headless: true });
-      if (r && r.ok) {
+      // 0.2.59：必须同时看 saved —— 光看 ok 会被旧的 snapshot 覆盖骗过，永远以为续上了。
+      if (r && r.ok && r.saved) {
         kugouAutoRefreshFailUntil = 0;
         kugouAutoRefreshLastFail = null;
-        return { ok: true, saved: Boolean(r.saved), probe: r.probe };
+        return { ok: true, saved: true, state: r.state || KUGOU_STATE.ok, probe: r.probe, text: r.text || '' };
       }
+      if (r && r.ok && !r.saved) {
+        // 抓到了 token 但没能写回配置：当成失败，别让调用方以为可以重试取链。
+        const out = {
+          ok: false,
+          needLogin: true,
+          state: r.state || KUGOU_STATE.loginExpired,
+          text: kugouStateText(r.state || KUGOU_STATE.loginExpired),
+          error: '取到了 token 但没能写回配置，请点「登录并获取 ID」重试',
+        };
+        kugouAutoRefreshLastFail = out;
+        kugouAutoRefreshFailUntil = Date.now() + 15 * 60 * 1000;
+        return out;
+      }
+      const state = (r && r.state) || KUGOU_STATE.loginExpired;
       const out = {
         ok: false,
-        needLogin: Boolean(r && r.needLogin),
-        error: String((r && (r.hint || r.error)) || '自动刷新 token 失败'),
+        needLogin: true,
+        state,
+        text: kugouStateText(state),
+        error: String((r && (r.error || r.hint)) || kugouStateText(state)),
       };
       kugouAutoRefreshLastFail = out;
       kugouAutoRefreshFailUntil = Date.now() + 15 * 60 * 1000;
@@ -350,7 +476,9 @@ export async function kugouOpenLogin() {
 export async function kugouFetchToken(ctx, cfg, opts = {}) {
   const waitMs = Math.min(Math.max(Number(opts.waitMs) || 14000, 3000), 30000);
   const open = await kugouOpenBrowser(SONG_URL, { headless: opts.headless === true });
-  if (!open.ok) return { ok: false, error: open.error, ...kugouSnapshot(cfg) };
+  // 0.2.59：snapshot 必须放在最前面 —— 它写死 ok:true，放后面会把 ok:false/needLogin 全盖掉，
+  // 结果「自动刷新」永远以为续上了、设置页失败也显示成功。
+  if (!open.ok) return { ...kugouSnapshot(cfg), ok: false, error: open.error };
   const closeHeadless = () => {
     if (opts.headless === true && open.launched && open.pid) {
       try { process.kill(open.pid); } catch { /* 已经退了 */ }
@@ -362,7 +490,7 @@ export async function kugouFetchToken(ctx, cfg, opts = {}) {
     targets.find((t) => t.type === 'page');
   if (!page || !page.webSocketDebuggerUrl) {
     closeHeadless();
-    return { ok: false, error: '浏览器里没找到酷狗页面', ...kugouSnapshot(cfg) };
+    return { ...kugouSnapshot(cfg), ok: false, error: '浏览器里没找到酷狗页面' };
   }
 
   // 强制走一次歌曲页，保证 play/songinfo 是「现在」发的（复用的窗口可能停在首页）
@@ -383,12 +511,16 @@ export async function kugouFetchToken(ctx, cfg, opts = {}) {
 
   if (!auth.token) {
     closeHeadless();
+    kugouLastProbe = { state: KUGOU_STATE.noLogin, at: Date.now() };
     return {
+      ...kugouSnapshot(cfg),
       ok: false,
+      saved: false,
       needLogin: true,
+      state: KUGOU_STATE.noLogin,
+      text: kugouStateText(KUGOU_STATE.noLogin),
       sawRequests: urls.length,
       hint: '没抓到登录态。请在刚打开的浏览器窗口里登录酷狗（扫码或手机号），登录后点「登录并获取 ID」。',
-      ...kugouSnapshot(cfg),
     };
   }
 
@@ -403,17 +535,23 @@ export async function kugouFetchToken(ctx, cfg, opts = {}) {
   // 之前是先存再验，30020 的坏 token 也会落盘，面板还显示成功。
   const trialCfg = { ...(cfg || {}), ...patch };
   const probe = await kugouProbeToken(trialCfg);
+  // 登录有效（含「会员过期但登录没问题」）才写配置；30020 的坏 token 不落盘。
   if (probe.ok) {
     persist(ctx, cfg, patch);
     Object.assign(cfg || {}, patch);
   }
   closeHeadless();
+  const state = probe.state || KUGOU_STATE.error;
   return {
+    ...kugouSnapshot(cfg),
     ok: Boolean(probe.ok),
     saved: Boolean(probe.ok),
+    state,
+    text: kugouStateText(state),
     probe,
-    error: probe.ok ? '' : `token 取到了，但验证没过（err_code=${probe.errCode || probe.reason}）`,
-    ...kugouSnapshot(cfg),
+    needLogin: state === KUGOU_STATE.loginExpired || state === KUGOU_STATE.noLogin,
+    hint: probe.ok ? kugouStateText(state) : '',
+    error: probe.ok ? '' : `token 取到了，但验证没过（err_code=${probe.errCode || probe.reason || state}）：${kugouStateText(state)}`,
   };
 }
 
@@ -422,6 +560,8 @@ export function kugouClear(ctx, cfg) {
   const patch = { kugouUserid: '', kugouToken: '', kugouMid: '', kugouDfid: '', kugouTokenAt: 0 };
   persist(ctx, cfg, patch);
   Object.assign(cfg || {}, patch);
+  // 清掉登录态就把探针缓存一起清掉，别让卡片还挂着「登录失效/会员过期」的旧结论。
+  kugouLastProbe = { state: KUGOU_STATE.noLogin, at: Date.now() };
   return { ok: true, cleared: true, ...kugouSnapshot(cfg) };
 }
 

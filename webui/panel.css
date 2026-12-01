@@ -974,6 +974,8 @@
 .np-kg-row { display: flex; gap: 10px; padding: 2px 0; font-size: 12px; line-height: 1.6; }
 .np-kg-k { flex: 0 0 76px; color: #8a8f98; }
 .np-kg-v { flex: 1; min-width: 0; word-break: break-all; }
+/* 0.2.59：登录态那一行——未登录/登录失效/会员过期用红色，正常不染色 */
+.np-kg-v.bad { color: #b91c1c; }
 
 /* 0.1.35：酷狗卡里的 MPV 一行、进度条、搜歌结果 */
 .np-kg-label { margin: 14px 0 4px; font-size: 12px; color: #8a8f98; }
@@ -1033,4 +1035,62 @@
 .np-dim input,
 .np-dim select {
   cursor: not-allowed;
+}
+
+/* 0.2.59：面板自己的提示条（`toast()`）。宿主 `ui.toast` 只留 2 秒且重绘就没，
+   这里固定 3 秒；挂 body 上，卡片重绘不影响。 */
+.np-toast {
+  position: fixed;
+  left: 50%;
+  bottom: 26px;
+  transform: translate(-50%, 8px);
+  z-index: 130;
+  box-sizing: border-box;
+  max-width: min(560px, calc(100vw - 32px));
+  padding: 5px 15px;
+  border: 1px solid var(--line-2, #d8d8d8);
+  border-radius: 16px;
+  background: var(--sheet, #fff);
+  color: var(--ink-soft, #555);
+  font-size: 12px;
+  line-height: 1.6;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  /* 0.2.62：提示框上要能点「换源放」，也能悬停暂停计时 —— 不能再是穿透的 */
+  pointer-events: auto;
+  box-shadow: 0 12px 32px -16px rgba(0, 0, 0, 0.35);
+  opacity: 0;
+  transition: opacity 0.18s ease, transform 0.18s ease;
+}
+.np-toast.show {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
+.np-toast.bad {
+  color: #b91c1c;
+  border-color: color-mix(in srgb, #b91c1c 42%, transparent);
+}
+/* 0.2.60：登录状态那一行可以点一下重新检测（会员刚续费，不想等 5 分钟） */
+.np-kg-row.np-kg-state { cursor: pointer; }
+.np-kg-row.np-kg-state:hover .np-kg-k { color: #4c9aef; }
+/* 0.2.62：提示框里带一个按钮（换源放）—— 一行文字 + 一个按钮 */
+.np-toast { display: flex; align-items: center; gap: 10px; }
+.np-toast-txt { flex: 0 1 auto; min-width: 0; }
+.np-toast-btn {
+  flex: 0 0 auto;
+  padding: 2px 10px;
+  border: 1px solid color-mix(in srgb, #4c9aef 45%, transparent);
+  border-radius: 11px;
+  background: color-mix(in srgb, #4c9aef 12%, transparent);
+  color: #2f6fb5;
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.5;
+  cursor: pointer;
+}
+.np-toast-btn:hover { background: color-mix(in srgb, #4c9aef 22%, transparent); }
+.np-toast.bad .np-toast-btn {
+  border-color: color-mix(in srgb, #b91c1c 40%, transparent);
+  background: color-mix(in srgb, #b91c1c 10%, transparent);
+  color: #b91c1c;
 }

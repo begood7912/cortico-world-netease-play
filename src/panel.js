@@ -20,6 +20,8 @@ import { nameById } from './playlists.js';
 import { currentTrack } from './track.js';
 import { getLiked } from './liked.js';
 import { readListens, idleSecs, lastTrack } from './listening.js';
+// 0.2.60（A）：点歌取到的时长落盘，排名页切页/重启后那一格还在
+import { rememberTrackDur, fillDurByClient } from './trackdur.js';
 import { readWants, wantCount, clearWants, addWant } from './wants.js';
 import { peekTake, peekFail, generateTake, peekFailError } from './take.js';
 import { hearCardOn, likedRowOn, takeBodyOn } from './cards.js';
@@ -300,6 +302,10 @@ async function rankSnapshot(limits = { rankTracks: 100, rankArtists: 30 }, cfg =
     });
   }
 
+  /* 0.2.60（A）：流水里没有的那一列，从「点歌时取到的时长」（data\track-dur.json）补上。
+     已有的不动 —— 流水那行带 at，是「真的听过这一版」的证据。 */
+  for (const s of bySong.values()) fillDurByClient(s);
+
   const songs = [...bySong.values()];
 
   // 账本里的行本来就有 id；只听没点过的行上面已查缓存。还差的（老流水、从没查过）
@@ -394,18 +400,29 @@ let lastNowKey = '';// 0.17.54：上一遍看到的「世代号」—— 换歌/
 let lastGen = null;
 
 /** 此刻：在放什么 + 她怎么听这首 + 她喜不喜欢 + 想听清单。 */
-async function nowSnapshot(cfg, ctx) {
-  const now = await currentTrack({ cdpPort: cfg && cfg.cdpPort, fresh: true });
-  const pid = String((cfg && cfg.playlist) || '').trim();
+async function nowSnapshot(cfg, ctx, fresh = true) {
   const c = cfg || {};
+  const pid = String(c.playlist || '').trim();
   // 卡④ 评论跟当前音源走：酷狗读酷狗评论区，网易云读网易云评论区
   const csrc = playerNeeds(c).source;
   const needsNow = playerNeeds(c);
-  /* 0.1.48：非网易云客户端时，标题/歌手/在播状态以 ctlState 为准。
-     以前这里只调 currentTrack()，MPV/酷狗下会回落到 SMTC：歌名可能是对的，
-     playing 却常常是 false（SMTC 不跟 MPV 状态），歌手也可能被别的会话顶掉。
-     这会让面板和采样器/评论念的不是同一首。currentTrack 只留作歌手兜底。 */
-  const ctlNow = await ctlState(c, now).catch(() => null);
+  const clientBackend = needsNow.id === 'netease-client';
+  /* 0.2.58：`fresh` 终于接上了。前端 3 秒一轮的轮询走 snapshot（吃 track 5s / nowplaying 8s 缓存），
+     只有面板「刷新」和用户动作后才传 true。原来这里写死 fresh: true，等于每 3 秒都把
+     CDP → SMTC → 后台 PowerShell 那条 600ms 的链路完整跑一遍，此刻页一进去 CPU 就上去了。 */
+  let now;
+  let ctlNow;
+  if (clientBackend) {
+    now = await currentTrack({ cdpPort: c.cdpPort, fresh });
+    /* 0.1.48：客户端后端的 ctlState 读的就是 currentTrack 给的这几个字段，照旧传进去。 */
+    ctlNow = await ctlState(c, now).catch(() => null);
+  } else {
+    /* 0.2.58（实测 641~953ms → 14ms）：MPV / 酷狗 后端的歌名、歌手、在播状态 ctlState 一次全给
+       （MPV 走管道 14ms）；再花 600ms 走 currentTrack（CDP → SMTC → 后台 PowerShell）纯属白做 ——
+       那一趟本来也拿不到进度，还容易把别的会话的歌手借过来（0.2.16 的教训）。 */
+    ctlNow = await ctlState(c).catch(() => null);
+    now = { ok: !!(ctlNow && ctlNow.ok !== false), app: '', source: needsNow.source };
+  }
   /* 0.17.39（用户口径）：来源开关选哪张卡，就只有哪张卡算数、有数据；
      另一张卡显示「已停用」。快照只向 active 那一路要数据，不 kick 另一路。 */
   const src = activeSource(c);
@@ -414,16 +431,13 @@ async function nowSnapshot(cfg, ctx) {
   let title = String(now.title || '');
   let artist = String(now.artist || '');
   let playing = now.playing === true;
-  if (needsNow.id !== 'netease-client' && ctlNow && ctlNow.ok !== false && String(ctlNow.title || '').trim()) {
-    title = String(ctlNow.title).trim();
-    const baseTitle = String(now.title || '').trim();
-    const ctlArtist = String(ctlNow.artist || '').trim();
-    // 只有 currentTrack 也是同一首时才拿它的歌手兜底，别把网易云/上一首的歌手借过来。
-    // 0.2.16：MPV 下同名歌很多（《斑马，斑马》就有宋冬野/石岩等版本），标题一样也不能借；
-    // MPV 的歌手由 mpvio 落盘的当前曲目给，读不到就留空，绝不再从 SMTC 凑。
-    const smtcArtist = needsNow.backend === 'mpv' ? '' : (baseTitle === title ? String(now.artist || '').trim() : '');
-    artist = ctlArtist || smtcArtist;
-    playing = ctlNow.playing === true;
+  if (!clientBackend) {
+    /* 非客户端后端：标题/歌手/在播状态一律以 ctlState 为准（MPV 的歌手只认 mpvio 落盘那份，
+       绝不再从 SMTC 凑）；ctlState 失败就当没在放，不要拿上一首的字段凑数。 */
+    const ok = !!(ctlNow && ctlNow.ok !== false);
+    title = ok ? String(ctlNow.title || '').trim() : '';
+    artist = ok ? String(ctlNow.artist || '').trim() : '';
+    playing = !!(ok && ctlNow.playing === true);
   }
 
   /* 0.16.42：没在放歌时，卡②③④ 不该是三张空卡 —— 用户口径「第一次启动还是会出错」，
@@ -458,7 +472,9 @@ async function nowSnapshot(cfg, ctx) {
      拿它配预览歌就是错的（getLiked 里也会按歌名比对再放行）。
      这一下最多等 0.6 秒（起一个 node 读 CDP），同一首之后走缓存不出进程。 */
   let liked = '';
-  if (playing && title && likedRowOn(c)) {
+  /* 0.2.58：红心数只能从网易云客户端页面读（getLiked 走 CDP），别的后端一律跳过 ——
+     MPV / 酷狗 本来也读不到，硬读只会白起一个 node。 */
+  if (clientBackend && playing && title && likedRowOn(c)) {
     const lr = await getLiked({ title, artist, cdpPort: c.cdpPort });
     const lbl = lr && lr.ok ? lr.label : '';
     if (lbl) liked = `${artist ? `${artist} ` : ''}《${title}》 · ${lbl}`;
@@ -954,6 +970,22 @@ const playTrack = async (c, a, fromPanel) => {
      不进点歌次数、不进「我喜欢的音乐」；只有「点歌排名」页点击、或工具里用户明确点了歌名才记。 */
   const by = fromPanel === 'now' ? 'auto' : 'user';
   const r = await playSong(applyPick(c, fromPanel), a, by);
+  /* 0.2.60（A）：把「这首歌有多长」落盘。以前只有前端把 durationMs 画进当前页那一格，
+     切页/重启就没了；流水又按「歌名+歌手」归一，两边歌手写法一变（吴琳珂Moske /
+     吴琳珂（莫斯珂））就对不上。这里按音源各记一份，排名页缺哪列补哪列。 */
+  if (r && r.ok && Number(r.durationMs) > 0) {
+    const kind = String(r.durationSource || '').toLowerCase() === 'kugou'
+      ? 'kugou'
+      : (String(r.durationSource || '').toLowerCase() === 'netease' ? 'netease' : '');
+    const title = String((a && (a.title || a.name)) || '').trim();
+    if (kind && title) {
+      try {
+        rememberTrackDur(kind, title, String((a && a.artist) || ''), Number(r.durationMs) / 1000, {
+          id: (a && (a.songId || a.id)) || '',
+        });
+      } catch { /* 记不上不该影响这次播放的返回 */ }
+    }
+  }
   /* 0.17.43（A1）：点歌没成 → 把刚才立的那一轮收掉。
      以前失败也留着 `her-offer` + pending，面板就显示「接力从《X》开始」，
      而实际上什么都没放 —— 用户以为接力在跑，下一轮还会按错的前提接歌。 */
@@ -1102,8 +1134,10 @@ export async function panelInvoke(cfg, panel, method, args, ctx, worldIn) {
   }
 
   if (panel === 'now') {
-    if (method === 'snapshot') return nowSnapshot(cfg, ctx);
-    if (method === 'refresh') return nowSnapshot(cfg, ctx);
+    /* 0.2.58：snapshot = 3 秒轮询（吃缓存），refresh = 面板「刷新」/用户动作后（强制探一次）。
+       两个方法名早就分开了，只是 nowSnapshot 以前不认这个参数 —— 这次接上。 */
+    if (method === 'snapshot') return nowSnapshot(cfg, ctx, false);
+    if (method === 'refresh') return nowSnapshot(cfg, ctx, true);
     /* 0.1.37（用户口径）：头部控制条 —— 播放/暂停、上一首/下一首、音量、拖动进度。
        一律按**当前选的播放器**分发（netease-client / kugou-client / mpv-*）。 */
     if (method === 'ctl') {

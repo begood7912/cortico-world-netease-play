@@ -15,8 +15,14 @@
  */
 import { cachePath, readJson, writeJson, songKey } from './store.js';
 import { external } from './log.js';
+import { purgeSong } from './prune.js';
 
 const FILE = cachePath('songids.json');
+/* 0.2.58：失败的账。听歌流水里混进来的视频 / 播客 / 文件名在这里永远查不到 id，
+   而失败以前不记账 → 每轮补 id 都重跑一遍（一天上千条 no-match）。
+   现在按「歌名|歌手」累计失败次数，到阈值就把那条流水整条删掉（见 prune.js），记录没了自然不再查。 */
+const MISS_FILE = process.env.NCM_SONGID_MISS_FILE || cachePath('songid-miss.json');
+const MISS_LIMIT = Number(process.env.NCM_SONGID_MISS_LIMIT) > 0 ? Number(process.env.NCM_SONGID_MISS_LIMIT) : 20;
 const API = 'https://music.163.com/api/search/get';
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36';
 /** 时长允许的偏差：进度条的 d 是整秒，接口给毫秒，2.5 秒足够容忍取整与片头。 */
@@ -42,6 +48,63 @@ function saveSoon() {
 }
 
 const norm = (s) => String(s || '').toLowerCase().replace(/[\s·・．.()（）\-_/]/g, '');
+
+/* ---------- 失败计数：到 20 次就把这条流水删掉 ---------- */
+
+let miss = null;
+function loadMiss() {
+  if (miss) return miss;
+  const j = readJson(MISS_FILE, null);
+  miss = j && typeof j === 'object' && !Array.isArray(j) ? j : {};
+  return miss;
+}
+function saveMiss() {
+  // 计数很小，直接原子写：进程随时被宿主停掉也不丢数（原来那套 1.5 秒延迟写会把最后一两次丢掉）。
+  writeJson(MISS_FILE, loadMiss());
+}
+
+/**
+ * 记一次「查不到」，返回累计次数。到阈值就把那条记录从听歌流水里删掉。
+ * 不拉黑、不维护名单：记录没了，下一轮补 id 自然没有它可查。
+ */
+function bumpMiss(title, artist) {
+  const k = songKey(title, artist);
+  const m = loadMiss();
+  const cur = m[k] && typeof m[k] === 'object' ? m[k] : { n: 0 };
+  cur.n = (Number(cur.n) || 0) + 1;
+  cur.at = Date.now();
+  cur.title = String(title || '').trim();
+  cur.artist = String(artist || '').trim();
+  if (cur.n >= MISS_LIMIT) {
+    delete m[k];
+    saveMiss();
+    let r = { rows: 0, caches: 0 };
+    try { r = purgeSong(cur.title, cur.artist); } catch { /* 删不动就算了，下次还会再来一遍 */ }
+    external('songid', 'purge', {
+      title: cur.title,
+      artist: cur.artist,
+      times: cur.n,
+      rows: r.rows,
+      caches: r.caches,
+      why: 'miss-limit',
+    });
+    return cur.n;
+  }
+  m[k] = cur;
+  saveMiss();
+  return cur.n;
+}
+
+/** 只读累计次数（面板/排查用）。 */
+export function missCount(title, artist) {
+  const e = loadMiss()[songKey(title, artist)];
+  return e ? Number(e.n) || 0 : 0;
+}
+
+/** 测试用：清掉内存里的失败账。 */
+export function _resetMissForTest() {
+  miss = {};
+}
 
 /** 记下「这首就是 id」—— 点歌/播放链路已经知道 id 时调它，省掉后面一次搜索。 */
 export function remember(title, artist, id) {
@@ -140,6 +203,8 @@ export async function resolveId(title, artist, opts = {}) {
       return id;
     }
     external('songid', 'resolve', { title: cleanTitle, artist: String(artist || ''), why: 'no-match' });
+    // 0.2.58：失败的账记在这儿 —— 到 20 次那条流水会被删掉（见 bumpMiss / prune.js）
+    bumpMiss(cleanTitle, artist);
     return '';
   } catch (e) {
     external('songid', 'resolve', {

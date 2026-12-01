@@ -56,6 +56,7 @@ pnpm add cortico-world-netease-play
 
 | 版本 | 内容 |
 |---|---|
+| **0.2.67** | 点歌跨源（仅 MPV 两档，网易云 ↔ 酷狗）：手动点歌失败弹「换源放」按钮（记录命中 0 请求、真打取链验活后才出现）；AI 点歌自动跨源并必须交代「原源没有 / 实际用了哪个源」；单首指定音源不改默认音源。同批含酷狗错误码分状态（会员过期 / 该档无资源自动降档 / 单独购买 / 没直链分别提示）、时长落盘切页不丢、失败提示条 3 秒且悬停不消失、账号卡不再变灰（0.2.58~0.2.66） |
 | **0.2.57** | 换源进工具清单：重生成 `describe.json`（从 0.2.43 起就没更新过，缺 `netease_source`）+ ENV_PROMPT 里「换播放源」独立成节；同版含 0.2.54 音量默认 100 且落盘、0.2.55 MPV 复用对齐 + 空闲 10 分钟收掉、0.2.56 清点 mpv 不再调 PowerShell |
 | **0.2.0** | 正式支持网易云 / 酷狗双音源；对外名改「陪听」（包名/World id 不变）；酷狗完整接入：评论带图筛选、歌词跟随音源、搜索结果点击播放；MPV 保留高品/无损档；面板/采样/出声统一当前曲目 |
 | **0.1.17** | B2 慢路径按「包内 op3.py 优先」加载（修运行期旧副本顶掉新模块）；B3 快路径超时 2.5s→4.5s，并在冷态先等页面标题/侧栏渲染；B4 加歌不可用时不再先删歌、加失败自动回滚；B5 天气「刷新（远端）」改成最后一次点击后 30 秒防抖刷新；README 不再写死版本号 |
@@ -89,13 +90,41 @@ D:\Dev\node\node.exe --check src\proc.js
 D:\Dev\node\node.exe --check py\fastplay.js
 D:\Dev\node\node.exe --check webui\panel.js
 & 'C:\Users\begoo\AppData\Local\Programs\Python\Python312\python.exe' -m py_compile py\addplay.py
-D:\Dev\node\node.exe _t_manifest.mjs   # 内部块/对端块引用
-D:\Dev\node\node.exe _t_schema.mjs     # 设置项校验
-D:\Dev\node\node.exe _t_source.mjs     # 来源/天气缓存
-D:\Dev\node\node.exe _t_addplay.mjs    # 慢路径 dry-run
-D:\Dev\node\node.exe _t_fast.mjs       # 快路径负例（不存在的歌 → ok:false 属正常）
+D:\Dev\node\node.exe _t_all.mjs        # 全量回归：一次跑完所有 _t_*.mjs，末尾看「全部通过」
 D:\Dev\node\npm.cmd pack --dry-run     # 末尾看 total files / package size
 ```
+
+`_t_all.mjs` 是全量入口（等价 `npm test`）：**只在这一步跑**，平时改一行只跑相关的那一个，
+别每次改动都全跑一遍（30 个文件，一次一分钟上下）。
+
+平时改动按这张表挑（拿不准就 `node _t_all.mjs 关键字`）：
+
+| 改了什么 | 跑哪个 |
+|---|---|
+| 酷狗取链 / 登录态 / 酷狗卡 | `_t_kugou_state.mjs` |
+| 点歌快路径（`py\fastplay.js`） | `_t_fast.mjs`（要网易云客户端在跑） |
+| 点歌慢路径（`py\addplay.py`） | `_t_addplay.mjs`（dry-run，不真加歌） |
+| 歌名 → ID 解析 / 解析失败计数 | `_t_songid.mjs`、`_t_track.mjs` |
+| 听歌记录 / 脏数据清理 | `_t_prune.mjs`、`_t_store.mjs` |
+| 接力挑歌 / 接受判定 / 切歌判定 | `_t_offer.mjs`、`_t_offer_click.mjs`、`_t_sametrack.mjs` |
+| 安静时间 / 空闲 / 微信 | `_t_quiet.mjs`、`_t_idle_floor.mjs`、`_t_idle_wx.mjs`、`_t_wx.mjs` |
+| 语音 / TTS | `_t_tts.mjs`、`_t_edge.mjs` |
+| 设置项 / 模块清单 / 文案 | `_t_schema.mjs`、`_t_manifest.mjs`、`_t_strings.mjs` |
+| 进程外壳 / 子进程参数 | `_t_proc.mjs` |
+| 来源 / 天气缓存 | `_t_source.mjs` |
+| world 引用 / describe.json | `_t_world_refs.mjs`、`_t_describe.mjs` |
+| 日志 / 事件 | `_t_log.mjs`、`_t_events.mjs` |
+| 用户动作 / 接管 | `_t_useraction.mjs`、`_t_takeover.mjs` |
+
+**网易云**目前没有单独的功能测试（账号/直链都挂在宿主和客户端上），改这块就 `_t_smoke.mjs`
+（需要宿主在跑、客户端开着）配合手动点一首验证；发版前的全量仍然会覆盖到 `_t_proc` 等间接路径。
+
+```powershell
+D:\Dev\node\node.exe _t_all.mjs kugou   # 只跑文件名含 kugou 的
+D:\Dev\node\node.exe _t_kugou_state.mjs # 直接跑单个
+```
+
+`_t_fast.mjs` 是快路径负例（搜不存在的歌 → `ok:false` 属正常）；`_t_all.mjs` 只看退出码，不用逐个人眼判。
 
 ### 2. 升版本号
 
