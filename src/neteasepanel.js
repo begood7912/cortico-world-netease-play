@@ -16,7 +16,7 @@
  * 前端只回尾号和状态，不回明文；但 session 文件会跟 data\ 一起被备份，别外发。
  */
 import { spawn } from 'node:child_process';
-import { createDecipheriv } from 'node:crypto';
+import { createDecipheriv, createCipheriv, createHash } from 'node:crypto';
 import {
   existsSync, readFileSync, readdirSync, statSync, copyFileSync,
   mkdtempSync, rmSync, writeFileSync,
@@ -342,7 +342,12 @@ function rememberSession(r, acct) {
       : (old && old.account && old.musicU === r.cookie ? old.account : null),
   };
   const saved = writeSessionFile(data);
-  lastRead = { ...r, source: saved ? 'session' : (r.source || 'local'), saved };
+  /* 3.0.2：网页登录来的凭据 source 保持 'web'，别被 session 覆盖掉（卡片上要显示来源）。 */
+  lastRead = {
+    ...r,
+    source: r.source === 'web' ? 'web' : (saved ? 'session' : (r.source || 'local')),
+    saved,
+  };
   if (data.account) {
     lastAccount = { ok: true, code: 200, ...data.account };
   }
@@ -566,7 +571,272 @@ export function neteaseLogin(cfg) {
   }
 }
 
-/** 网易云账号卡上的音质选择：写 neteaseTier，下一次 MPV·网易云取链按这一档。 */
+/* ------------------------------------------------------------------ *
+ * 3.0.2（用户口径）：MUSIC_U 改成「从网页拿」
+ *
+ * 用户原话：「把网易云这块的 MUSIC_U 获取方式改成从网页获取，网页获取的时候
+ * 直接要求用户自行登录，不管用什么方式，只要登录以后再获取就可以了。」
+ *
+ * 做法：开一个**独立 profile** 的 Edge/Chrome（带 --remote-debugging-port），
+ * 把 music.163.com 摆出来，登录动作全部交给用户（扫码 / 手机号 / 密码都行，
+ * 我们不碰密码，也不碰验证码）；登录完从调试口 `Network.getAllCookies`
+ * 读出 MUSIC_U + __csrf —— 浏览器里这两个是明文，不需要 DPAPI、不需要解密。
+ *
+ * 好处：跨机器一致（云主机 Linux 也能走），并且跟「客户端 Cookies」那条老路
+ * 完全解耦；老路（readNeteaseCookie）保留当兜底，本机客户端登录着就还能用。
+ * ------------------------------------------------------------------ */
+const WEB_HOME = 'https://music.163.com/';
+const WEB_DEBUG_PORT = Number(process.env.NETEASE_WEB_PORT) || 9321;
+const WEB_PROFILE = process.env.NETEASE_WEB_PROFILE
+  || join(LOCAL_APP || tmpdir(), 'netease-play', 'netease-profile');
+const WEB_BROWSERS = [
+  'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
+  'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe',
+  'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
+  'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe',
+  '/usr/bin/microsoft-edge',
+  '/usr/bin/google-chrome',
+  '/usr/bin/chromium',
+  '/usr/bin/chromium-browser',
+];
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function webDebugUp() {
+  try {
+    const r = await fetch(`http://127.0.0.1:${WEB_DEBUG_PORT}/json/version`, { signal: AbortSignal.timeout(1200) });
+    return r.ok;
+  } catch { return false; }
+}
+
+async function webTargets() {
+  try {
+    const r = await fetch(`http://127.0.0.1:${WEB_DEBUG_PORT}/json`, { signal: AbortSignal.timeout(2000) });
+    const j = await r.json();
+    return Array.isArray(j) ? j : [];
+  } catch { return []; }
+}
+
+/** 一个极简 CDP 调用（只要发一条命令、等回包）。Node 22 自带 WebSocket。 */
+function cdpCall(wsUrl, method, params = {}, timeoutMs = 8000) {
+  return new Promise((resolve) => {
+    let ws = null;
+    try { ws = new WebSocket(wsUrl); } catch (e) { resolve({ ok: false, error: String((e && e.message) || e) }); return; }
+    let done = false;
+    const finish = (v) => {
+      if (done) return;
+      done = true;
+      try { ws.close(); } catch { /* 已关 */ }
+      resolve(v);
+    };
+    const timer = setTimeout(() => finish({ ok: false, error: '调试口超时' }), timeoutMs);
+    ws.addEventListener('open', () => ws.send(JSON.stringify({ id: 1, method, params })));
+    ws.addEventListener('message', (ev) => {
+      let msg = null;
+      try { msg = JSON.parse(String(ev.data)); } catch { return; }
+      if (!msg || msg.id !== 1) return;
+      clearTimeout(timer);
+      if (msg.error) finish({ ok: false, error: JSON.stringify(msg.error) });
+      else finish({ ok: true, result: msg.result });
+    });
+    ws.addEventListener('error', () => { clearTimeout(timer); finish({ ok: false, error: 'ws 连接失败' }); });
+    ws.addEventListener('close', () => { clearTimeout(timer); finish({ ok: false, error: 'ws 已断开' }); });
+  });
+}
+
+function neteasePageTarget(targets) {
+  return targets.find((x) => x.type === 'page' && /music\.163\.com/.test(String(x.url || '')))
+    || targets.find((x) => x.type === 'page');
+}
+
+/** 打开（或复用）登录窗口。只摆窗口，登录动作由用户在窗口里做。 */
+export async function neteaseOpenWeb() {
+  if (await webDebugUp()) {
+    const pg = neteasePageTarget(await webTargets());
+    if (pg && pg.webSocketDebuggerUrl) {
+      await cdpCall(pg.webSocketDebuggerUrl, 'Runtime.evaluate', {
+        expression: `location.href=${JSON.stringify(WEB_HOME)}; "nav"`, returnByValue: true,
+      }, 5000);
+    }
+    return { ok: true, launched: false, note: '登录窗口已经开着，直接在里面登录即可' };
+  }
+  const exe = WEB_BROWSERS.find((p) => existsSync(p));
+  if (!exe) return { ok: false, error: '没找到 Edge 或 Chrome，装一个再点' };
+  try { ensureDir(WEB_PROFILE); } catch { /* 建不出来就用默认目录 */ }
+  try {
+    const child = spawn(exe, [
+      `--remote-debugging-port=${WEB_DEBUG_PORT}`,
+      `--user-data-dir=${WEB_PROFILE}`,
+      '--no-first-run',
+      '--no-default-browser-check',
+      '--disable-features=Translate',
+      WEB_HOME,
+    ], { detached: true, stdio: 'ignore' });
+    child.unref();
+  } catch (e) {
+    return { ok: false, error: `启动浏览器失败：${String((e && e.message) || e)}` };
+  }
+  for (let i = 0; i < 25; i += 1) {
+    await sleep(400);
+    if (await webDebugUp()) {
+      return { ok: true, launched: true, exe, profile: WEB_PROFILE, note: '窗口已打开：在窗口里登录网易云（扫码/手机号/密码都行），登录完点「已登录，读取凭据」' };
+    }
+  }
+  return { ok: false, error: '浏览器起来了但调试口没通（端口被占？换个 NETEASE_WEB_PORT 试试）' };
+}
+
+/** 从调试口把网易云那几个 cookie 读出来。 */
+async function webCookies() {
+  const targets = await webTargets();
+  const pg = neteasePageTarget(targets);
+  if (!pg || !pg.webSocketDebuggerUrl) return { ok: false, error: '没找到网易云窗口；先点「网页登录」' };
+  const r = await cdpCall(pg.webSocketDebuggerUrl, 'Network.getAllCookies', {}, 10000);
+  if (!r.ok) return { ok: false, error: r.error };
+  const all = (r.result && r.result.cookies) || [];
+  const mine = all.filter((x) => /(^|\.)163\.com$/.test(String(x.domain || '')));
+  const pick = (name) => mine.find((x) => x.name === name) || null;
+  const u = pick('MUSIC_U');
+  const csrf = pick('__csrf');
+  if (!u || !u.value) return { ok: false, error: '窗口里还没有登录态：先在窗口里登录一次' };
+  const expiresAt = u.expires > 0 ? new Date(u.expires * 1000).toISOString() : '';
+  return {
+    ok: true,
+    musicU: u.value,
+    csrf: csrf ? csrf.value : '',
+    expiresAt,
+    count: mine.length,
+    profile: WEB_PROFILE,
+  };
+}
+
+/** 点「已登录，读取凭据」：从网页窗口读 cookie → 验账号 → 存 session。 */
+export async function neteaseWebFetch(ctx, cfg) {
+  autoReadOff = false;
+  const ck = await webCookies();
+  if (!ck.ok) return { ...snapshotBase(cfg), ok: false, saved: false, needLogin: true, error: ck.error };
+
+  const acct = await fetchAccount(ck.musicU);
+  if (!acct.ok) {
+    lastAccount = acct;
+    return {
+      ...snapshotBase(cfg), ok: false, saved: false, needLogin: true,
+      error: `读到 MUSIC_U 但验证不过：${acct.error}`,
+    };
+  }
+  const saved = rememberSession({
+    ok: true,
+    cookie: ck.musicU,
+    profile: ck.profile,
+    source: 'web',
+    expiresAt: ck.expiresAt,
+    at: Date.now(),
+  }, acct);
+  lastAccount = acct;
+  return {
+    ...snapshotBase(cfg), ok: true, saved, needLogin: false, error: '',
+    account: { nickname: acct.nickname, vipType: acct.vipType, userId: acct.userId },
+  };
+}
+
+/* ---------- 会员到期（3.0.2，对齐酷狗 / QQ 那一行） ----------
+   POST /api/music-vip-membership/front/vip/info，必须 weapi 加密，body {userId:''}。
+   返回 data.associator.expireTime（毫秒）、data.musicPackage.expireTime、redVipLevel。
+   匿名直接 301「用户未登录」；没 cookie 就不发请求。 */
+const VIP_NONCE = '0CoJUm6Qyw8W8jud';
+const VIP_IV = Buffer.from('0102030405060708');
+const VIP_PUB = '010001';
+const VIP_MOD = '00e0b509f6259df8642dbc35662901477df22677ec152b5ff68ace615bb7b725152b3ab17a876aea8a5aa76d2e417629ec4ee341f56135fccf695280104e0312ecbda92557c93870114af6c9d05c4f7f0c3685b7a46bee255932575cce10b424d813cfe4875d3e82047b97ddef52741d546b8e289dc6935b3ece0462db0a22b8e7';
+
+function vipAes(text, key) {
+  const c = createCipheriv('aes-128-cbc', Buffer.from(key), VIP_IV);
+  return Buffer.concat([c.update(text), c.final()]).toString('base64');
+}
+
+function vipRsa(hexText) {
+  const m = BigInt(`0x${VIP_MOD}`);
+  let e = BigInt(`0x${VIP_PUB}`);
+  let x = BigInt(`0x${hexText}`);
+  let r = 1n;
+  while (e > 0n) {
+    if (e & 1n) r = (r * x) % m;
+    x = (x * x) % m;
+    e >>= 1n;
+  }
+  return r.toString(16).padStart(256, '0');
+}
+
+/** weapi 那套固定打包：AES 两轮 + 倒序密钥 RSA。 */
+export function weapiBody(obj) {
+  const key = createHash('sha256').update(String(Date.now())).digest('hex').slice(0, 16);
+  return new URLSearchParams({
+    params: vipAes(vipAes(JSON.stringify(obj), VIP_NONCE), key),
+    encSecKey: vipRsa(Buffer.from(key.split('').reverse().join('')).toString('hex')),
+  }).toString();
+}
+
+let vipCache = null;
+
+/**
+ * 会员到期：{ ok, vip, expireAt, level, annual, left }。
+ * 60 秒内重复问就用缓存（卡片折叠/展开会连着问好几次）。
+ */
+export async function neteaseVip(cfg, opts = {}) {
+  const now = Date.now();
+  if (!opts.force && vipCache && now - vipCache.at < 60000) return vipCache.value;
+  const cookie = await getNeteaseCookie(cfg);
+  if (!cookie) {
+    const value = { ok: false, needLogin: true, error: '没有 MUSIC_U，先登录', vip: false, expireAt: '', level: 0, annual: 0 };
+    vipCache = { at: now, value };
+    return value;
+  }
+  let j = null;
+  try {
+    const r = await fetch('https://music.163.com/weapi/music-vip-membership/front/vip/info', {
+      method: 'POST',
+      headers: {
+        'User-Agent': UA,
+        Referer: 'https://music.163.com/',
+        'Content-Type': 'application/x-www-form-urlencoded',
+        Cookie: `MUSIC_U=${cookie}`,
+      },
+      body: weapiBody({ userId: '' }),
+      signal: AbortSignal.timeout(8000),
+    });
+    const text = await r.text();
+    j = text ? JSON.parse(text) : null;
+  } catch (e) {
+    const value = { ok: false, error: String((e && e.message) || e), vip: false, expireAt: '', level: 0, annual: 0 };
+    vipCache = { at: now, value };
+    return value;
+  }
+  if (!j || j.code !== 200 || !j.data) {
+    const value = {
+      ok: false,
+      code: Number(j && j.code) || 0,
+      error: (j && j.message) || '会员接口没返回数据',
+      vip: false, expireAt: '', level: 0, annual: 0,
+    };
+    vipCache = { at: now, value };
+    return value;
+  }
+  const d = j.data || {};
+  const assoc = d.associator || {};
+  const pkg = d.musicPackage || {};
+  const ms = Math.max(Number(assoc.expireTime) || 0, Number(pkg.expireTime) || 0);
+  const value = {
+    ok: true,
+    vip: ms > now,
+    expireAt: ms ? new Date(ms).toISOString() : '',
+    level: Number(d.redVipLevel) || 0,
+    annual: Number(d.redVipAnnualCount) || 0,
+    vipCode: Number(assoc.vipCode) || 0,
+    left: ms ? Math.floor((ms - now) / 86400000) : null,
+  };
+  vipCache = { at: now, value };
+  return value;
+}
+
+
 export function neteaseSetTier(ctx, cfg, tier) {
   const id = str(tier);
   if (!NETEASE_TIERS.some((t) => t.id === id)) {

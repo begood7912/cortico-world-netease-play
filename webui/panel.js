@@ -3178,16 +3178,29 @@ export default {
               verifying: '正在验证…',
               clear: '清除已保存凭据',
               cleared: '已清掉 session 文件和内存里的 MUSIC_U（网易云本地 Cookies 没动）',
-              guide: '不用开客户端或浏览器。点「读取并保存」会读网易云客户端留下的 Cookies，DPAPI + AES 解出 MUSIC_U，并明文存到 data\\netease-session.json；失效会自动重读。',
+              guide: '点「网页登录」会开一个独立浏览器窗口（Edge/Chrome，独立 profile，不碰你日常浏览器），你在里面扫码 / 手机号 / 密码登录都行；登录完点「已登录，读取凭据」，从窗口里取 MUSIC_U 存到 data\netease-session.json。客户端登录着的话，「读取并保存」那条老路也还能用。',
               ok: '已读取并保存，账号可用',
               fail: '读取失败',
+              sourceWeb: '网页登录（netease-profile）',
               sourceSession: '已保存（netease-session.json）',
               loginTitle: '需要登录网易云',
-              loginText: '没有可用的 MUSIC_U。请打开网易云客户端登录，登录后点「读取并保存」；如果本机能自动读到，就不会弹这个框。',
+              loginText: '没有可用的 MUSIC_U。点「网页登录」开窗口，自己在里面登录（方式随意），登录完自动读取；也可以打开客户端登录后点「读取并保存」。',
               openClient: '打开网易云客户端',
               opening: '正在打开…',
               loginRead: '我已登录，读取',
               loginNoClient: '没找到客户端路径，先在「听歌设置」里填客户端 exe',
+              webLogin: '网页登录',
+              webOpening: '正在打开浏览器…',
+              webRead: '已登录，读取凭据',
+              webNote: '已打开网易云网页：在窗口里扫码 / 手机号 / 密码都行，登录完自动读取。',
+              vip: '会员到期',
+              vipHint: '点一下重新查会员（续费后不用重新登录）',
+              vipQuery: '正在查…',
+              vipUnknown: '还没查到',
+              vipNoLogin: '未登录',
+              vipNone: '不是会员',
+              vipRow: '会员到期',
+              vipNoLoginShort: '未登录',
               tier: '音质（MPV·网易云）',
               tierNote: '选中即保存，下一次取直链按这一档；拿不到就自动降一档。',
               foot: 'MUSIC_U 明文保存在 data\\netease-session.json，会跟 data 目录一起备份；别把配置或备份发给别人。',
@@ -3213,16 +3226,29 @@ export default {
               verifying: 'Verifying…',
               clear: 'Clear saved',
               cleared: 'Removed the session file and in-memory MUSIC_U; local Cookies untouched',
-              guide: 'No client or browser needed. It reads the Cookies left by the NetEase client, then DPAPI + AES recovers MUSIC_U and saves it as plaintext in data\\netease-session.json. If it expires, it re-reads automatically.',
+              guide: 'Click "Sign in on web": it opens a separate browser window (Edge/Chrome, own profile, your daily browser is untouched). Sign in there however you like (QR / phone / password), then click "I signed in, read now" and it takes MUSIC_U from that window into data\netease-session.json. The old local-client path still works as a fallback.',
               ok: 'Read, saved and verified',
               fail: 'Read failed',
+              sourceWeb: 'web sign-in (netease-profile)',
               sourceSession: 'saved (netease-session.json)',
               loginTitle: 'NetEase sign-in needed',
-              loginText: 'No usable MUSIC_U. Open the NetEase client and sign in, then click "Read & save". If this machine can read it automatically, this box will not appear.',
+              loginText: 'No usable MUSIC_U. Click "Sign in on web", sign in inside the window (any method), and it reads automatically; or open the client, sign in and click "Read & save".',
               openClient: 'Open NetEase client',
               opening: 'Opening…',
               loginRead: 'I signed in, read now',
               loginNoClient: 'Client exe not found; set it in Music settings first',
+              webLogin: 'Sign in on web',
+              webOpening: 'Opening browser…',
+              webRead: 'I signed in, read now',
+              webNote: 'The NetEase page is open: sign in by QR / phone / password, it reads automatically after that.',
+              vip: 'VIP ends',
+              vipHint: 'Click to re-check VIP (no need to sign in again after renewal)',
+              vipQuery: 'checking…',
+              vipUnknown: 'not checked yet',
+              vipNoLogin: 'signed out',
+              vipNone: 'not a VIP',
+              vipRow: 'VIP ends',
+              vipNoLoginShort: 'signed out',
               tier: 'Quality (MPV · NetEase)',
               tierNote: 'Saved as soon as you pick; the next link uses this tier, falling back one step if unavailable.',
               foot: 'MUSIC_U is stored as plaintext in data\\netease-session.json and will be included in data backups. Do not send configs or backups to others.',
@@ -3254,14 +3280,18 @@ export default {
           let note = null;
           let busy = false;
           let tierSel = null;
+          let vip = null;
+          let vipBusy = false;
           let loginPoll = null;
 
           const readBtn = ui.button(n.read, { size: 'sm', variant: 'primary', onClick: () => void readLocal() });
           const verifyBtn = ui.button(n.verify, { size: 'sm', variant: 'plain', onClick: () => void verify() });
           const clearBtn = ui.button(n.clear, { size: 'sm', variant: 'plain', onClick: () => void clearMem() });
+          const webBtn = ui.button(n.webLogin, { size: 'sm', variant: 'primary', onClick: () => void openWeb() });
+          const webReadBtn = ui.button(n.webRead, { size: 'sm', variant: 'plain', onClick: () => void readWeb() });
           const openBtn = ui.button(n.openClient, { size: 'sm', variant: 'primary', onClick: () => void openClient() });
           const loginReadBtn = ui.button(n.loginRead, { size: 'sm', variant: 'plain', onClick: () => void readLocal() });
-          acts.append(readBtn, verifyBtn, clearBtn);
+          acts.append(webBtn, webReadBtn, readBtn, verifyBtn, clearBtn);
           loginActs.append(openBtn, loginReadBtn);
           guide.hidden = true;
 
@@ -3300,6 +3330,53 @@ export default {
             if (tierSel) tierSel.value = snap.tier || '320';
           }
 
+          /* ---------- 3.0.2：会员到期（对齐酷狗那一行） ----------
+             weapi 问 /api/music-vip-membership/front/vip/info，拿 associator.expireTime。
+             本机时区显示；剩几天按「还能用几天」算，到期当天说「今天最后一天」。 */
+          function vipEnd(v) {
+            if (!v || !v.expireAt) return null;
+            const t = Date.parse(v.expireAt);
+            if (!t) return null;
+            const d = new Date(t);
+            const q = (x) => String(x).padStart(2, '0');
+            const iso = `${d.getFullYear()}-${q(d.getMonth() + 1)}-${q(d.getDate())} ${q(d.getHours())}:${q(d.getMinutes())}`;
+            return { t, iso, left: Math.floor((t - Date.now()) / 86400000) };
+          }
+
+          function vipShort() {
+            if (!snap) return zh ? '正在读…' : 'loading…';
+            if (!snap.ready) return n.vipNoLogin;
+            if (vipBusy) return n.vipQuery;
+            if (!vip) return n.vipUnknown;
+            if (vip.ok === false) return vip.error || n.vipUnknown;
+            const g = vipEnd(vip);
+            if (!g) return vip.vip ? n.vipUnknown : n.vipNone;
+            const shown = g.iso.slice(5, 16);
+            if (g.left < 0) return zh ? `会员已过期（${g.iso.slice(0, 10)}）` : `expired (${g.iso.slice(0, 10)})`;
+            if (g.left === 0) return zh ? `会员 ${shown} 到期 · 今天最后一天` : `ends ${shown} · last day`;
+            return zh ? `会员 ${shown} 到期 · 剩 ${g.left} 天` : `ends ${shown} · ${g.left} d left`;
+          }
+
+          function paintVipNote() {
+            if (!c.note) return;
+            c.note.textContent = vipShort();
+          }
+
+          async function vipQuery(force) {
+            if (vipBusy) return;
+            vipBusy = true;
+            paint();
+            try {
+              const r = await call('neteaseVip', force ? { force: true } : undefined);
+              if (r && (r.ok || r.error)) vip = r;
+            } catch (e) {
+              vip = { ok: false, error: e instanceof Error ? e.message : String(e) };
+            } finally {
+              vipBusy = false;
+              paint();
+            }
+          }
+
           function paint() {
             rows.replaceChildren();
             if (!snap) {
@@ -3313,10 +3390,24 @@ export default {
               ? `${acct.nickname}${vip}`
               : (snap.saved ? n.accountSaved : n.noAccount);
             addRow(n.account, acctText);
+            {
+              const val = vipBusy ? n.vipQuery : vipShort();
+              const row = el('div', 'np-kg-row np-kg-vip');
+              const v = el('span', 'np-kg-v', val);
+              const g = vipEnd(vip);
+              if (!vipBusy && g && g.left < 0) v.classList.add('bad');
+              row.title = n.vipHint;
+              row.style.cursor = 'pointer';
+              row.addEventListener('click', () => { void vipQuery(true); });
+              row.append(el('span', 'np-kg-k', n.vipRow), v);
+              rows.append(row);
+            }
             addRow(n.cookie, snap.cookieSet ? `${n.cookieTail}${snap.cookieTail}` : n.noCookie);
-            const src = snap.source === 'session'
-              ? n.sourceSession
-              : (snap.profile ? String(snap.profile).split('\\').slice(-2).join('\\') : n.noSource);
+            const src = snap.source === 'web'
+              ? n.sourceWeb
+              : (snap.source === 'session'
+                ? n.sourceSession
+                : (snap.profile ? String(snap.profile).split('\\').slice(-2).join('\\') : n.noSource));
             addRow(n.source, src);
             addRow(n.expires, snap.expiresAt ? fmtTime(snap.expiresAt) : n.noExpires);
             addRow(n.at, snap.at ? fmtTime(snap.at) : n.noAccount);
@@ -3329,6 +3420,7 @@ export default {
             }
             paintTier();
             paintNote();
+            paintVipNote();
           }
 
           function setNote(text, bad) {
@@ -3343,16 +3435,16 @@ export default {
             }
           }
 
-          function startLoginPoll() {
+          function startLoginPoll(task = readLocal) {
             stopLoginPoll();
             let tries = 0;
             loginPoll = setInterval(() => {
               tries += 1;
-              if (tries > 4 || !snap || !snap.needLogin) {
+              if (tries > 8 || !snap || !snap.needLogin) {
                 stopLoginPoll();
                 return;
               }
-              void readLocal({ quiet: true });
+              void task({ quiet: true });
             }, 5000);
           }
 
@@ -3367,9 +3459,57 @@ export default {
                 snap = r || snap;
                 if (r && !r.ok) guide.hidden = false;
                 paint();
+                if (snap && snap.ready) void vipQuery(false);
               }
             } catch (e) {
               setNote(e instanceof Error ? e.message : String(e), true);
+            }
+          }
+
+          /* ---------- 3.0.2：网页登录（用户自己登录，我们只取 cookie） ---------- */
+          async function openWeb() {
+            webBtn.disabled = true;
+            setNote(n.webOpening, false);
+            try {
+              const r = await call('neteaseOpenWeb');
+              if (r && r.ok) {
+                setNote(r.note || n.webNote, false);
+                startLoginPoll(readWeb);
+              } else {
+                setNote((r && r.error) || n.webOpening, true);
+                guide.hidden = false;
+              }
+            } catch (e) {
+              setNote(e instanceof Error ? e.message : String(e), true);
+            } finally {
+              webBtn.disabled = false;
+            }
+          }
+
+          async function readWeb(opts = {}) {
+            if (busy) return;
+            busy = true;
+            webBtn.disabled = true;
+            webReadBtn.disabled = true;
+            if (!opts.quiet) setNote(n.reading, false);
+            try {
+              const r = await call('neteaseWebFetch');
+              snap = r || snap;
+              if (r && r.ok) {
+                stopLoginPoll();
+                setNote(n.ok, false);
+                void vipQuery(true);
+              } else if (!opts.quiet) {
+                setNote((r && r.error) || n.fail, true);
+                guide.hidden = false;
+              }
+              paint();
+            } catch (e) {
+              if (!opts.quiet) setNote(e instanceof Error ? e.message : String(e), true);
+            } finally {
+              busy = false;
+              webBtn.disabled = false;
+              webReadBtn.disabled = false;
             }
           }
 

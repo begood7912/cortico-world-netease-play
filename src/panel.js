@@ -38,7 +38,7 @@ import { kugouSnapshot, kugouFetchToken, kugouOpenBrowser, kugouOpenLogin, kugou
 /* 0.2.68：QQ 音乐卡 —— 登录一次拿 qm_keyst，之后 songmid 换 vkey 直链交给 mpv。 */
 import { qqSnapshot, qqSearch, qqPlay, qqControl, qqNowPlaying, qqOpenLogin, qqFetchLogin, qqProbe, qqClear, qqVkey, qqVipInfo } from './qqpanel.js';
 /* 0.2.48/0.2.49：网易云账号卡 —— 从本机客户端 Cookies 里解 MUSIC_U；明文 session + 失效自动重读。 */
-import { neteaseSnapshot, neteaseFetch, neteaseProbe, neteaseClear, neteaseSetTier, neteaseLogin } from './neteasepanel.js';
+import { neteaseSnapshot, neteaseFetch, neteaseProbe, neteaseClear, neteaseSetTier, neteaseLogin, neteaseOpenWeb, neteaseWebFetch, neteaseVip } from './neteasepanel.js';
 /* 0.2.87（用户口径）：「音乐搜索」页 —— 三家并行搜 + 四档相关度排序 + 搜索历史。 */
 import { searchAll, searchOne, historyOf, pushHistory, clearHistory } from './searchpanel.js';
 import { settingsSnapshot, settingsSet, settingsSetMany, aboutInfo, weatherSnapshot } from './settingspanel.js';
@@ -1249,6 +1249,9 @@ export async function panelInvoke(cfg, panel, method, args, ctx, worldIn) {
     if (method === 'neteaseProbe') return neteaseProbe(c);
     if (method === 'neteaseClear') return neteaseClear(ctx, c);
     if (method === 'neteaseLogin') return neteaseLogin(c);
+    if (method === 'neteaseOpenWeb') return neteaseOpenWeb();
+    if (method === 'neteaseWebFetch') return neteaseWebFetch(ctx, c);
+    if (method === 'neteaseVip') return neteaseVip(c, a || {});
     if (method === 'neteaseSetTier') return neteaseSetTier(ctx, c, a.tier);
     /* 0.2.87：网易云卡里那个旧搜歌框（和 neteasePlay）已删 —— 搜歌统一走「音乐搜索」页。 */
     return { error: `model 没有 ${method} 这个方法` };

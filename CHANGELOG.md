@@ -1,5 +1,25 @@
 # Changelog
 
+## 3.0.2 — 2026-12-02
+
+**网易云 `MUSIC_U` 改成从网页拿 + 补上「会员到期」**
+
+- **获取方式换路（用户口径）**：网易云账号卡新增「网页登录」——开一个**独立 profile** 的
+  Edge/Chrome（`--remote-debugging-port=9321`，profile 在 `%LOCALAPPDATA%\netease-play\netease-profile`），
+  把 `music.163.com` 摆出来；**登录全部交给用户**（扫码 / 手机号 / 密码都行，程序不碰密码也不碰验证码）。
+  登录完点「已登录，读取凭据」，从调试口 `Network.getAllCookies` 读 `MUSIC_U` + `__csrf`，
+  验一次 `api/nuser/account/get`，通过才写 `data\netease-session.json`。窗口开着时会每 5 秒自动试读，登录完自动落地。
+  浏览器里这两个 cookie 是明文，所以**不需要 DPAPI、不需要解密**，云端 / 任何 Linux 环境也能走这条路。
+  老的「读本地客户端 Cookies（DPAPI + AES-GCM）」保留成兜底，客户端登录着照样能用。
+- **会员到期（对齐酷狗 / QQ 那一行）**：新增 `neteaseVip`，走 weapi 加密的
+  `POST /api/music-vip-membership/front/vip/info`（body `{userId:''}`，AES-128-CBC 两轮 + RSA），
+  取 `data.associator.expireTime`（毫秒）/ `data.musicPackage.expireTime` / `redVipLevel`。
+  实测本账号：`expireTime` = 2027-12-27 23:59:59（+08）、`redVipLevel` 7、年费 1 年。
+  卡片上多一行「会员到期」，收起时右侧摘要也显示「会员 12-27 23:59 到期 · 剩 390 天」，
+  到期当天「今天最后一天」、过期「会员已过期」——文案算法与酷狗那份一致；点这一行可强制重查（60 秒内走缓存）。
+- 前端：账号卡按钮变成「网页登录 / 已登录，读取凭据 / 读取并保存 / 验证账号 / 清除已保存凭据」；
+  来源那行区分「网页登录（netease-profile）」与「已保存（netease-session.json）」。
+
 ## 3.0.1 — 2026-12-02
 
 **换源提示词补齐 QQ 两档**
