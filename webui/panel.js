@@ -2828,18 +2828,16 @@ export default {
               okTail: ' · 该窗口下次还能复用，不用每次登录',
               fail: '没取到',
               loading: '正在读配置…',
-              mpvTitle: 'MPV 播放器',
-              dlMpv: '下载 MPV',
-              dlAgain: '重新下载',
-              mpvFound: '已找到',
-              mpvMissing: '未找到',
-              mpvLoading: '正在查本机有没有 mpv…',
+              verify: '验证账号',
+              verifying: '正在验证账号…',
+              verifyDone: '已重新验证',
+              verifyFail: '验证没回结果，稍后再点一次',
               vip: '会员到期',
               vipNone: '还没查到',
               vipQuery: '正在查…',
               vipNoPwd: '缺登录凭据 · 点上面「登录并获取 ID」补一次',
               vipHint: '点这一行查 / 刷新（直接问酷狗会员中心）',
-              foot: 'token 只存本机配置；浏览器登录态在 %LOCALAPPDATA%\\netease-play\\kugou-profile，删掉那个目录等于退出登录。mpv 固定装在 D:\\Dev\\mpvx，不给改。',
+              foot: 'token 只存本机配置；浏览器登录态在 %LOCALAPPDATA%\\netease-play\\kugou-profile，删掉那个目录等于退出登录。mpv 固定装在 D:\\Dev\\mpvx，不给改 —— 下载和状态那一行在「播放器」卡里（三档 MPV 共用）。',
             }
             : {
               title: 'Kugou account',
@@ -2862,18 +2860,16 @@ export default {
               okTail: ' · that window can be reused next time',
               fail: 'Not found',
               loading: 'Reading config…',
-              mpvTitle: 'MPV player',
-              dlMpv: 'Download MPV',
-              dlAgain: 'Download again',
-              mpvFound: 'found',
-              mpvMissing: 'not found',
-              mpvLoading: 'Checking for mpv…',
+              verify: 'Verify account',
+              verifying: 'Verifying account…',
+              verifyDone: 're-verified',
+              verifyFail: 'No answer from the probe — try once more',
               vip: 'Membership ends',
               vipNone: 'not checked yet',
               vipQuery: 'Checking…',
               vipNoPwd: 'sign-in proof missing · hit "Sign in & fetch ID" once',
               vipHint: 'Click to check / refresh (asks the kugou membership center)',
-              foot: 'The token lives in the local config only; the login state lives in %LOCALAPPDATA%\\netease-play\\kugou-profile. mpv is pinned to D:\\Dev\\mpvx.',
+              foot: 'The token lives in the local config only; the login state lives in %LOCALAPPDATA%\\netease-play\\kugou-profile. mpv is pinned to D:\\Dev\\mpvx — its download row lives in the player card (shared by all MPV backends).',
             };
 
           const opts = { title: k.title, en: k.en, desc: '', defaultOpen: true };
@@ -2890,31 +2886,21 @@ export default {
           let kgSnap = null;
           let kgNote = null;
           let kgBusy = false;
-          let mpvSt = null;
           /* 0.2.70：会员到期日 —— vip.kugou.com/recharge/roleinfo 那一份。 */
           let kgVip = null;
           let kgVipBusy = false;
           let kgVipTried = false;
 
           const confirmBtn = ui.button(k.confirm, { size: 'sm', variant: 'primary', onClick: () => void kgFetch() });
-          kgActs.append(confirmBtn);
+          /* 3.0.3（用户口径）：加一颗显式的「验证账号」按钮 ——
+             以前只有状态行能点，看着像纯文字，不知道还能重验。 */
+          const kgVerifyBtn = ui.button(k.verify, { size: 'sm', onClick: () => void kgVerify() });
+          kgActs.append(confirmBtn, kgVerifyBtn);
           guide.hidden = true;
 
-          /* ---------- 0.1.35：MPV 一行 + 进度条（下载在后台跑，前端轮询） ---------- */
-          const mpvTitle = el('div', 'np-kg-label', k.mpvTitle);
-          const mpvRow = el('div', 'np-kg-mpv');
-          const mpvText = el('span', 'np-kg-v', '');
-          const mpvBtn = ui.button(k.dlMpv, { size: 'sm', onClick: () => void kgDlMpv() });
-          mpvRow.append(mpvText, mpvBtn);
-          const barWrap = el('div', 'np-kg-bar');
-          const barFill = el('i', 'np-kg-bar-i');
-          barWrap.append(barFill);
-          barWrap.hidden = true;
-          const mpvNote = el('p', 'np-muted np-kg-note', '');
-
+          /* 3.0.3：MPV 那一行整块搬到「播放器」卡（三档 MPV 共用一个 exe，挂在这里会误解）。 */
           c.body.append(
             rows, kgActs, guide, kgStatus,
-            mpvTitle, mpvRow, barWrap, mpvNote,
             kgFoot,
           );
 
@@ -3019,54 +3005,6 @@ export default {
             paintKgVipNote();
           }
 
-          /* ---------- 0.1.35：mpv 状态 / 进度 ---------- */
-          const fmtMB = (n) => `${((Number(n) || 0) / 1048576).toFixed(1)} MB`;
-
-          function paintMpv() {
-            if (!mpvSt) { mpvText.textContent = k.mpvLoading; return; }
-            const j = mpvSt.job || {};
-            const running = j.state === 'resolving' || j.state === 'downloading' || j.state === 'extracting';
-            if (running) {
-              mpvText.textContent = `${j.note || '正在下载'} ${Number(j.pct) || 0}%`;
-              barWrap.hidden = false;
-              barFill.style.width = `${Math.max(2, Number(j.pct) || 2)}%`;
-              mpvNote.textContent = j.total ? `${fmtMB(j.got)} / ${fmtMB(j.total)}` : (j.file || '');
-              mpvBtn.disabled = true;
-              return;
-            }
-            barWrap.hidden = true;
-            mpvBtn.disabled = false;
-            if (mpvSt.exists) {
-              mpvText.textContent = `${k.mpvFound} · ${fmtMB(mpvSt.size)}`;
-              mpvBtn.textContent = k.dlAgain;
-              mpvNote.textContent = mpvSt.path;
-            } else {
-              mpvText.textContent = k.mpvMissing;
-              mpvBtn.textContent = k.dlMpv;
-              mpvNote.textContent = j.state === 'error' ? `失败：${j.error}` : (mpvSt.path || '');
-            }
-          }
-
-          async function kgMpvTick() {
-            try {
-              mpvSt = await call('kugouMpvStatus');
-              paintMpv();
-            } catch { /* 读不到就先不动 */ }
-          }
-
-          async function kgDlMpv() {
-            mpvBtn.disabled = true;
-            try {
-              const r = await call('kugouMpvDownload');
-              if (r && r.job) { mpvSt = {...mpvSt, ...r}; paintMpv(); }
-              if (r && r.note) mpvNote.textContent = r.note;
-            } catch (e) {
-              mpvNote.textContent = e instanceof Error ? e.message : String(e);
-            } finally {
-              mpvBtn.disabled = false;
-            }
-          }
-
           /* ---------- 0.1.35：搜歌 ---------- */
           const mmss = (n) => {
             const s = Number(n) || 0;
@@ -3084,6 +3022,36 @@ export default {
                 paintKugou();
               }
             } catch { /* 探针失败就保持原样 */ }
+          }
+
+          /* 3.0.3（用户口径）：按钮版的验活 —— 点一下重打一次探针，
+             结论写进状态行，顺手把「会员到期」也刷新一次（两件事一起干，省一次点击）。 */
+          let kgVerifying = false;
+          async function kgVerify() {
+            if (kgVerifying) return;
+            kgVerifying = true;
+            kgVerifyBtn.disabled = true;
+            kgNote = { text: k.verifying };
+            kgPaintNote();
+            try {
+              const p = await call('kugouProbe');
+              if (p && p.state) {
+                kgSnap = { ...(kgSnap || {}), state: p.state, stateText: p.text || '', probedAt: Date.now() };
+                const good = p.state === 'ok' || p.state === 'unknown';
+                kgNote = { text: `${p.text || p.state} · ${k.verifyDone}`, bad: !good };
+                paintKugou();
+                if (p.state === 'ok') void kgVipQuery();
+              } else {
+                kgNote = { text: k.verifyFail, bad: true };
+                kgPaintNote();
+              }
+            } catch (e) {
+              kgNote = { text: e instanceof Error ? e.message : String(e), bad: true };
+              kgPaintNote();
+            } finally {
+              kgVerifying = false;
+              kgVerifyBtn.disabled = false;
+            }
           }
 
           async function kgReload() {
@@ -3144,9 +3112,6 @@ export default {
 
           cardPainters.push(paintKugou);
           void kgReload();
-          void kgMpvTick();
-          /* 下载在后台跑，这里每 0.9 秒读一次进度（只是 stat 一下文件，很轻）。 */
-          ctx.interval(() => void kgMpvTick(), 900);
           return c;
         }
 
@@ -3639,6 +3604,15 @@ export default {
               tierTitle: '音质（MPV·网易云 / MPV·酷狗 / MPV·QQ音乐）',
               tierNote: '选中即保存，下一次取链就按这一档；拿不到就自动降一档。客户端那条不处理音质。',
               loading: '正在读配置…',
+              /* 3.0.3（用户口径）：MPV 的下载从「酷狗账号」卡搬到这张卡 ——
+                 MPV 是 MPV·网易云 / MPV·酷狗 / MPV·QQ 三档共用的一个 exe，
+                 挂在酷狗卡里会让人以为只服务酷狗。 */
+              mpvTitle: 'MPV 播放器（三档 MPV 共用）',
+              dlMpv: '下载 MPV',
+              dlAgain: '重新下载',
+              mpvFound: '已找到',
+              mpvMissing: '未找到',
+              mpvLoading: '正在查本机有没有 mpv…',
             }
             : {
               title: 'Player',
@@ -3661,6 +3635,12 @@ export default {
               tierTitle: 'Quality (MPV · NetEase / Kugou / QQ)',
               tierNote: 'Saved as soon as you pick; the next link uses this tier, falling back one step if unavailable.',
               loading: 'Reading config…',
+              mpvTitle: 'MPV player (shared by all MPV backends)',
+              dlMpv: 'Download MPV',
+              dlAgain: 'Download again',
+              mpvFound: 'found',
+              mpvMissing: 'not found',
+              mpvLoading: 'Checking for mpv…',
             };
 
           const c = typeof ui.foldSheet === 'function'
@@ -3673,6 +3653,20 @@ export default {
           const selHost = el('div', 'np-pl-sel');
           let sel = null;
           const descLine = el('p', 'np-muted np-kg-note', '');
+          /* ---------- 3.0.3：MPV 一行 + 进度条（从酷狗卡挪过来） ----------
+             位置就在「用哪一条链路播」下面：选完 MPV·网易云 / MPV·酷狗 / MPV·QQ，
+             下一眼就能看到本机有没有 mpv.exe、要不要下载。
+             下载跑在后端一个 job 里，这里 0.9 秒读一次进度（只 stat 文件，很轻）。 */
+          const mpvTitle = el('div', 'np-kg-label', p.mpvTitle);
+          const mpvRow = el('div', 'np-kg-mpv');
+          const mpvText = el('span', 'np-kg-v', '');
+          const mpvBtn = ui.button(p.dlMpv, { size: 'sm', onClick: () => void dlMpv() });
+          mpvRow.append(mpvText, mpvBtn);
+          const barWrap = el('div', 'np-kg-bar');
+          const barFill = el('i', 'np-kg-bar-i');
+          barWrap.append(barFill);
+          barWrap.hidden = true;
+          const mpvNote = el('p', 'np-muted np-kg-note', '');
           /* 0.2.20：MPV 播放列表保留策略 —— 只在 MPV 后端显示。 */
           const listLabel = el('div', 'np-kg-label', p.listTitle);
           const listRow = el('div', 'np-list-row');
@@ -3711,7 +3705,7 @@ export default {
           chartPanel.hidden = true;
           const plNote = el('p', 'np-model-status');
           chartWrap.append(chartBtn);
-          c.body.append(selLabel, selHost, descLine, listLabel, listRow, listNote, tierLabel, tierHost, tierNote, chartLabel, chartWrap, chartPanel, chartNote, plNote);
+          c.body.append(selLabel, selHost, descLine, mpvTitle, mpvRow, barWrap, mpvNote, listLabel, listRow, listNote, tierLabel, tierHost, tierNote, chartLabel, chartWrap, chartPanel, chartNote, plNote);
 
           let pData = null;
           let chartGroups = [];
@@ -3988,9 +3982,62 @@ export default {
             chartWrap.classList.toggle('open', !chartPanel.hidden);
           });
 
+          /* ---------- 3.0.3：MPV 状态 / 下载 ----------
+             跟酷狗卡里原来那套逻辑一模一样，只是换了位置和文案来源：
+             后端 kugouMpvStatus 读的是 D:\Dev\mpvx\mpv.exe 这一个文件，三档 MPV 共用。 */
+          const fmtMB = (n) => `${((Number(n) || 0) / 1048576).toFixed(1)} MB`;
+          let mpvSt = null;
+
+          function paintMpv() {
+            if (!mpvSt) { mpvText.textContent = p.mpvLoading; return; }
+            const j = mpvSt.job || {};
+            const running = j.state === 'resolving' || j.state === 'downloading' || j.state === 'extracting';
+            if (running) {
+              mpvText.textContent = `${j.note || '正在下载'} ${Number(j.pct) || 0}%`;
+              barWrap.hidden = false;
+              barFill.style.width = `${Math.max(2, Number(j.pct) || 2)}%`;
+              mpvNote.textContent = j.total ? `${fmtMB(j.got)} / ${fmtMB(j.total)}` : (j.file || '');
+              mpvBtn.disabled = true;
+              return;
+            }
+            barWrap.hidden = true;
+            mpvBtn.disabled = false;
+            if (mpvSt.exists) {
+              mpvText.textContent = `${p.mpvFound} · ${fmtMB(mpvSt.size)}`;
+              mpvBtn.textContent = p.dlAgain;
+              mpvNote.textContent = mpvSt.path;
+            } else {
+              mpvText.textContent = p.mpvMissing;
+              mpvBtn.textContent = p.dlMpv;
+              mpvNote.textContent = j.state === 'error' ? `失败：${j.error}` : (mpvSt.path || '');
+            }
+          }
+
+          async function mpvTick() {
+            try {
+              mpvSt = await call('kugouMpvStatus');
+              paintMpv();
+            } catch { /* 读不到就先不动 */ }
+          }
+
+          async function dlMpv() {
+            mpvBtn.disabled = true;
+            try {
+              const r = await call('kugouMpvDownload');
+              if (r && r.job) { mpvSt = { ...mpvSt, ...r }; paintMpv(); }
+              if (r && r.note) mpvNote.textContent = r.note;
+            } catch (e) {
+              mpvNote.textContent = e instanceof Error ? e.message : String(e);
+            } finally {
+              mpvBtn.disabled = false;
+            }
+          }
+
           cardPainters.push(paintPlayer);
           /* render() 拿到新快照后从这里灌进来，再由 cardPainters 统一重画。 */
           c.__setPlayer = (pd) => { pData = toPlayer(pd); };
+          void mpvTick();
+          ctx.interval(() => void mpvTick(), 900);
           return c;
         }
 
