@@ -2837,7 +2837,7 @@ export default {
               vipQuery: '正在查…',
               vipNoPwd: '缺登录凭据 · 点上面「登录并获取 ID」补一次',
               vipHint: '点这一行查 / 刷新（直接问酷狗会员中心）',
-              foot: 'token 只存本机配置；浏览器登录态在 %LOCALAPPDATA%\\netease-play\\kugou-profile，删掉那个目录等于退出登录。mpv 固定装在 D:\\Dev\\mpvx，不给改 —— 下载和状态那一行在「播放器」卡里（三档 MPV 共用）。',
+              foot: 'token 只存本机配置；浏览器登录态在 %LOCALAPPDATA%\\netease-play\\kugou-profile，删掉那个目录等于退出登录。mpv 默认装在 D:\\Dev\\mpvx（这台机器没有可写的 D 盘时会自动落到 C 盘），路径不用手改 —— 下载和状态那一行在「播放器」卡里（三档 MPV 共用）。',
             }
             : {
               title: 'Kugou account',
@@ -2869,7 +2869,7 @@ export default {
               vipQuery: 'Checking…',
               vipNoPwd: 'sign-in proof missing · hit "Sign in & fetch ID" once',
               vipHint: 'Click to check / refresh (asks the kugou membership center)',
-              foot: 'The token lives in the local config only; the login state lives in %LOCALAPPDATA%\\netease-play\\kugou-profile. mpv is pinned to D:\\Dev\\mpvx — its download row lives in the player card (shared by all MPV backends).',
+              foot: 'The token lives in the local config only; the login state lives in %LOCALAPPDATA%\\netease-play\\kugou-profile. mpv defaults to D:\\Dev\\mpvx (falls back to C: when no writable D: drive exists); its download row lives in the player card (shared by all MPV backends).',
             };
 
           const opts = { title: k.title, en: k.en, desc: '', defaultOpen: true };
@@ -3613,6 +3613,7 @@ export default {
               mpvFound: '已找到',
               mpvMissing: '未找到',
               mpvLoading: '正在查本机有没有 mpv…',
+              mpvAuto: '未找到，已自动开始下载',
             }
             : {
               title: 'Player',
@@ -3641,6 +3642,7 @@ export default {
               mpvFound: 'found',
               mpvMissing: 'not found',
               mpvLoading: 'Checking for mpv…',
+              mpvAuto: 'not found — auto download started',
             };
 
           const c = typeof ui.foldSheet === 'function'
@@ -3784,6 +3786,7 @@ export default {
               pData = toPlayer(await call('playerSet', { backend: v }));
               paintPlayer();
               setNote(p.saved);
+              void maybeAutoMpv(v);
             } catch (e) {
               setNote(e instanceof Error ? e.message : String(e), true);
             } finally {
@@ -4033,6 +4036,21 @@ export default {
             }
           }
 
+          /* 3.0.4（用户口径）：选了 MPV 那三档，但本机还没 mpv.exe 时，自动开始下载。
+             只对「本次选中的这个后端」自动试一次；手动按钮照旧，失败也不会自己循环重试。 */
+          let autoMpvFor = '';
+          const isMpvBackend = (id) => String(id || '').startsWith('mpv-');
+          async function maybeAutoMpv(v) {
+            if (!isMpvBackend(v) || autoMpvFor === v) return;
+            autoMpvFor = v;
+            try { mpvSt = await call('kugouMpvStatus'); paintMpv(); } catch { return; }
+            const j = (mpvSt && mpvSt.job) || {};
+            const running = j.state === 'resolving' || j.state === 'downloading' || j.state === 'extracting';
+            if (!mpvSt || mpvSt.exists || running) return;
+            mpvNote.textContent = p.mpvAuto;
+            await dlMpv();
+          }
+
           cardPainters.push(paintPlayer);
           /* render() 拿到新快照后从这里灌进来，再由 cardPainters 统一重画。 */
           c.__setPlayer = (pd) => { pData = toPlayer(pd); };
@@ -4110,7 +4128,7 @@ export default {
               vipQuery: '正在查…',
               vipHint: '点这一行查 / 刷新（直接问 QQ 音乐会员接口）',
               vipLevel: '会员等级',
-              foot: 'cookie 只存本机配置；登录窗口的 profile 在 %LOCALAPPDATA%\\netease-play\\qq-profile，删掉那个目录等于退出登录。mpv 固定装在 D:\\Dev\\mpvx。',
+              foot: 'cookie 只存本机配置；登录窗口的 profile 在 %LOCALAPPDATA%\\netease-play\\qq-profile，删掉那个目录等于退出登录。mpv 默认装在 D:\\Dev\\mpvx（没有可写的 D 盘时自动落到 C 盘）。',
             }
             : {
               title: 'QQ Music account',
@@ -4146,7 +4164,7 @@ export default {
               vipQuery: 'Checking…',
               vipHint: 'Click to check / refresh (asks the QQ Music VIP endpoint)',
               vipLevel: 'VIP level',
-              foot: 'The cookie stays in the local config; the login window profile lives in %LOCALAPPDATA%\\netease-play\\qq-profile. mpv is pinned to D:\\Dev\\mpvx.',
+              foot: 'The cookie stays in the local config; the login window profile lives in %LOCALAPPDATA%\\netease-play\\qq-profile. mpv defaults to D:\\Dev\\mpvx (falling back to C:).',
             };
 
           const opts = { title: k.title, en: k.en, desc: '', defaultOpen: true };
@@ -4255,7 +4273,7 @@ export default {
             addRow(rows, k.guid, snap.guid || k.none, !snap.guid);
             addRow(rows, k.at, snap.at ? new Date(snap.at).toLocaleString() : k.none, !snap.at);
             addRow(rows, k.tier, snap.tier || '320k');
-            addRow(rows, k.mpv, snap.mpv ? 'D:\\Dev\\mpvx\\mpv.exe' : '未找到', !snap.mpv);
+            addRow(rows, k.mpv, snap.mpv ? (snap.mpvPath || 'mpv.exe') : '未找到', !snap.mpv);
             paintQqVipNote();
           }
 
@@ -4287,8 +4305,13 @@ export default {
               snap = await call('qqSnapshot');
               if (snap && snap.vip) qqVip = snap.vip;
               paint();
-              /* 0.2.70：登录着、缓存里却还没有到期日 —— 自动问一次（离线接口，很轻）。 */
-              if (snap && snap.ready && !qqVip && !qqVipTried && !qqVipBusy) void qqVipQuery();
+              /* 0.2.70：登录着、缓存里却还没有到期日 —— 自动问一次（离线接口，很轻）。
+                 3.0.4：缓存里已经是「过期」也自动问一次。首屏只读 qq-vip.json、不发请求，
+                 而缓存有 30 分钟 TTL，所以续费后卡片会一直挂着「会员已过期」，
+                 非得用户自己点「会员到期」那行才刷新 —— 实测踩过一次，这里补上。 */
+              const g = qqVipLeft(qqVip);
+              const stale = !g || g.left < 0 || Boolean(qqVip && qqVip.expired);
+              if (snap && snap.ready && stale && !qqVipTried && !qqVipBusy) void qqVipQuery();
             } catch (e) {
               status.textContent = e instanceof Error ? e.message : String(e);
             }

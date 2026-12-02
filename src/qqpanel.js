@@ -26,6 +26,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DATA_DIR, ensureDir } from './store.js';
+import { mpvExe } from './kugoupanel.js';
 
 const NET_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36';
 /* 2026-12-01：老的 `soso/fcgi-bin/client_search_cp` 已经整条挂掉（每次空等 5 秒后 500），
@@ -664,7 +665,8 @@ export function qqSnapshot(cfg) {
     port: QQ_DEBUG_PORT,
     profile: QQ_PROFILE,
     browser: BROWSERS.find((p) => existsSync(p)) || '',
-    mpv: Boolean(existsSync('D:\\Dev\\mpvx\\mpv.exe')),
+    mpv: Boolean(existsSync(mpvExe())),
+    mpvPath: mpvExe(),
     /* 0.2.70：会员到期（只读缓存，面板收起时也要能一眼看到；真去查走 qqVip 命令）。 */
     vip: has ? qqVipCached(uin) : null,
   };

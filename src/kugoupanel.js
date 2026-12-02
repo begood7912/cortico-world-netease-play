@@ -16,7 +16,7 @@
  */
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, statSync, rmSync, copyFileSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, statSync, rmSync, copyFileSync, readdirSync, readFileSync, writeFileSync, mkdirSync, accessSync, constants } from 'node:fs';
 import { join } from 'node:path';
 import { DATA_DIR, ensureDir } from './store.js';
 
@@ -184,7 +184,8 @@ export function kugouSnapshot(cfg) {
     port: KUGOU_DEBUG_PORT,
     profile: KUGOU_PROFILE,
     browser: findBrowser(),
-    mpv: Boolean(existsSync('D:\\Dev\\mpvx\\mpv.exe')),
+    mpv: Boolean(existsSync(mpvExe())),
+    mpvPath: mpvExe(),
     /* 0.2.70：会员到期日（缓存里那份；没缓存就先空着，卡片上会写「点一下查」）。 */
     vip: has ? kugouVipCached(kugouUserid(c)) : null,
     vipReady: Boolean(str(c.kugouPwd)),
@@ -699,9 +700,32 @@ export function kugouClear(ctx, cfg) {
  * 0.1.35：两件事 —— (一) 一键下载 mpv（带进度）(二) 后台搜歌（不弹任何窗口）
  * ========================================================================== */
 
-/** mpv 的固定落地位置：插件所在的 D 盘，用户不可改。 */
-export const MPV_HOME = 'D:\\Dev\\mpvx';
-export const MPV_EXE = join(MPV_HOME, 'mpv.exe');
+/* 3.0.5（用户口径）：mpv 落点在哪儿，全项目只在这里判一次。
+   D 盘优先；没有 D（或 D:\Dev 建不出来 / 不可写）就落 C 盘的 C:\Dev\mpvx；
+   连 C:\Dev 都不可写（标准用户被 UAC 拦）才退到 %LOCALAPPDATA%\netease-play\mpvx。
+   判完存进 mpvHomeCache，同一个进程后面所有地方都读它，不再重复试探。 */
+const MPV_HOME_CANDS = process.platform === 'win32'
+  ? [
+    'D:\\Dev\\mpvx',
+    'C:\\Dev\\mpvx',
+    join(process.env.LOCALAPPDATA || DATA_DIR, 'netease-play', 'mpvx'),
+  ]
+  : [join(process.env.HOME || DATA_DIR, '.netease-play', 'mpvx')];
+let mpvHomeCache = '';
+
+function mpvDirUsable(dir) {
+  try { mkdirSync(dir, { recursive: true }); accessSync(dir, constants.W_OK); return true; } catch { return false; }
+}
+
+/** 唯一的 mpv 目录判定：返回 D:\Dev\mpvx 或回退目录，进程内只算一次。 */
+export function mpvHome() {
+  if (mpvHomeCache) return mpvHomeCache;
+  const hit = MPV_HOME_CANDS.find((d) => mpvDirUsable(d));
+  mpvHomeCache = hit || MPV_HOME_CANDS[MPV_HOME_CANDS.length - 1];
+  return mpvHomeCache;
+}
+
+export function mpvExe() { return join(mpvHome(), 'mpv.exe'); }
 /** 官方 Windows 64 位构建（shinchiro / mpv.io 指向的那个源）。 */
 const MPV_RSS = 'https://sourceforge.net/projects/mpv-player-windows/rss?path=/64bit';
 const NET_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)';
@@ -716,11 +740,13 @@ function mpvSize(exe) {
 
 /** 卡上那行「MPV」读这里：本机有没有、多大、现在后台在干什么。 */
 export function kugouMpvStatus() {
-  const size = mpvSize(MPV_EXE);
+  const home = mpvHome();
+  const exe = join(home, 'mpv.exe');
+  const size = mpvSize(exe);
   return {
     ok: true,
-    home: MPV_HOME,
-    path: MPV_EXE,
+    home,
+    path: exe,
     exists: size > 0,
     size,
     busy: mpvRunning,
@@ -731,7 +757,7 @@ export function kugouMpvStatus() {
 /** 起一个后台下载（立刻返回，进度靠 kugouMpvStatus 轮询）。 */
 export function kugouMpvDownload(opts = {}) {
   /* opts.dir / opts.force 只给自测用，前端不会传。 */
-  const dir = String(opts.dir || MPV_HOME);
+  const dir = String(opts.dir || mpvHome());
   if (mpvRunning) return { ok: true, started: false, note: '已经在下载了', ...kugouMpvStatus() };
   const exe = join(dir, 'mpv.exe');
   if (existsSync(exe) && !opts.force) {

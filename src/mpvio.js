@@ -13,7 +13,7 @@
 import { spawn, execFile } from 'node:child_process';
 import net from 'node:net';
 import { existsSync, readFileSync, writeFileSync, unlinkSync } from 'node:fs';
-import { MPV_EXE, MPV_HOME } from './kugoupanel.js';
+import { mpvExe, mpvHome } from './kugoupanel.js';
 import { logPath, state as statePath } from './store.js';
 import { ensureTrack, getTrack, putTrack } from './trackdb.js';
 import { songMeta } from './track.js';
@@ -460,11 +460,11 @@ export function queueSnapshot(pos = -1) {
 
 
 export function mpvDiag() {
-  return { exe: MPV_EXE, exists: existsSync(MPV_EXE), pipe: MPV_PIPE, lastErr: state.lastErr };
+  return { exe: mpvExe(), exists: existsSync(mpvExe()), pipe: MPV_PIPE, lastErr: state.lastErr };
 }
 
 export function mpvExists() {
-  return existsSync(MPV_EXE);
+  return existsSync(mpvExe());
 }
 
 export function mpvQueue() {
@@ -693,7 +693,7 @@ async function ensureRunning(volume, restore = true, alignQueue = false) {
     `--log-file=${logPath('mpv.log')}`,
   ];
   try {
-    const child = spawn(MPV_EXE, args, { detached: true, stdio: 'ignore', windowsHide: true });
+    const child = spawn(mpvExe(), args, { detached: true, stdio: 'ignore', windowsHide: true });
     // 0.2.56：自己记 pid —— 以后要杀就是 process.kill 一下，不用再去问系统「哪只是我们的」。
     if (child && child.pid) writePid(child.pid);
     child.on('error', (e) => { state.lastErr = `spawn: ${String((e && e.message) || e)}`; clearPid(child.pid); });
@@ -733,8 +733,8 @@ export async function playUrl(url, meta = {}) {
     return {
       ok: false,
       reason: 'no-mpv',
-      error: mpvExists() ? 'mpv 起不来（管道没通）' : `没找到 ${MPV_EXE}，先在「酷狗账号」卡里下载 MPV`,
-      home: MPV_HOME,
+      error: mpvExists() ? 'mpv 起不来（管道没通）' : `没找到 ${mpvExe()}，先在「播放器」卡里下载 MPV`,
+      home: mpvHome(),
     };
   }
   const item = listEntry({

@@ -22,12 +22,9 @@ import { qqChartOptions, qqParseIds, qqChartNames, qqJoinIds, QQ_MAX } from './q
 import { QQ_TIERS, qqTierOf } from './qqpanel.js';
 import { qqExe } from './qqclient.js';
 import { existsSync } from 'node:fs';
-import { kugouToken } from './kugoupanel.js';
+import { kugouToken, mpvExe } from './kugoupanel.js';
 import { NETEASE_TIERS, neteaseTierOf } from './neteasepanel.js';
 import { clearKugouQueue } from './kgqueue.js';
-
-/** mpv 的默认落点（0.1.36 起可改，这里只是「还没填」时用的默认值）。 */
-export const MPV_DEFAULT_HOME = 'D:\\Dev\\mpvx';
 
 /** #38：MPV 三档音质 —— 酷狗/网易云共用同一套档位；选中即写即生效，下一次取链按档走。 */
 export const TIERS = NETEASE_TIERS;
@@ -285,7 +282,7 @@ export function playerSnapshot(cfg) {
     },
     ready: {
       kugouToken: Boolean(kugouToken(c)),
-      mpv: existsSync(MPV_DEFAULT_HOME) ? existsSync(`${MPV_DEFAULT_HOME}\\mpv.exe`) : false,
+      mpv: existsSync(mpvExe()),
       /* 0.2.80：QQ 客户端档要能提前知道「这台机器上装没装、路径对不对」，
          免得切过去点歌才发现。这里只查 exe 在不在，不管有没有在跑/登录（那两样点歌时才验）。 */
       qqClient: Boolean(qqExe(c)),
