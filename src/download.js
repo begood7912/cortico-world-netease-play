@@ -13,14 +13,25 @@
  * 下载跑在后台 job 里（一首 320k 约 10MB，几秒），面板 0.9 秒读一次进度 ——
  * 和酷狗卡那个 MPV 下载同一套做法，invoke 不会因为下载卡住而超时。
  */
-import fs from 'node:fs';
+import fs, { appendFileSync } from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
-import { DATA_DIR, ensureDir } from './store.js';
+import { DATA_DIR, LOG_DIR, ensureDir } from './store.js';
 import { neteaseUrl, neteaseCandidates } from './playlink.js';
 import { getNeteaseCookie, neteaseTierOf } from './neteasepanel.js';
 
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/146.0.0.0 Safari/537.36';
+
+/* 3.0.11：下载链路落一份日志到 data/log/dl.log。
+   搜索页那三个「下载」是在渲染进程里点的，出问题时界面上只剩「0% 准备中」，
+   看不到到底卡在哪一步（按名搜空 / 取链失败 / 写盘失败），事后无从查。
+   每步都记一行，出问题直接看这个文件。 */
+function dlog(msg) {
+  try {
+    ensureDir(LOG_DIR);
+    appendFileSync(path.join(LOG_DIR, 'dl.log'), `${new Date().toISOString()} ${msg}\n`, 'utf8');
+  } catch { /* 日志写不进去不能影响下载 */ }
+}
 /* 0.2.50 的教训：网易云直链主机节点会 403，同一串 path/query/authSecret 换节点就能 206。
    neteaseUrl 已经换到 m701，这里再留一圈兜底 —— 下载走到一半节点挂了也不至于整首失败。 */
 const CDN_HOSTS = ['m701', 'm801', 'm802', 'm803', 'm805', 'm702', 'm804', 'm704'];
@@ -247,8 +258,12 @@ export function uniquePath(dir, name, ext) {
  * 返回 { ok, started, ...status }：立刻返回，下载在后台继续。
  */
 export function dlStart(cfg, aIn = {}) {
+  dlog(`start src=${aIn.source || '-'} id=${aIn.id || '-'} title=${aIn.title || '-'} artist=${aIn.artist || '-'} dir=${cfg && cfg.dlDir ? cfg.dlDir : '(default)'}`);
   /* 注意顺序：dlStatus() 里也有 error 字段（job.error），展开放前面，明确的原因放后面才不被冲成空串。 */
-  if (job.state === 'downloading') return { ...dlStatus(), ok: false, started: false, error: '已经在下了，等这一首完' };
+  if (job.state === 'downloading') {
+    dlog('skip: 上一首还在下');
+    return { ...dlStatus(), ok: false, started: false, error: '已经在下了，等这一首完' };
+  }
   const title = String(aIn.title || '').trim();
   const artist = String(aIn.artist || '').trim();
   const source = String(aIn.source || '').trim();
@@ -257,7 +272,11 @@ export function dlStart(cfg, aIn = {}) {
      其中 MixSongID 和 songid 看着也是一串数字，直接当 songId 用会下成别人的歌 —— 按来源挡掉。 */
   if (source && source !== 'netease') id = '';
   if (!/^\d{4,}$/.test(id)) id = '';
-  if (!id && !title) return { ...dlStatus(), ok: false, started: false, error: '不知道要下哪一首（没有歌名）' };
+  if (!id && !title) {
+    dlog('abort: 没有 id 也没有歌名');
+    return { ...dlStatus(), ok: false, started: false, error: '不知道要下哪一首（没有歌名）' };
+  }
+  dlog(`plan id=${id || '(按名搜)'}`);
 
   job = {
     state: 'downloading', got: 0, total: 0, pct: 0, note: '准备中', file: '', error: '',
@@ -272,8 +291,10 @@ export function dlStart(cfg, aIn = {}) {
          所以在「歌名完全一致」的候选里按分数取第一，而不是因为多于一条就放弃。 */
       if (!id) {
         const cand = await neteaseCandidates(title, artist, 10000);
-        const exact = (cand.list || []).filter((c) => c.exact)
+        const list = (cand.list || []);
+        const exact = list.filter((c) => c.exact)
           .sort((x, y) => (Number(y.score) || 0) - (Number(x.score) || 0));
+        dlog(`candidates ok=${cand.ok} n=${list.length} exact=${exact.length} err=${cand.error || ''}`);
         if (!exact.length) {
           throw new Error((cand.list && cand.list.length)
             ? `搜到 ${cand.list.length} 条但没有歌名完全一致的，请先点播放确认是哪一版`
@@ -291,7 +312,9 @@ export function dlStart(cfg, aIn = {}) {
       /* ② 详情（写标签用）+ 取链 + 下载 */
       const meta = await songMeta(cfg, id);
       const tier = aIn.tier || neteaseTierOf(cfg || {});
+      dlog(`meta id=${id} title=${meta.title} artist=${meta.artist} tier=${tier}`);
       const got = await fetchSong(cfg, id, tier);
+      dlog(`fetched id=${id} bytes=${got.buf ? got.buf.length : 0} ext=${got.ext}`);
       job = { ...job, pct: 99, note: '下载完成，正在写标签' };
 
       /* ③ 封面：拿不到就跳过，别让整首失败 */
@@ -313,6 +336,7 @@ export function dlStart(cfg, aIn = {}) {
 
       const file = uniquePath(dlDirOf(cfg), name, got.ext);
       fs.writeFileSync(file, outBuf);
+      dlog(`write ok ${file} ${outBuf.length}B`);
       job = {
         ...job,
         state: 'done', pct: 100, got: outBuf.length, total: outBuf.length,
@@ -320,6 +344,7 @@ export function dlStart(cfg, aIn = {}) {
         title: meta.title || title, artist: meta.artist || artist, at: Date.now(),
       };
     } catch (e) {
+      dlog(`ERROR ${String((e && e.message) || e)} | ${String((e && e.stack) || '').split('\n').slice(0, 3).join(' <- ')}`);
       job = { ...job, state: 'error', pct: 0, error: String((e && e.message) || e), note: '下载失败', at: Date.now() };
     }
   })();

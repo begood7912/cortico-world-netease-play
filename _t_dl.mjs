@@ -95,4 +95,16 @@ ok('文件名：空标题退回 id');
   ok('下载目录归一（默认值/尾斜杠/重复分隔符/UNC）');
 }
 
+// 9) 路由：搜索页（panel='search'）也要能调到下载这三个方法
+//    3.0.14 之前 dlStart 只写在 panel==='now' 分支里，搜索页点下载直接落空。
+{
+  const { panelInvoke } = await import('./src/panel.js');
+  const r = await panelInvoke({}, 'search', 'dlStart', [{ title: '', artist: '', source: 'kugou' }]);
+  assert.ok(!/没有 .* 这个方法/.test(String(r.error || '')), '搜索页不能报「没有 dlStart 这个方法」');
+  assert.match(String(r.error || ''), /不知道要下哪一首/, '走到了 dlStart 自己的参数校验');
+  const s = await panelInvoke({}, 'search', 'dlStatus', [{}]);
+  assert.ok(typeof s.pct === 'number', '搜索页能读到下载状态');
+  ok('搜索页也能调 dlStart / dlStatus（3.0.14 路由修复）');
+}
+
 console.log(`\ndownload 自测全部通过（${n} 项）`);

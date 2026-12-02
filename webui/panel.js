@@ -935,10 +935,13 @@ export default {
            3.0.10（用户口径）：点下载后右下角浮一个进度框，条走到头再消失，
            按钮上那点百分比不够看。 */
         let dlBtnBusy = null;   // 正在显示进度的那颗（可能已经被重绘摘掉，无害）
+        let dlBusyAt = 0;       // 3.0.13：占住的时间。卡死超过 15 秒自动放开，不能一直锁着
         let dlTimer = 0;
         let dlHideTimer = 0;
 
-        /* 悬浮框：整页只有一个，fixed 在右下角 */
+        /* 悬浮框：整页只有一个，fixed 在右下角。
+           3.0.13：挂到 body 上而不是搜索页的 root —— 搜索页重绘/切页时 root 会被换掉，
+           框跟着被摘出文档，点了就「什么也不显示」。 */
         const dlBox = el('div', 'np-dlt');
         dlBox.hidden = true;
         const dlBoxTitle = el('div', 'np-dlt-t', '');
@@ -951,7 +954,7 @@ export default {
         dlBoxClose.type = 'button';
         dlBoxClose.addEventListener('click', () => { dlBox.hidden = true; });
         dlBox.append(dlBoxTitle, dlBoxName, dlBoxBar, dlBoxMeta, dlBoxClose);
-        root.append(dlBox);
+        document.body.append(dlBox);
 
         const dlBoxPaint = (j, title, artist) => {
           const st = String((j && j.state) || '');
@@ -1001,7 +1004,7 @@ export default {
         const dlWatchRow = async () => {
           let j = null;
           try { j = await ctx.invoke('dlStatus', [{}]); } catch { j = null; }
-          if (!j) { dlPaintRow(dlBtnBusy, null); dlBtnBusy = null; dlBox.hidden = true; return; }
+          if (!j) { dlPaintRow(dlBtnBusy, null); dlBtnBusy = null; dlBoxPaint({ state: 'error', error: zh ? '后台没回应（读不到下载状态）' : 'No response from backend' }); return; }
           dlPaintRow(dlBtnBusy, j);
           dlBoxPaint(j);
           if (j.state === 'downloading') {
@@ -1013,7 +1016,10 @@ export default {
         };
 
         const dlRow = async (c, it, btn) => {
-          if (dlBtnBusy) {
+          /* 3.0.13：以前这里只看 dlBtnBusy 是不是空 —— 上一次点击只要中途抛了错，
+               这个标记就永远清不掉，之后每次点都只弹一句「上一首还在下」，
+               既不下载、也不显示进度框，看着就是「点了没反应」。加个 15 秒自动松开。 */
+          if (dlBtnBusy && Date.now() - dlBusyAt < 15000) {
             toast(zh ? '上一首还在下，等它一下' : 'Still downloading the last one', 'bad');
             return;
           }
@@ -1022,20 +1028,47 @@ export default {
             return;
           }
           dlBtnBusy = btn;
-          btn.classList.add('np-sr-dl-on');
-          btn.textContent = zh ? '准备中' : '…';
-          dlBoxPaint({ state: 'preparing' }, String(it.name || ''), String(it.artist || ''));
+          dlBusyAt = Date.now();
           try {
-            const r = await ctx.invoke('dlStart', [{
-              title: String(it.name || ''),
-              artist: String(it.artist || ''),
-              /* 只有网易云那一栏的 id 是网易云 songId，可以直接认；
-                 酷狗给的是 hash / MixSongID，QQ 给的是 songmid / songid，
-                 数字长得像但不是同一套编号，传进去会下错歌 —— 一律交给后端按名搜。 */
-              id: c === 'netease' ? String(it.id || '') : '',
-              source: c,
-            }]);
-            if (!r || r.ok === false) {
+            btn.classList.add('np-sr-dl-on');
+            btn.textContent = zh ? '准备中' : '…';
+            dlBoxPaint({ state: 'preparing' }, String(it.name || ''), String(it.artist || ''));
+          } catch { /* 画不出来也得继续往下走，别把整段卡死 */ }
+          /* 3.0.12：先探一下后台通不通。此刻页每次刷新都在问 dlStatus，是通的；
+             这里先问一次，断了就直接说清楚，不用等到 8 秒超时。 */
+          try {
+            const probe = await Promise.race([
+              ctx.invoke('dlStatus', [{}]),
+              new Promise((_, rej) => { setTimeout(() => rej(new Error('timeout')), 3000); }),
+            ]);
+            if (!probe) throw new Error('empty');
+          } catch {
+            dlBtnBusy = null;
+            dlPaintRow(btn, null);
+            dlBoxPaint({ state: 'error', error: zh ? '面板和后台断了（连下载状态都问不到），重载一次插件' : 'Panel lost the backend' });
+            return;
+          }
+          try {
+            /* 3.0.12：宿主那边的 invoke 如果压根没送到（面板与主进程断连、方法没注册），
+               以前这里会一直挂着 —— 框停在「准备中 0%」，看着像点了没反应。
+               加个 8 秒上限，超时就在框里写明白，别让人干等。 */
+            const r = await Promise.race([
+              ctx.invoke('dlStart', [{
+                title: String(it.name || ''),
+                artist: String(it.artist || ''),
+                /* 只有网易云那一栏的 id 是网易云 songId，可以直接认；
+                   酷狗给的是 hash / MixSongID，QQ 给的是 songmid / songid，
+                   数字长得像但不是同一套编号，传进去会下错歌 —— 一律交给后端按名搜。 */
+                id: c === 'netease' ? String(it.id || '') : '',
+                source: c,
+              }]),
+              new Promise((_, rej) => {
+                setTimeout(() => rej(new Error(zh ? '后端 8 秒没回应（下载请求没送到）' : 'Backend did not answer in 8s')), 8000);
+              }),
+            ]);
+            /* 3.0.14：宿主没这个方法时回的是 { error } 而不是 { ok:false }，
+               以前这里认不出来，于是当成「已开始」一直显示准备中 0%。 */
+            if (!r || r.ok === false || (r.error && !r.state)) {
               dlBtnBusy = null;
               dlPaintRow(btn, null);
               dlBoxPaint({ state: 'error', error: String((r && r.error) || (zh ? '没能开始下载' : 'Could not start')) });
@@ -1072,7 +1105,12 @@ export default {
             : (zh ? '这一栏不是网易云，会按歌名去网易云找同一版再存' : 'Searches the same title on NetEase first');
           btn.addEventListener('click', (ev) => {
             ev.stopPropagation();   // 别顺带把这行点了播出去
-            void dlRow(c, it, btn);
+            /* 3.0.13：这一整段以前是 void dlRow(...)，里面一抛错就彻底静默 ——
+               按钮不动、框不弹、后台也没日志。异常至少要说出来。 */
+            void dlRow(c, it, btn).catch((e) => {
+              dlBtnBusy = null;
+              toast(`下载出错：${e instanceof Error ? e.message : String(e)}`, 'bad');
+            });
           });
           line2.append(meta, btn);
           row.append(line1, line2);
@@ -2034,7 +2072,8 @@ export default {
               id: String(pc.trackId || ''),
               source: String(pc.trackSource || ''),
             }]);
-            if (!r || r.ok === false) {
+            /* 3.0.14：同搜索页 —— 宿主回 { error } 也算没开始。 */
+            if (!r || r.ok === false || (r.error && !r.state)) {
               dlBusy = false;
               dlPaint(null);
               toast(String((r && r.error) || (zh ? '没能开始下载' : 'Could not start')), 'bad');

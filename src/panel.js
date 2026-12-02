@@ -1078,6 +1078,15 @@ export async function panelInvoke(cfg, panel, method, args, ctx, worldIn) {
     markUserAction('panel', String(method || ''));
   }
 
+  /* 3.0.14（真凶）：下载这三个方法以前只写在 `panel === 'now'` 分支里。
+     搜索页点「下载」时 panel 是 'search'，先走到上面 search 那段就被当成
+     「search 没有 dlStart 这个方法」退回去了 —— 于是框弹出来、永远 0%、
+     后台一行日志都没有（dlStart 根本没执行）。
+     下载与当前在哪一页无关，放在所有 panel 分支之前统一处理。 */
+  if (method === 'dlStart') return dlStart(c, a);
+  if (method === 'dlStatus') return dlStatus(c);
+  if (method === 'dlOpen') return dlOpen(c);
+
   /* 0.2.91 / 0.2.96（用户口径）：AI「搜一下」选播的两个动作 —— 不属于任何一页。
      0.2.96 起面板不再弹浮层（他要 AI 直接在对话里给选项、不必开面板），
      所以 get / close 两个路由连同前端轮询一起删了；这里只留「放第几条 / 全放」。 */
@@ -1274,10 +1283,7 @@ export async function panelInvoke(cfg, panel, method, args, ctx, worldIn) {
     if (method === 'snapshot') return nowSnapshot(cfg, ctx, false);
     if (method === 'refresh') return nowSnapshot(cfg, ctx, true);
     /* 3.0.5（用户口径）：「下载」按钮放在此刻页播放进度条后面 —— 存本机 MP3/FLAC。
-       下载跑后台 job，这里立刻返回；前端 0.9 秒读一次 dlStatus 画百分比。 */
-    if (method === 'dlStart') return dlStart(c, a);
-    if (method === 'dlStatus') return dlStatus(c);
-    if (method === 'dlOpen') return dlOpen(c);
+       3.0.14：dlStart / dlStatus / dlOpen 已提到所有分支之前统一处理（搜索页也要用）。 */
     /* 0.1.37（用户口径）：头部控制条 —— 播放/暂停、上一首/下一首、音量、拖动进度。
        一律按**当前选的播放器**分发（netease-client / kugou-client / mpv-*）。 */
     if (method === 'ctl') {
