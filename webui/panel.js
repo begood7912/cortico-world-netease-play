@@ -4290,6 +4290,9 @@ export default {
             tier: r.tier || '320',
             tiers: r.tiers || [],
             list: r.list || { mode: 'clear', limit: 20, modes: [], min: 1, max: 500 },
+            /* 3.0.9：下载目录漏在这儿了 —— 后端 playerSnapshot 明明返回了 dl，
+               这里没透传，前端拿到 undefined，输入框就空、说明行变成「默认 。…」 */
+            dl: r.dl || {},
           };
         }
 
