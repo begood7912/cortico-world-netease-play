@@ -1236,6 +1236,71 @@
 }
 .np-sr-dl:hover { opacity: 1; border-color: var(--accent, #f97316); color: var(--accent, #f97316); }
 .np-sr-dl.np-sr-dl-on { opacity: 1; border-color: var(--accent, #f97316); color: var(--accent, #f97316); }
+
+/* ---------- 3.0.10：搜索页下载悬浮框（右下角，条走完才消失） ---------- */
+.np-dlt {
+  position: fixed;
+  right: 18px;
+  bottom: 18px;
+  z-index: 60;
+  width: 288px;
+  box-sizing: border-box;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--ink-dim, #6b7280) 30%, transparent);
+  background: color-mix(in srgb, var(--bg, #ffffff) 92%, #000 8%);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.18);
+  color: var(--ink, #111827);
+  font-size: 12px;
+  line-height: 1.45;
+}
+.np-dlt-t { font-weight: 600; font-size: 12.5px; }
+.np-dlt-n {
+  margin-top: 2px;
+  color: var(--ink-dim, #6b7280);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding-right: 16px;
+}
+.np-dlt-bar {
+  margin-top: 8px;
+  height: 5px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--ink-dim, #6b7280) 22%, transparent);
+  overflow: hidden;
+}
+.np-dlt-fill {
+  width: 0%;
+  height: 100%;
+  border-radius: 3px;
+  background: var(--accent, #f97316);
+  transition: width 0.35s ease;
+}
+.np-dlt-m {
+  margin-top: 6px;
+  color: var(--ink-dim, #6b7280);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.np-dlt-x {
+  position: absolute;
+  top: 4px;
+  right: 6px;
+  border: 0;
+  background: transparent;
+  color: var(--ink-dim, #9ca3af);
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+  padding: 2px 4px;
+}
+.np-dlt-x:hover { color: var(--ink, #111827); }
+.np-dlt-done .np-dlt-t { color: #16a34a; }
+.np-dlt-done .np-dlt-fill { background: #16a34a; }
+.np-dlt-bad .np-dlt-t { color: #dc2626; }
+.np-dlt-bad .np-dlt-fill { background: #dc2626; }
 .np-sr-dur { color: var(--ink-dim, #9ca3af); }
 .np-sr-low { opacity: 0.5; }
 .np-sr-low:hover { opacity: 0.85; }

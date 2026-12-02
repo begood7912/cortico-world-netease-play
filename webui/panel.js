@@ -931,9 +931,55 @@ export default {
 
         /* ---------- 3.0.7：每条结果后面挂「下载」 ----------
            只做文字不做图标：这一页所有动作都是小字按钮（搜索/清空/再加载），
-           文字还能原地变成「43%」「已存」，一个按钮把状态也交代完。 */
+           文字还能原地变成「43%」「已存」，一个按钮把状态也交代完。
+           3.0.10（用户口径）：点下载后右下角浮一个进度框，条走到头再消失，
+           按钮上那点百分比不够看。 */
         let dlBtnBusy = null;   // 正在显示进度的那颗（可能已经被重绘摘掉，无害）
         let dlTimer = 0;
+        let dlHideTimer = 0;
+
+        /* 悬浮框：整页只有一个，fixed 在右下角 */
+        const dlBox = el('div', 'np-dlt');
+        dlBox.hidden = true;
+        const dlBoxTitle = el('div', 'np-dlt-t', '');
+        const dlBoxName = el('div', 'np-dlt-n', '');
+        const dlBoxBar = el('div', 'np-dlt-bar');
+        const dlBoxFill = el('div', 'np-dlt-fill');
+        dlBoxBar.append(dlBoxFill);
+        const dlBoxMeta = el('div', 'np-dlt-m', '');
+        const dlBoxClose = el('button', 'np-dlt-x', '×');
+        dlBoxClose.type = 'button';
+        dlBoxClose.addEventListener('click', () => { dlBox.hidden = true; });
+        dlBox.append(dlBoxTitle, dlBoxName, dlBoxBar, dlBoxMeta, dlBoxClose);
+        root.append(dlBox);
+
+        const dlBoxPaint = (j, title, artist) => {
+          const st = String((j && j.state) || '');
+          const pct = Math.max(0, Math.min(100, Number(j && j.pct) || 0));
+          clearTimeout(dlHideTimer);
+          dlBox.hidden = false;
+          dlBox.classList.toggle('np-dlt-done', st === 'done');
+          dlBox.classList.toggle('np-dlt-bad', st === 'error');
+          dlBoxName.textContent = [title || (j && j.title), artist || (j && j.artist)].filter(Boolean).join(' - ') || '—';
+          if (st === 'done') {
+            dlBoxTitle.textContent = zh ? '下载完成' : 'Downloaded';
+            dlBoxFill.style.width = '100%';
+            dlBoxMeta.textContent = String((j && j.file) || '');
+            /* 完成后再停两秒半，让人看清存到哪了 */
+            dlHideTimer = setTimeout(() => { dlBox.hidden = true; }, 2600);
+            return;
+          }
+          if (st === 'error') {
+            dlBoxTitle.textContent = zh ? '下载失败' : 'Download failed';
+            dlBoxFill.style.width = '0%';
+            dlBoxMeta.textContent = String((j && j.error) || '');
+            dlHideTimer = setTimeout(() => { dlBox.hidden = true; }, 5000);
+            return;
+          }
+          dlBoxTitle.textContent = st === 'downloading' ? (zh ? '正在下载' : 'Downloading') : (zh ? '准备中' : 'Preparing');
+          dlBoxFill.style.width = `${pct}%`;
+          dlBoxMeta.textContent = `${pct}%${j && j.note ? ` · ${j.note}` : ''}`;
+        };
 
         const dlPaintRow = (btn, j) => {
           if (!btn) return;
@@ -947,8 +993,6 @@ export default {
           if (st === 'done') {
             btn.textContent = zh ? '已存' : 'Saved';
             setTimeout(() => { btn.textContent = zh ? '下载' : 'DL'; }, 2500);
-          } else if (st === 'error') {
-            btn.textContent = zh ? '下载' : 'DL';
           } else {
             btn.textContent = zh ? '下载' : 'DL';
           }
@@ -957,17 +1001,15 @@ export default {
         const dlWatchRow = async () => {
           let j = null;
           try { j = await ctx.invoke('dlStatus', [{}]); } catch { j = null; }
-          if (!j) { dlPaintRow(dlBtnBusy, null); dlBtnBusy = null; return; }
+          if (!j) { dlPaintRow(dlBtnBusy, null); dlBtnBusy = null; dlBox.hidden = true; return; }
           dlPaintRow(dlBtnBusy, j);
+          dlBoxPaint(j);
           if (j.state === 'downloading') {
             dlTimer = setTimeout(() => { void dlWatchRow(); }, 900);
             return;
           }
-          const done = dlBtnBusy;
           dlBtnBusy = null;
-          if (j.state === 'done') toast(zh ? `已存到 ${j.file}` : `Saved to ${j.file}`, 'good');
-          else if (j.state === 'error') toast(String(j.error || (zh ? '下载失败' : 'Download failed')), 'bad');
-          dlPaintRow(done, j);
+          /* 完成/失败都交给悬浮框说，不再弹一条 toast 打架 */
         };
 
         const dlRow = async (c, it, btn) => {
@@ -982,6 +1024,7 @@ export default {
           dlBtnBusy = btn;
           btn.classList.add('np-sr-dl-on');
           btn.textContent = zh ? '准备中' : '…';
+          dlBoxPaint({ state: 'preparing' }, String(it.name || ''), String(it.artist || ''));
           try {
             const r = await ctx.invoke('dlStart', [{
               title: String(it.name || ''),
@@ -995,16 +1038,17 @@ export default {
             if (!r || r.ok === false) {
               dlBtnBusy = null;
               dlPaintRow(btn, null);
-              toast(String((r && r.error) || (zh ? '没能开始下载' : 'Could not start')), 'bad');
+              dlBoxPaint({ state: 'error', error: String((r && r.error) || (zh ? '没能开始下载' : 'Could not start')) });
               return;
             }
             dlPaintRow(btn, r);
+            dlBoxPaint(r);
             clearTimeout(dlTimer);
             dlTimer = setTimeout(() => { void dlWatchRow(); }, 600);
           } catch (e) {
             dlBtnBusy = null;
             dlPaintRow(btn, null);
-            toast(e instanceof Error ? e.message : String(e), 'bad');
+            dlBoxPaint({ state: 'error', error: e instanceof Error ? e.message : String(e) });
           }
         };
 
