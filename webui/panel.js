@@ -3679,6 +3679,13 @@ export default {
               mpvMissing: '未找到',
               mpvLoading: '正在查本机有没有 mpv…',
               mpvAuto: '未找到，已自动开始下载',
+              /* 3.0.6（用户口径）：此刻页「下载」存到哪个文件夹 —— 默认 D:\陪听MP3。 */
+              dlTitle: 'MP3 下载目录',
+              dlNote: (d) => `默认 ${d}。改了立刻生效，下一首就存到这里；「选择文件夹…」会弹系统对话框让你挑。`,
+              dlPick: '选择文件夹…',
+              dlPicking: '等你在对话框里选…',
+              dlSaved: '已保存，下一首就存到这里',
+              dlBad: '要填绝对路径，例如 D:\\陪听MP3',
             }
             : {
               title: 'Player',
@@ -3708,6 +3715,12 @@ export default {
               mpvMissing: 'not found',
               mpvLoading: 'Checking for mpv…',
               mpvAuto: 'not found — auto download started',
+              dlTitle: 'MP3 download folder',
+              dlNote: (d) => `Default ${d}. Changes take effect immediately; "Choose folder…" opens the system picker.`,
+              dlPick: 'Choose folder…',
+              dlPicking: 'Waiting for you to pick…',
+              dlSaved: 'Saved — the next download goes here',
+              dlBad: 'Use an absolute path such as D:\\陪听MP3',
             };
 
           const c = typeof ui.foldSheet === 'function'
@@ -3734,6 +3747,18 @@ export default {
           barWrap.append(barFill);
           barWrap.hidden = true;
           const mpvNote = el('p', 'np-muted np-kg-note', '');
+          /* ---------- 3.0.6（用户口径）：MP3 下载目录 ----------
+             一行输入框 + 「选择文件夹…」：输入框失焦/回车就保存；
+             按钮弹系统对话框（后端后台起进程，这里 1 秒问一次选完没有）。 */
+          const dlLabel = el('div', 'np-kg-label', p.dlTitle);
+          const dlRow = el('div', 'np-dl-row');
+          const dlInput = doc.createElement('input');
+          dlInput.type = 'text';
+          dlInput.className = 'np-dl-input';
+          dlInput.spellcheck = false;
+          const dlPickBtn = ui.button(p.dlPick, { size: 'sm', onClick: () => void pickDlDir() });
+          dlRow.append(dlInput, dlPickBtn);
+          const dlNote = el('p', 'np-muted np-kg-note', '');
           /* 0.2.20：MPV 播放列表保留策略 —— 只在 MPV 后端显示。 */
           const listLabel = el('div', 'np-kg-label', p.listTitle);
           const listRow = el('div', 'np-list-row');
@@ -3772,7 +3797,7 @@ export default {
           chartPanel.hidden = true;
           const plNote = el('p', 'np-model-status');
           chartWrap.append(chartBtn);
-          c.body.append(selLabel, selHost, descLine, mpvTitle, mpvRow, barWrap, mpvNote, listLabel, listRow, listNote, tierLabel, tierHost, tierNote, chartLabel, chartWrap, chartPanel, chartNote, plNote);
+          c.body.append(selLabel, selHost, descLine, mpvTitle, mpvRow, barWrap, mpvNote, dlLabel, dlRow, dlNote, listLabel, listRow, listNote, tierLabel, tierHost, tierNote, chartLabel, chartWrap, chartPanel, chartNote, plNote);
 
           let pData = null;
           let chartGroups = [];
@@ -3916,6 +3941,61 @@ export default {
 
           listLimitInput.addEventListener('change', () => { void saveListLimit(); });
 
+          /* ---------- 3.0.6：MP3 下载目录 ---------- */
+          async function saveDlDir(v) {
+            const raw = String(v || '').trim();
+            if (plBusy) return;
+            plBusy = true;
+            setNote(p.saving);
+            try {
+              pData = toPlayer(await call('playerSet', { dlDir: raw }));
+              paintPlayer();
+              setNote(p.dlSaved);
+            } catch (e) {
+              setNote(e instanceof Error ? e.message : String(e), true);
+            } finally {
+              plBusy = false;
+            }
+          }
+          dlInput.addEventListener('change', () => { void saveDlDir(dlInput.value); });
+          dlInput.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') { e.preventDefault(); dlInput.blur(); }
+          });
+
+          let dlPicking = false;
+          async function pickDlDir() {
+            if (dlPicking) return;
+            dlPicking = true;
+            dlPickBtn.disabled = true;
+            setNote(p.dlPicking);
+            try {
+              const r0 = await call('dlPick', {});
+              if (!r0 || r0.ok === false) {
+                setNote(String((r0 && r0.error) || p.dlBad), true);
+                return;
+              }
+              /* 对话框要等用户点，最多等 10 分钟（后端那边也按 10 分钟判取消） */
+              for (let i = 0; i < 600; i += 1) {
+                await new Promise((res) => setTimeout(res, 1000));
+                const r = await call('dlPickPoll', {});
+                if (!r || r.state === 'waiting') continue;
+                if (r.state === 'ok' && r.path) {
+                  dlInput.value = r.path;
+                  await saveDlDir(r.path);
+                } else {
+                  setNote('');
+                }
+                return;
+              }
+              setNote(p.dlBad, true);
+            } catch (e) {
+              setNote(e instanceof Error ? e.message : String(e), true);
+            } finally {
+              dlPicking = false;
+              dlPickBtn.disabled = false;
+            }
+          }
+
           let listSel = null;
           function paintList() {
             if (!pData) return;
@@ -4012,6 +4092,11 @@ export default {
             if (sel && list.length) sel.value = pData.backend;
             paintTier();
             paintList();
+            /* 3.0.6：下载目录（没拿到就用默认值占位，不让输入框空着） */
+            const dlNow = pData.dl || {};
+            dlInput.value = String(dlNow.dir || dlNow.defaultDir || '');
+            dlInput.placeholder = String(dlNow.defaultDir || '');
+            dlNote.textContent = p.dlNote(dlNow.defaultDir || '');
             const meta = list.find((x) => x.id === pData.backend) || null;
             descLine.textContent = meta ? (zh ? meta.desc : (meta.descEn || meta.desc)) : '';
 

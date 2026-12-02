@@ -25,6 +25,7 @@ import { existsSync } from 'node:fs';
 import { kugouToken, mpvExe } from './kugoupanel.js';
 import { NETEASE_TIERS, neteaseTierOf } from './neteasepanel.js';
 import { clearKugouQueue } from './kgqueue.js';
+import { dlDirOf, normDir, DL_DIR_DEFAULT } from './download.js';
 
 /** #38：MPV 三档音质 —— 酷狗/网易云共用同一套档位；选中即写即生效，下一次取链按档走。 */
 export const TIERS = NETEASE_TIERS;
@@ -264,6 +265,12 @@ export function playerSnapshot(cfg) {
       max: LIST_LIMIT_MAX,
       defaultLimit: LIST_LIMIT_DEFAULT,
     },
+    /* 3.0.6（用户口径）：「下载」存到哪 —— 默认 D:\陪听MP3，可改、可用系统对话框挑。 */
+    dl: {
+      dir: dlDirOf(c),
+      defaultDir: DL_DIR_DEFAULT,
+      exists: existsSync(dlDirOf(c)),
+    },
     /* 这一页里其他卡要不要灰掉，全看这几个布尔 —— 前端不自己算规则。 */
     dim: {
       /* 0.2.65（用户口径）：**两张账号卡永远不变灰**。
@@ -312,9 +319,18 @@ export function playerSet(ctx, cfg, a) {
     persist(ctx, cfg, { mpvListLimit: clamped });
     return { ok: true, saved: true, ...playerSnapshot(cfg) };
   }
+  /* 3.0.6（用户口径）：「下载」存到哪。只用绝对路径（D:\陪听MP3 / \\NAS\share），
+     空字符串等于回到默认；不检查目录存不存在（网络盘可能还没挂）。 */
+  if (a && a.dlDir != null) {
+    const raw = normDir(a.dlDir);
+    if (raw && !/^[a-zA-Z]:\\|^\\\\/.test(raw)) {
+      return { ...playerSnapshot(cfg), ok: false, error: '要填绝对路径，例如 D:\\陪听MP3' };
+    }
+    persist(ctx, cfg, { dlDir: raw || DL_DIR_DEFAULT });
+    return { ok: true, saved: true, ...playerSnapshot(cfg) };
+  }
   const tier = str(a && a.tier);
-  if (tier) {
-    const needs = playerNeeds(cfg);
+  if (tier) {    const needs = playerNeeds(cfg);
     const list = needs.source === 'qq' ? QQ_TIERS.map((t) => t.value) : TIERS.map((t) => t.id);
     if (!list.includes(tier)) return { ...playerSnapshot(cfg), ok: false, error: `不认识的音质档：${tier}` };
     if (needs.backend !== 'mpv') return { ...playerSnapshot(cfg), ok: false, error: '只有 MPV 后端才有音质档' };

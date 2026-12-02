@@ -23,6 +23,8 @@ const EXPECT = {
   // 0.2.69：QQ 音乐的榜与音质各占一个键
   chainChartsQq: '26,62', qqTier: '320',
   playlist: '', autoFav: true, favThreshold: 2, allowRestart: true, clientExe: '', qqClientPath: '',
+  // 3.0.6：此刻页「下载」的落点，默认 D:\陪听MP3
+  dlDir: 'D:\\陪听MP3',
   modelSource: 'local', ollamaUrl: 'http://127.0.0.1:11434', embedModel: '', vramMode: 'eco',
   chatModel: '', ttsUrl: 'http://127.0.0.1:9880', ttsEngine: 'gpt', ttsVoice: '',
   qwApiHost: '', qwApiKey: '', qwInterval: 15, qwAlign: false,
@@ -30,8 +32,8 @@ const EXPECT = {
   promptHearHead: '', promptHearTail: '', promptFeelHead: '', promptFeelTail: '', promptCommentHead: '', promptCommentTail: '',
 };
 check('默认值与旧表逐项一致', eq(DEFAULTS, EXPECT), JSON.stringify(Object.keys(EXPECT).filter((k) => DEFAULTS[k] !== EXPECT[k])));
-check('键数 63（…0.2.69 加 chainChartsQq、qqTier / 0.2.79 加 qqClientPath）', Object.keys(SETTING_SCHEMA).length === 63, String(Object.keys(SETTING_SCHEMA).length));
-check('白名单 22 布尔 + 7 数字 + 34 文本', BOOL_KEYS.length === 22 && INT_KEYS.length === 7 && STR_KEYS.length === 34, `${BOOL_KEYS.length}/${INT_KEYS.length}/${STR_KEYS.length}`);
+check('键数 64（…0.2.79 加 qqClientPath / 3.0.6 加 dlDir）', Object.keys(SETTING_SCHEMA).length === 64, String(Object.keys(SETTING_SCHEMA).length));
+check('白名单 22 布尔 + 7 数字 + 35 文本', BOOL_KEYS.length === 22 && INT_KEYS.length === 7 && STR_KEYS.length === 35, `${BOOL_KEYS.length}/${INT_KEYS.length}/${STR_KEYS.length}`);
 check('六段提示词齐全', PROMPT_KEYS.length === 6);
 check('范围表 7 项', Object.keys(RANGES).length === 7, String(Object.keys(RANGES).join(',')));
 check('schema 自检通过', lintSchema(AFFECTS).length === 0, lintSchema(AFFECTS).join('; '));

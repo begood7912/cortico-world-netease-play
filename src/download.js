@@ -25,19 +25,38 @@ const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML,
    neteaseUrl 已经换到 m701，这里再留一圈兜底 —— 下载走到一半节点挂了也不至于整首失败。 */
 const CDN_HOSTS = ['m701', 'm801', 'm802', 'm803', 'm805', 'm702', 'm804', 'm704'];
 
-/** 下载落点：仓库 data/downloads（随插件走，不进发布包 —— package.json files 只带 src/webui）。 */
+/** 默认落点（3.0.6，用户口径）：D:\陪听MP3 —— 不在插件目录里，装/卸插件都不动它。 */
+export const DL_DIR_DEFAULT = 'D:\\陪听MP3';
+
+/** 目录写法归一：去掉多余的分隔符、去掉结尾的斜杠（UNC 的 `\\server` 那两个要留着）。 */
+export function normDir(v) {
+  let s = String(v == null ? '' : v).trim();
+  if (!s) return '';
+  const unc = s.startsWith('\\\\');
+  s = s.replace(/\\{2,}/g, '\\').replace(/\/{2,}/g, '/');
+  if (unc && !s.startsWith('\\\\')) s = `\\${s}`;
+  s = s.replace(/[\\/]+$/, '');
+  return s || (unc ? '\\\\' : '');
+}
+
+/** 下载目录：设置里填了就用设置的，没填退回默认；目录不存在就建。 */
+export function dlDirOf(cfg) {
+  const want = normDir(cfg && cfg.dlDir) || DL_DIR_DEFAULT;
+  try { ensureDir(want); } catch { /* 盘不存在之类：交给写文件时报错，别在这里炸 */ }
+  return want;
+}
+
+/** 兼容老调用（不传 cfg 就是默认目录）。 */
 export function dlDir() {
-  const d = path.join(DATA_DIR, 'downloads');
-  ensureDir(d);
-  return d;
+  return dlDirOf(null);
 }
 
 let job = {
   state: 'idle', got: 0, total: 0, pct: 0, note: '', file: '', error: '', title: '', artist: '', at: 0,
 };
 
-export function dlStatus() {
-  return { ...job, dir: dlDir() };
+export function dlStatus(cfg) {
+  return { ...job, dir: dlDirOf(cfg) };
 }
 
 /* ---------------- 接口 ---------------- */
@@ -287,7 +306,7 @@ export function dlStart(cfg, aIn = {}) {
         }, jpg)
         : tagMp3(got.buf, { ...meta, title: meta.title || title, artist: meta.artist || artist }, jpg);
 
-      const file = uniquePath(dlDir(), name, got.ext);
+      const file = uniquePath(dlDirOf(cfg), name, got.ext);
       fs.writeFileSync(file, outBuf);
       job = {
         ...job,
@@ -304,12 +323,71 @@ export function dlStart(cfg, aIn = {}) {
 }
 
 /** 在资源管理器里打开下载目录（Windows）。 */
-export function dlOpen() {
-  const dir = dlDir();
+export function dlOpen(cfg) {
+  const dir = dlDirOf(cfg);
   try {
     spawn('explorer.exe', [dir], { detached: true, stdio: 'ignore' }).unref();
     return { ok: true, dir };
   } catch (e) {
     return { ok: false, dir, error: String((e && e.message) || e) };
   }
+}
+
+/* ---------------- 选目录（3.0.6） ----------------
+   宿主的 panelInvoke 有自己的超时，而系统文件夹对话框要等用户点，可能开几分钟。
+   所以这里走「后台起一个进程 + 结果写文件」：立刻返回，前端每秒问一次。
+   对话框用 Windows PowerShell 5.1（默认 STA，FolderBrowserDialog 必须 STA），
+   命令用 -EncodedCommand 传，省掉引号转义的坑。 */
+const PICK_FILE = path.join(DATA_DIR, 'dl-pick.json');
+let pick = { state: 'idle', at: 0, path: '' };
+
+const psQuote = (s) => `'${String(s).replace(/'/g, "''")}'`;
+
+export function dlPickStart(cfg) {
+  const cur = dlDirOf(cfg);
+  try { fs.rmSync(PICK_FILE, { force: true }); } catch { /* 没有就算了 */ }
+  const script = [
+    'Add-Type -AssemblyName System.Windows.Forms | Out-Null',
+    '$dlg = New-Object System.Windows.Forms.FolderBrowserDialog',
+    "$dlg.Description = '选择 MP3 下载目录'",
+    '$dlg.ShowNewFolderButton = $true',
+    `if (Test-Path -LiteralPath ${psQuote(cur)}) { $dlg.SelectedPath = ${psQuote(cur)} }`,
+    '$r = $dlg.ShowDialog()',
+    "$p = ''",
+    'if ($r -eq [System.Windows.Forms.DialogResult]::OK) { $p = $dlg.SelectedPath }',
+    '$json = @{ path = $p } | ConvertTo-Json -Compress',
+    `[System.IO.File]::WriteAllText(${psQuote(PICK_FILE)}, $json, (New-Object System.Text.UTF8Encoding($false)))`,
+  ].join('\n');
+  try {
+    const enc = Buffer.from(script, 'utf16le').toString('base64');
+    spawn('powershell.exe', ['-NoProfile', '-STA', '-EncodedCommand', enc], {
+      detached: true, stdio: 'ignore', windowsHide: false,
+    }).unref();
+    pick = { state: 'waiting', at: Date.now(), path: '' };
+    return { ok: true, state: 'waiting', dir: cur };
+  } catch (e) {
+    pick = { state: 'error', at: Date.now(), path: '' };
+    return { ok: false, state: 'error', dir: cur, error: String((e && e.message) || e) };
+  }
+}
+
+/** 问一次用户选完没有。选了返回 path，取消了返回 state:'cancel'。 */
+export function dlPickPoll(cfg) {
+  const cur = dlDirOf(cfg);
+  if (pick.state !== 'waiting') return { ok: true, state: pick.state, path: pick.path, dir: cur };
+  if (!fs.existsSync(PICK_FILE)) {
+    /* 10 分钟还没回来就当没了（对话框被强杀之类），别让前端一直问 */
+    if (Date.now() - pick.at > 600000) {
+      pick = { state: 'cancel', at: Date.now(), path: '' };
+      return { ok: true, state: 'cancel', path: '', dir: cur };
+    }
+    return { ok: true, state: 'waiting', path: '', dir: cur };
+  }
+  let got = '';
+  try {
+    got = String((JSON.parse(fs.readFileSync(PICK_FILE, 'utf8')) || {}).path || '').trim();
+  } catch { got = ''; }
+  try { fs.rmSync(PICK_FILE, { force: true }); } catch { /* 忽略 */ }
+  pick = { state: got ? 'ok' : 'cancel', at: Date.now(), path: got };
+  return { ok: true, state: pick.state, path: got, dir: cur };
 }

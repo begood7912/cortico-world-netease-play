@@ -129,6 +129,22 @@
 /* 3.0.5：进度条后面那个「下载」—— 百分比在变，给个最小宽度，控制条不左右抖。 */
 .np-ctl-dl { min-width: 72px; }
 .np-ctl-dl.np-ctl-busy { opacity: 0.6; }
+/* 3.0.6：「播放器」卡里的 MP3 下载目录 —— 输入框吃掉剩余宽度，按钮不缩。 */
+.np-dl-row { display: flex; align-items: center; gap: 8px; }
+.np-dl-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.2;
+  padding: 5px 8px;
+  border-radius: 7px;
+  border: 1px solid var(--line, #e5e7eb);
+  background: #fff;
+  color: var(--ink, #111827);
+}
+.np-dl-input:focus { outline: none; border-color: var(--accent, #c2601f); }
+.np-dl-row .np-btn { flex: 0 0 auto; white-space: nowrap; }
 /* 播放列表：贴在控制条下面，不撑整页；内容多时自己滚。 */
 .np-queue {
   margin: 4px 0 2px;

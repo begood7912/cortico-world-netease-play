@@ -104,6 +104,9 @@ export const SETTING_SCHEMA = Object.fromEntries([
   def('clientExe', 'str', '', { group: 'music', affects: ['account'] }),
   /* 0.2.79：QQ 客户端安装目录常带版本号子目录（QQMusic2282.10.44.10），自动扫描兜不住时手填。 */
   def('qqClientPath', 'str', '', { group: 'music', affects: ['account'] }),
+  /* 3.0.6（用户口径）：此刻页「下载」存到哪。默认 D:\陪听MP3，
+     用户可以在「播放器」卡里改，也可以点「选择文件夹…」走系统对话框挑。 */
+  def('dlDir', 'str', 'D:\\陪听MP3', { group: 'music', affects: ['panel'] }),
 
   // 模型与语音（store）
   def('modelSource', 'str', 'local', { group: 'store', affects: ['cards', 'reco'] }),
