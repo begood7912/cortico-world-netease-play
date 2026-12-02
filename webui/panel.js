@@ -1392,7 +1392,15 @@ export default {
         prog.className = 'np-ctl-range np-ctl-progrange';
         const progVal = el('span', 'np-ctl-v', '—');
         progWrap.append(progLabel, prog, progVal);
-        ctl.append(ctlSrc, ctlVia, btnPrev, btnToggle, btnNext, btnList, btnMode, volWrap, progWrap);
+        /* 3.0.5（用户口径）：下载按钮就放在播放进度条**后面**。
+           存本机（data/downloads），MP3/FLAC 自动写标题/歌手/专辑/封面；
+           走直链下载，不吃客户端下载次数。下载跑后台 job，按钮上直接显百分比。 */
+        const btnDl = el('button', 'np-ctl-btn np-ctl-dl', zh ? '下载' : 'Download');
+        btnDl.type = 'button';
+        btnDl.title = zh
+          ? '把这首存到本机（MP3 / FLAC，带标题歌手专辑与封面）'
+          : 'Save this track to this PC (MP3 / FLAC with tags and cover)';
+        ctl.append(ctlSrc, ctlVia, btnPrev, btnToggle, btnNext, btnList, btnMode, volWrap, progWrap, btnDl);
 
         head.append(eyebrow, line, ctl, queueBox);
 
@@ -1848,6 +1856,63 @@ export default {
           progHold = false;
           const sec = (Number(prog.value) / 1000) * (Number(lastDur) || 0);
           void ctlSend('seek', { sec });
+        });
+
+        /* ---------- 3.0.5：下载当前这首 ----------
+           后端 dlStart 立刻返回，真下载在 job 里跑；这里 0.9 秒问一次进度，
+           和「酷狗卡下载 MPV」同一套做法（问的是纯内存状态，不打网络）。 */
+        let dlBusy = false;
+        const dlPaint = (j) => {
+          const st = String((j && j.state) || '');
+          if (st === 'downloading') {
+            btnDl.disabled = true;
+            btnDl.classList.add('np-ctl-busy');
+            btnDl.textContent = `${zh ? '下载' : 'DL'} ${Number(j && j.pct) || 0}%`;
+            return;
+          }
+          btnDl.classList.remove('np-ctl-busy');
+          btnDl.disabled = false;
+          btnDl.textContent = zh ? '下载' : 'Download';
+        };
+        const dlWatch = async () => {
+          let j = null;
+          try { j = await ctx.invoke('dlStatus', [{}]); } catch { j = null; }
+          if (!j) { dlBusy = false; dlPaint(null); return; }
+          dlPaint(j);
+          if (j.state === 'downloading') { setTimeout(() => { void dlWatch(); }, 900); return; }
+          dlBusy = false;
+          if (j.state === 'done') toast(zh ? `已存到 ${j.file}` : `Saved to ${j.file}`, 'good');
+          else if (j.state === 'error') toast(String(j.error || (zh ? '下载失败' : 'Download failed')), 'bad');
+        };
+        btnDl.addEventListener('click', async () => {
+          if (dlBusy) return;
+          const pc = lastCtl || {};
+          const nowTitle = String(pc.title || '').trim();
+          if (!nowTitle) { toast(zh ? '这会儿没在放歌，不知道下哪一首' : 'Nothing is playing', 'bad'); return; }
+          dlBusy = true;
+          btnDl.disabled = true;
+          btnDl.textContent = zh ? '准备中…' : 'Preparing…';
+          try {
+            const r = await ctx.invoke('dlStart', [{
+              title: nowTitle,
+              artist: String(pc.artist || ''),
+              // 网易云的歌带 songId 就直接认（不搜）；酷狗 hash / QQ songmid 不是网易云 key，交给后端按名搜
+              id: String(pc.trackId || ''),
+              source: String(pc.trackSource || ''),
+            }]);
+            if (!r || r.ok === false) {
+              dlBusy = false;
+              dlPaint(null);
+              toast(String((r && r.error) || (zh ? '没能开始下载' : 'Could not start')), 'bad');
+              return;
+            }
+            dlPaint(r);
+            setTimeout(() => { void dlWatch(); }, 600);
+          } catch (e) {
+            dlBusy = false;
+            dlPaint(null);
+            toast(e instanceof Error ? e.message : String(e), 'bad');
+          }
         });
 
         const draw = (s) => {

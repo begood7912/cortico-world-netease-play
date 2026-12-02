@@ -65,6 +65,9 @@ export const MANIFEST = [
      一次搜三家、三栏并列、四档相关度重排，点哪栏用哪栏的 MPV 后端。
      自己没有 adapter，三家的搜索各自留在 netease / kugou / qq 三块里。 */
   { id: 'search', layer: 'L3', status: 'current', kind: 'internal', entry: ['searchpanel.js'], affects: ['panel'], note: '音乐搜索页后端：三家并行搜（各 20 条一页）、歌名/歌手两套四档排序、搜索历史（本机最多 10 条）' },
+  /* 3.0.5（用户口径）：此刻页进度条后面那颗「下载」—— 直链存本机 MP3/FLAC。
+     取链复用 netease 那块（neteaseUrl），这里只管下载、校验、写标签、落盘。 */
+  { id: 'download', layer: 'L3', status: 'current', kind: 'mixed', endpoints: ['netease'], entry: ['download.js'], affects: ['panel'], note: '下载当前这首：直链多 CDN 重试 + 大小校验 + ID3v2.3/FLAC 标签与封面，落 data/downloads，后台 job 报进度' },
   { id: 'audioout', layer: 'L3', status: 'current', kind: 'endpoint', endpoints: ['proc'], entry: ['audioout.js'], affects: ['panel', 'chain'], note: '原生 C++/WASAPI 系统输出端点峰值探测：任意声卡有声就不算安静，输入不参与' },
   { id: 'py', layer: 'L3', status: 'current', kind: 'endpoint', endpoints: ['proc'], entry: ['python.js', 'proc.js', 'nowplaying.js', 'progress.js'], affects: ['chain', 'account', 'voice'], note: '子进程统一外壳（proc.js 参数表）与 SMTC 读取' },
   { id: 'model', layer: 'L3', status: 'current', kind: 'endpoint', endpoints: ['model'], entry: ['ollama.js', 'embed.js', 'cloudpanel.js'], affects: ['cards', 'reco'], note: '本机与云端模型、显存模式、向量' },

@@ -41,6 +41,8 @@ import { qqSnapshot, qqSearch, qqPlay, qqControl, qqNowPlaying, qqOpenLogin, qqF
 import { neteaseSnapshot, neteaseFetch, neteaseProbe, neteaseClear, neteaseSetTier, neteaseLogin, neteaseOpenWeb, neteaseWebFetch, neteaseVip } from './neteasepanel.js';
 /* 0.2.87（用户口径）：「音乐搜索」页 —— 三家并行搜 + 四档相关度排序 + 搜索历史。 */
 import { searchAll, searchOne, historyOf, pushHistory, clearHistory } from './searchpanel.js';
+/* 3.0.5：此刻页进度条后面那个「下载」—— 直链下载 + ID3/FLAC 标签（把云主机 np_dl.mjs 搬进 src）。 */
+import { dlStart, dlStatus, dlOpen } from './download.js';
 import { settingsSnapshot, settingsSet, settingsSetMany, aboutInfo, weatherSnapshot } from './settingspanel.js';
 // 0.1.36：播放器卡 —— 歌从哪来（网易云 / 酷狗）× 谁来放（客户端 / MPV）
 import { playerSnapshot, playerSet, playerSetCharts, playerNeeds } from './playerpanel.js';
@@ -1270,6 +1272,11 @@ export async function panelInvoke(cfg, panel, method, args, ctx, worldIn) {
        两个方法名早就分开了，只是 nowSnapshot 以前不认这个参数 —— 这次接上。 */
     if (method === 'snapshot') return nowSnapshot(cfg, ctx, false);
     if (method === 'refresh') return nowSnapshot(cfg, ctx, true);
+    /* 3.0.5（用户口径）：「下载」按钮放在此刻页播放进度条后面 —— 存本机 MP3/FLAC。
+       下载跑后台 job，这里立刻返回；前端 0.9 秒读一次 dlStatus 画百分比。 */
+    if (method === 'dlStart') return dlStart(c, a);
+    if (method === 'dlStatus') return dlStatus();
+    if (method === 'dlOpen') return dlOpen();
     /* 0.1.37（用户口径）：头部控制条 —— 播放/暂停、上一首/下一首、音量、拖动进度。
        一律按**当前选的播放器**分发（netease-client / kugou-client / mpv-*）。 */
     if (method === 'ctl') {

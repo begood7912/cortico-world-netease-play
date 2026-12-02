@@ -126,6 +126,9 @@
 .np-ctl-main.np-ctl-busy { opacity: 0.6; }
 /* 0.2.19：播放模式合并成一枚按钮，文案随模式变，固定最小宽度免得控制条左右跳。 */
 .np-ctl-mode { padding-left: 9px; padding-right: 9px; min-width: 48px; }
+/* 3.0.5：进度条后面那个「下载」—— 百分比在变，给个最小宽度，控制条不左右抖。 */
+.np-ctl-dl { min-width: 72px; }
+.np-ctl-dl.np-ctl-busy { opacity: 0.6; }
 /* 播放列表：贴在控制条下面，不撑整页；内容多时自己滚。 */
 .np-queue {
   margin: 4px 0 2px;
