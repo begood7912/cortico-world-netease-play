@@ -1211,12 +1211,31 @@
 }
 .np-sr-reltag { flex: 0 0 auto; font-size: 10px; color: var(--ink-dim, #9ca3af); }
 .np-sr-s {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
   font-size: 11.5px;
   color: var(--ink-dim, #6b7280);
   overflow: hidden;
-  text-overflow: ellipsis;
   white-space: nowrap;
 }
+.np-sr-meta { min-width: 0; flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.np-sr-dl {
+  flex: 0 0 auto;
+  font: inherit;
+  font-size: 10.5px;
+  line-height: 1;
+  padding: 3px 7px;
+  border-radius: 5px;
+  border: 1px solid color-mix(in srgb, var(--ink-dim, #6b7280) 35%, transparent);
+  background: transparent;
+  color: var(--ink-dim, #6b7280);
+  cursor: pointer;
+  opacity: 0.85;
+}
+.np-sr-dl:hover { opacity: 1; border-color: var(--accent, #f97316); color: var(--accent, #f97316); }
+.np-sr-dl.np-sr-dl-on { opacity: 1; border-color: var(--accent, #f97316); color: var(--accent, #f97316); }
 .np-sr-dur { color: var(--ink-dim, #9ca3af); }
 .np-sr-low { opacity: 0.5; }
 .np-sr-low:hover { opacity: 0.85; }

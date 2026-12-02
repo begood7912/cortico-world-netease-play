@@ -247,12 +247,17 @@ export function uniquePath(dir, name, ext) {
  * 返回 { ok, started, ...status }：立刻返回，下载在后台继续。
  */
 export function dlStart(cfg, aIn = {}) {
-  if (job.state === 'downloading') return { ok: false, started: false, error: '已经在下了，等这一首完', ...dlStatus() };
+  /* 注意顺序：dlStatus() 里也有 error 字段（job.error），展开放前面，明确的原因放后面才不被冲成空串。 */
+  if (job.state === 'downloading') return { ...dlStatus(), ok: false, started: false, error: '已经在下了，等这一首完' };
   const title = String(aIn.title || '').trim();
   const artist = String(aIn.artist || '').trim();
+  const source = String(aIn.source || '').trim();
   let id = String(aIn.id || '').trim();
+  /* 只有网易云的 id 才是网易云 songId。酷狗给 hash / MixSongID、QQ 给 songmid / songid，
+     其中 MixSongID 和 songid 看着也是一串数字，直接当 songId 用会下成别人的歌 —— 按来源挡掉。 */
+  if (source && source !== 'netease') id = '';
   if (!/^\d{4,}$/.test(id)) id = '';
-  if (!id && !title) return { ok: false, started: false, error: '不知道要下哪一首（没有歌名）', ...dlStatus() };
+  if (!id && !title) return { ...dlStatus(), ok: false, started: false, error: '不知道要下哪一首（没有歌名）' };
 
   job = {
     state: 'downloading', got: 0, total: 0, pct: 0, note: '准备中', file: '', error: '',

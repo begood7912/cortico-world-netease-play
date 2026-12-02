@@ -929,6 +929,85 @@ export default {
         /* ---------- 一栏的渲染 ---------- */
         const colNode = (c) => state.nodes[c];
 
+        /* ---------- 3.0.7：每条结果后面挂「下载」 ----------
+           只做文字不做图标：这一页所有动作都是小字按钮（搜索/清空/再加载），
+           文字还能原地变成「43%」「已存」，一个按钮把状态也交代完。 */
+        let dlBtnBusy = null;   // 正在显示进度的那颗（可能已经被重绘摘掉，无害）
+        let dlTimer = 0;
+
+        const dlPaintRow = (btn, j) => {
+          if (!btn) return;
+          const st = String((j && j.state) || '');
+          if (st === 'downloading') {
+            btn.textContent = `${Number(j && j.pct) || 0}%`;
+            btn.classList.add('np-sr-dl-on');
+            return;
+          }
+          btn.classList.remove('np-sr-dl-on');
+          if (st === 'done') {
+            btn.textContent = zh ? '已存' : 'Saved';
+            setTimeout(() => { btn.textContent = zh ? '下载' : 'DL'; }, 2500);
+          } else if (st === 'error') {
+            btn.textContent = zh ? '下载' : 'DL';
+          } else {
+            btn.textContent = zh ? '下载' : 'DL';
+          }
+        };
+
+        const dlWatchRow = async () => {
+          let j = null;
+          try { j = await ctx.invoke('dlStatus', [{}]); } catch { j = null; }
+          if (!j) { dlPaintRow(dlBtnBusy, null); dlBtnBusy = null; return; }
+          dlPaintRow(dlBtnBusy, j);
+          if (j.state === 'downloading') {
+            dlTimer = setTimeout(() => { void dlWatchRow(); }, 900);
+            return;
+          }
+          const done = dlBtnBusy;
+          dlBtnBusy = null;
+          if (j.state === 'done') toast(zh ? `已存到 ${j.file}` : `Saved to ${j.file}`, 'good');
+          else if (j.state === 'error') toast(String(j.error || (zh ? '下载失败' : 'Download failed')), 'bad');
+          dlPaintRow(done, j);
+        };
+
+        const dlRow = async (c, it, btn) => {
+          if (dlBtnBusy) {
+            toast(zh ? '上一首还在下，等它一下' : 'Still downloading the last one', 'bad');
+            return;
+          }
+          if (!String(it.name || '').trim()) {
+            toast(zh ? '这一条没有歌名，下不了' : 'No title on this row', 'bad');
+            return;
+          }
+          dlBtnBusy = btn;
+          btn.classList.add('np-sr-dl-on');
+          btn.textContent = zh ? '准备中' : '…';
+          try {
+            const r = await ctx.invoke('dlStart', [{
+              title: String(it.name || ''),
+              artist: String(it.artist || ''),
+              /* 只有网易云那一栏的 id 是网易云 songId，可以直接认；
+                 酷狗给的是 hash / MixSongID，QQ 给的是 songmid / songid，
+                 数字长得像但不是同一套编号，传进去会下错歌 —— 一律交给后端按名搜。 */
+              id: c === 'netease' ? String(it.id || '') : '',
+              source: c,
+            }]);
+            if (!r || r.ok === false) {
+              dlBtnBusy = null;
+              dlPaintRow(btn, null);
+              toast(String((r && r.error) || (zh ? '没能开始下载' : 'Could not start')), 'bad');
+              return;
+            }
+            dlPaintRow(btn, r);
+            clearTimeout(dlTimer);
+            dlTimer = setTimeout(() => { void dlWatchRow(); }, 600);
+          } catch (e) {
+            dlBtnBusy = null;
+            dlPaintRow(btn, null);
+            toast(e instanceof Error ? e.message : String(e), 'bad');
+          }
+        };
+
         const rowOf = (c, it) => {
           const row = el('div', 'np-sr-row');
           row.dataset.src = c;
@@ -939,8 +1018,19 @@ export default {
           if (it.chorus) line1.append(el('span', 'np-sr-chor', zh ? '合唱' : 'duet'));
           if (Number(it.rel) >= 4) line1.append(el('span', 'np-sr-reltag', zh ? '相关度低' : 'low match'));
           const line2 = el('div', 'np-sr-s');
-          line2.append(el('span', '', it.artist || (zh ? '未知歌手' : 'Unknown')));
-          line2.append(el('span', 'np-sr-dur', ` · ${fmtDur(it.duration)}`));
+          const meta = el('span', 'np-sr-meta', '');
+          meta.append(el('span', '', it.artist || (zh ? '未知歌手' : 'Unknown')));
+          meta.append(el('span', 'np-sr-dur', ` · ${fmtDur(it.duration)}`));
+          const btn = el('button', 'np-sr-dl', zh ? '下载' : 'DL');
+          btn.type = 'button';
+          btn.title = c === 'netease'
+            ? (zh ? '存到 MP3 下载目录（当前音质档）' : 'Save to the MP3 folder')
+            : (zh ? '这一栏不是网易云，会按歌名去网易云找同一版再存' : 'Searches the same title on NetEase first');
+          btn.addEventListener('click', (ev) => {
+            ev.stopPropagation();   // 别顺带把这行点了播出去
+            void dlRow(c, it, btn);
+          });
+          line2.append(meta, btn);
           row.append(line1, line2);
           row.title = zh ? '点一下就用这一栏的音源放这首' : 'Click to play from this source';
           row.addEventListener('click', () => void playRow(c, it, row));

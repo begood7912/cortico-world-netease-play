@@ -3,7 +3,7 @@
  * 不联网、不落盘、不碰 mpv —— 只验纯函数。
  */
 import assert from 'node:assert/strict';
-import { safeName, uniquePath, tagMp3, stripId3v2, tagFlac } from './src/download.js';
+import { safeName, uniquePath, tagMp3, stripId3v2, tagFlac, dlStart, DL_DIR_DEFAULT, normDir } from './src/download.js';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -75,6 +75,24 @@ ok('文件名：空标题退回 id');
   const junk = Buffer.from('NOT-A-FLAC');
   assert.equal(tagFlac(junk, { TITLE: 'x' }, null), junk);
   ok('非法 FLAC 原样返回');
+}
+
+// 7) 非网易云来源的数字 id 不能当 songId 用（酷狗 MixSongID / QQ songid 也是数字）
+//    验证方式：只给 id 不给歌名，来源是 kugou —— 若 id 没被清掉就会真去下；清掉后应当场拒绝。
+{
+  const r = dlStart({}, { id: '123456789', title: '', artist: '', source: 'kugou' });
+  assert.equal(r.ok, false, '没有歌名时应当场拒绝');
+  assert.match(String(r.error), /不知道要下哪一首/);
+  ok('非网易云来源的数字 id 被清掉（不会下成别人的歌）');
+}
+
+// 8) 下载目录：默认值、尾斜杠、重复分隔符、UNC
+{
+  assert.equal(DL_DIR_DEFAULT, 'D:\\陪听MP3');
+  assert.equal(normDir('D:\\陪听MP3\\'), 'D:\\陪听MP3');
+  assert.equal(normDir('E:\\\\音乐\\\\陪听'), 'E:\\音乐\\陪听');
+  assert.equal(normDir('\\\\NAS\\music\\'), '\\\\NAS\\music');
+  ok('下载目录归一（默认值/尾斜杠/重复分隔符/UNC）');
 }
 
 console.log(`\ndownload 自测全部通过（${n} 项）`);
