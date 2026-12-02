@@ -43,7 +43,7 @@ import { neteaseSnapshot, neteaseFetch, neteaseProbe, neteaseClear, neteaseSetTi
 import { searchAll, searchOne, historyOf, pushHistory, clearHistory } from './searchpanel.js';
 /* 3.0.5：此刻页进度条后面那个「下载」—— 直链下载 + ID3/FLAC 标签（把云主机 np_dl.mjs 搬进 src）。
    3.0.6：加「下载目录」设置与系统选目录对话框。 */
-import { dlStart, dlStatus, dlOpen, dlPickStart, dlPickPoll } from './download.js';
+import { dlStart, dlStatus, dlOpen } from './download.js';
 import { settingsSnapshot, settingsSet, settingsSetMany, aboutInfo, weatherSnapshot } from './settingspanel.js';
 // 0.1.36：播放器卡 —— 歌从哪来（网易云 / 酷狗）× 谁来放（客户端 / MPV）
 import { playerSnapshot, playerSet, playerSetCharts, playerNeeds } from './playerpanel.js';
@@ -1278,9 +1278,6 @@ export async function panelInvoke(cfg, panel, method, args, ctx, worldIn) {
     if (method === 'dlStart') return dlStart(c, a);
     if (method === 'dlStatus') return dlStatus(c);
     if (method === 'dlOpen') return dlOpen(c);
-    /* 3.0.6：系统文件夹对话框（后台进程 + 结果落盘），前端每秒 poll 一次 */
-    if (method === 'dlPick') return dlPickStart(c);
-    if (method === 'dlPickPoll') return dlPickPoll(c);
     /* 0.1.37（用户口径）：头部控制条 —— 播放/暂停、上一首/下一首、音量、拖动进度。
        一律按**当前选的播放器**分发（netease-client / kugou-client / mpv-*）。 */
     if (method === 'ctl') {
