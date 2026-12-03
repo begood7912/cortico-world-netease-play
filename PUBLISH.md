@@ -145,7 +145,10 @@ D:\Dev\node\npm.cmd stage publish --userconfig='C:\Users\begoo\.npmrc-npmjs'
 
 成功会打印 `has been staged with id <uuid>`、`status: validating`。
 
-- **别用 `npm publish`**：当前这个 token 只能进暂存区，直发必然 `E403 E_STAGE_REQUIRED`。
+- **默认走 `npm stage publish`，别直接 `npm publish`**：固定走暂存，能发、可控、有人工关卡。
+  注意历史事实：**3.0.3（2026-12-02 13:25 北京时间）就是用 `npm publish --userconfig … --registry …` 一条命令直发成功的**，
+  当时云主机 npm 还是 10.9.9（当天 13:45 才升到 12.2.3）。所以「直发必然 E403」这句是**推断，没有实测**——
+  它来自「新包首版必须先进暂存区」那次报错和 npm 2027-01 取消直发的公告，别当成已验证事实引用。
 - **别用镜像 registry**：`extensions\.npmrc` 里是 `registry=https://registry.npmjs.org`，发布也走官方。
 
 **bypass-2FA 到底免了什么（2026-12 核对口径，别记错）**
@@ -238,7 +241,7 @@ D:\Git\cmd\git.exe push ssh main
 
 | 报错 | 原因 | 处理 |
 |---|---|---|
-| `E403 ... E_STAGE_REQUIRED` | 用了 `npm publish` 直发 | 改 `npm stage publish` |
+| `E403 ... E_STAGE_REQUIRED` | token 权限是 **stage only**，却拿它去 `npm publish` 直发（2026-12-03 未实测到过这条；3.0.3 曾用直发成功，说明当时的 token 是 publish 权限） | 核对 token 权限；要直发就换 `Read and write (publish and stage)` 的 token，否则改 `npm stage publish` |
 | `E404` / `404 Not Found` on PUT | 包名拼错、或 token 无该包权限 | 核对包名、token 权限（Packages: read and write） |
 | `EOTP` / `Authentication requires a one-time password` | ① 在 `stage publish` 上出现：token 没勾 bypass-2FA、权限不是 stage、或已过期，重新生成；② 在 `stage approve` 或网页点批准上出现：这是正常的，那一步本来就要人过 2FA | ① 重新生成 granular token（Read and write stage only + 勾 bypass 2FA）写进 `.npmrc-npmjs`；② 去网页点 |
 | `npm search` 搜不到 | 新包索引延迟 | 等；用 `npm view` 核对，别据此判断发布失败 |
