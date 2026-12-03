@@ -76,7 +76,7 @@ pnpm add cortico-world-netease-play
 |---|---|
 | 包名 | `cortico-world-netease-play`（World id `netease-play`） |
 | npm 账号 | `begood7912`（`104105@qq.com`），已开 2FA |
-| 发布专用配置 | `C:\Users\begoo\.npmrc-npmjs`（含 bypass-2FA 的 granular token；**token 会过期，过期就重新生成**） |
+| 发布专用配置 | `C:\Users\begoo\.npmrc-npmjs`（granular token `publish-netease-play1012`，权限 **Read and write (stage only)**，勾了 bypass 2FA；**token 会过期，过期就重新生成**） |
 | Node / npm | `D:\Dev\node\node.exe`、`D:\Dev\node\npm.cmd`（v22 / npm 12） |
 | Git | `D:\Git\cmd\git.exe`，远端 `https://github.com/begood7912/cortico-world-netease-play.git` |
 | 开发目录 | `D:\Dev\coopanion-world-netease-play`（宿主以 `link:D:/Dev/...` 挂载，改完重载插件即生效） |
@@ -147,6 +147,16 @@ D:\Dev\node\npm.cmd stage publish --userconfig='C:\Users\begoo\.npmrc-npmjs'
 
 - **别用 `npm publish`**：当前这个 token 只能进暂存区，直发必然 `E403 E_STAGE_REQUIRED`。
 - **别用镜像 registry**：`extensions\.npmrc` 里是 `registry=https://registry.npmjs.org`，发布也走官方。
+
+**bypass-2FA 到底免了什么（2026-12 核对口径，别记错）**
+
+| 能做 | 不能做 |
+|---|---|
+| 命令行 `stage publish` / `stage list` 不用输一次性验证码 | **网页 Approve 那一步免不了**：必须本人在 npm 网页上过 2FA |
+| 读私有包、按权限拉取 | 账号/包治理类操作（建删 token、改包权限、加维护者、unpublish）——2026-08 起一律要交互式 2FA，token 会被 403 |
+
+- npm 已公告：**2027-01 起 bypass-2FA token 失去直发能力**，发布面只剩「读私有包 + 暂存发布，再由人工 2FA 批准」。我们本来就是 stage 流程，那条改动对我们无影响。
+- 一句话记法：**token 免「命令行那一步的验证码」，不免「人点 Approve」**。
 
 核对暂存：
 
@@ -230,7 +240,7 @@ D:\Git\cmd\git.exe push ssh main
 |---|---|---|
 | `E403 ... E_STAGE_REQUIRED` | 用了 `npm publish` 直发 | 改 `npm stage publish` |
 | `E404` / `404 Not Found` on PUT | 包名拼错、或 token 无该包权限 | 核对包名、token 权限（Packages: read and write） |
-| `EOTP` / `Authentication requires a one-time password` | token 没勾 bypass-2FA 或已过期 | 重新生成 granular token 写进 `.npmrc-npmjs` |
+| `EOTP` / `Authentication requires a one-time password` | ① 在 `stage publish` 上出现：token 没勾 bypass-2FA、权限不是 stage、或已过期，重新生成；② 在 `stage approve` 或网页点批准上出现：这是正常的，那一步本来就要人过 2FA | ① 重新生成 granular token（Read and write stage only + 勾 bypass 2FA）写进 `.npmrc-npmjs`；② 去网页点 |
 | `npm search` 搜不到 | 新包索引延迟 | 等；用 `npm view` 核对，别据此判断发布失败 |
 | 市场卡片还是旧版本/看不到 | 宿主目录缓存未刷新 / 未收录 | 等刷新；必要时重启宿主 |
 
