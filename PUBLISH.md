@@ -146,7 +146,7 @@ D:\Dev\node\npm.cmd stage publish --userconfig='C:\Users\begoo\.npmrc-npmjs'
 成功会打印 `has been staged with id <uuid>`、`status: validating`。
 
 - **默认走 `npm stage publish`，别直接 `npm publish`**：固定走暂存，能发、可控、有人工关卡。
-  注意历史事实：**3.0.3（2026-12-02 13:25 北京时间）就是用 `npm publish --userconfig … --registry …` 一条命令直发成功的**，
+  注意历史事实：**3.0.3（registry 时间 2026-12-02 05:25 北京时间 / UTC 12-01 21:25）就是用 `npm publish --userconfig … --registry …` 一条命令直发成功的**，
   当时云主机 npm 还是 10.9.9（当天 13:45 才升到 12.2.3）。所以「直发必然 E403」这句是**推断，没有实测**——
   它来自「新包首版必须先进暂存区」那次报错和 npm 2027-01 取消直发的公告，别当成已验证事实引用。
 - **别用镜像 registry**：`extensions\.npmrc` 里是 `registry=https://registry.npmjs.org`，发布也走官方。
