@@ -22,7 +22,7 @@ import { playerNeeds } from './playerpanel.js';
 import { carrySong } from './playspec.js';
 
 export const DAILY_TAKE = 30;
-export const POOL_CAP = 300;
+export const POOL_CAP = 500;
 const DAILY_FILE = cachePath('daily.json');
 const DAILY_TTL_MS = 3 * 60 * 60 * 1000;
 

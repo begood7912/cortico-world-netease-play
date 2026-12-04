@@ -119,18 +119,20 @@ export const DEFAULT_CHART_IDS = ['3778678', '19723756'];
 /** 最多能勾几个榜（再多候选池就太大，向量算不过来）。 */
 export const MAX_CHARTS = 8;
 /**
- * 取榜时向脚本要多少首 —— 直接要满 300，**不在取数侧剪**。
- * 0.16.62：原来这里是 `PER_CHART_TAKE = 30`（每榜只取 30），
- * 现在改成「取的时候拿满、分配放到 chartSongs() 里做」：
- * 单榜要整榜、多榜要均分 300，这些规则都得看「勾了几个」才知道，
- * 取数那一步看不见这个，所以只能拿满回来再切。
+ * 取榜总额 / 候选池上限 —— 3.0.15（用户口径 2026-12-04）从 300 提到 **500**。
+ *
+ * 为什么敢提：向量已经固定落盘（`data/vectors/songvec.jsonl`），一首歌一辈子只编码一次，
+ * 下次换一批全是命中 —— 首轮多 200 首约 9 秒，之后增量趋近于零，成本是一次性的。
+ *
+ * 取数口径：**总量 500，按勾选数平均**
+ *   - 勾 1 个榜 → 整榜取 500（榜本身只有 500 就 500）；
+ *   - 勾 2 个 → 各 250，合计 500；
+ *   - 勾 3 个 → 各 166，合计 500。
+ * 三个音源（网易云 / 酷狗 / QQ）走同一条规则。
  */
-export const FETCH_TAKE = 300;
-/**
- * 合并去重后的候选池上限（0.16.62 从 200 提到 300，用户口径：凑满 300 首做推荐）。
- * bge-m3 实测 47ms/条，300 条首次约 14 秒，有缓存后基本无感。
- */
-export const POOL_CAP = 300;
+export const FETCH_TAKE = 500;
+export const POOL_CAP = 500;
+
 
 /**
  * 勾了 `n` 个榜时，每个榜先取前多少首。
@@ -144,6 +146,17 @@ export const POOL_CAP = 300;
 export function perChartTake(n, cap = POOL_CAP) {
   const k = Math.max(1, Number(n) || 1);
   return k === 1 ? Infinity : Math.floor(Math.max(0, Number(cap) || POOL_CAP) / k);
+}
+
+/**
+ * 取数侧每榜要几首 —— **不论勾几个榜，每个榜都取满 `cap`**（榜本身不够就按接口实给）。
+ *
+ * 2026-12-04 口径修正：`cap` 指的是**池子总量**，不是「平均到每个榜的上限」。
+ * 原来按勾选数均分（勾 2 个各 250），快照里就只有 250 首，池子再怎么续补也凑不到 500。
+ * 现在原料每榜取满，进池仍由 `perChartTake` 先均分、再由 `chartSongs` 第二轮续补到 `cap`。
+ */
+export function fetchTakeOf(n, cap = FETCH_TAKE) {
+  return Math.max(1, Number(cap) || FETCH_TAKE);
 }
 
 export function chartById(id) {
