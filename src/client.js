@@ -12,8 +12,10 @@
 import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
 import { existsSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, dirname } from 'node:path';
 import { clearQuiet } from './quiet.js';
+import { detachOpts } from './detach.js';
+import { launchRecent, noteLaunch } from './launchgate.js';
 
 const CHECK_TTL_MS = 5000;
 
@@ -177,13 +179,17 @@ export async function ensureClient(cfg, { timeoutMs = 40000 } = {}) {
       if (!restarted) return { ok: false, reason: 'kill-fail', exe };
     }
   }
-  if ((restarted || !alreadyRunning) && (restarted || Date.now() - lastLaunchAt > 60000)) {
+  /* 跨进程闸：另一条进程（宿主重启、或连着跑测试）刚拉过它，就别再拉第二只。
+     单实例客户端被连拉两次会互相抢焦点，用户看到的就是「客户端连着弹两下」。 */
+  const gated = !restarted && launchRecent('netease', 60000);
+  if ((restarted || !alreadyRunning) && !gated && (restarted || Date.now() - lastLaunchAt > 60000)) {
     lastLaunchAt = Date.now();
+    noteLaunch('netease');
     try {
       const child = spawn(exe, [
         `--remote-debugging-port=${port}`,
         '--remote-debugging-address=127.0.0.1',
-      ], { detached: true, stdio: 'ignore', windowsHide: false });
+      ], detachOpts(dirname(exe), { windowsHide: false }));
       child.unref();
       launched = true;
     } catch (e) {

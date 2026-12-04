@@ -31,10 +31,11 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, dirname } from 'node:path';
 import { cachePath, songKey, readJson, writeJson } from './store.js';
 import { qqSearch } from './qqpanel.js';
 import { songidOfMid, rememberMid } from './qqid.js';
+import { childEnv } from './detach.js';
 
 const FILE = cachePath('comments-qq.json');
 const TTL_MS = 6 * 60 * 60 * 1000;
@@ -253,7 +254,7 @@ async function scrapeHot(songmid) {
       '--disable-extensions',
       '--window-size=1200,900',
       `https://y.qq.com/n/ryqq/songDetail/${encodeURIComponent(songmid)}`,
-    ], { stdio: 'ignore', windowsHide: true });
+    ], { stdio: 'ignore', windowsHide: true, cwd: dirname(exe), env: childEnv() });
 
     let up = false;
     for (let i = 0; i < 50; i += 1) {
@@ -298,7 +299,7 @@ async function scrapeHot(songmid) {
   } finally {
     if (conn) conn.close();
     if (child && child.pid) {
-      try { spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true }); } catch { /* */ }
+      try { spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true, cwd: tmpdir() }); } catch { /* */ }
     }
     if (profile) {
       // 浏览器退出后句柄才释放，等一下再删；删不掉就留给人清临时目录。

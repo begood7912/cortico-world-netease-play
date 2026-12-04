@@ -10,9 +10,12 @@
  *   mpv-netease   网易云 outer/url 取直链 → mpv（VIP 歌取不到，HEAD 先验，别让 mpv 干等）；
  *   mpv-kugou     songinfo 取链（要 token，失败落匿名 128k）→ mpv。
  */
-import { spawn } from 'node:child_process';
+import { spawn, execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { neteaseUrl, neteaseResolve, kugouUrl, kugouClientUrl, altAcross, tierLadder, strictPair } from './playlink.js';
+import { dirname } from 'node:path';
+import { detachOpts } from './detach.js';
+import { launchRecent, noteLaunch } from './launchgate.js';
+import { neteaseUrl, neteaseResolve, kugouUrl, kugouClientUrl, altAcross, tierLadder, softPair, rankCandidate } from './playlink.js';
 import { qqSearch, qqVkey, qqTierOf } from './qqpanel.js';
 import { rememberAlt, rememberBad, altLabel } from './songalts.js';
 import { resolveIdentity } from './identity.js';
@@ -78,15 +81,40 @@ function resolveKugouExe(c) {
   return '';
 }
 
+/** 酷狗在不在跑（tasklist 一次 ~3ms，够快）。 */
+function kugouRunning() {
+  try {
+    const out = execFileSync('tasklist', ['/FI', 'IMAGENAME eq KuGou.exe'], {
+      encoding: 'utf8', timeout: 3000, windowsHide: true,
+    });
+    return /Kugou\.exe/i.test(String(out || ''));
+  } catch {
+    return false;
+  }
+}
+
+const sleepMs = (ms) => new Promise((r) => setTimeout(r, ms));
+
 /**
  * 酷狗点歌不能用系统协议 handler：`rundll32 url.dll,FileProtocolHandler`
  * 只会把客户端叫起来，URL 里的 `p` 到不了酷狗。
  * 必须**把 URL 当作参数直接启动 KuGou.exe**（酷狗开着时新进程把 URL 转给已有实例）。
+ *
+ * 3.0.19：酷狗没在跑、且另一条进程刚冷启过它时，先等它自己起来（最多 8.4 秒），
+ * 别抢着再起第二只 —— 一连串点歌/跑测试时，用户看到的是客户端连着弹两三次。
  */
-function openKugou(exe, url) {
+async function openKugou(exe, url) {
+  let running = kugouRunning();
+  if (!running && launchRecent('kugou', 45000)) {
+    for (let i = 0; i < 12 && !running; i += 1) {
+      await sleepMs(700);
+      running = kugouRunning();
+    }
+  }
+  if (!running) noteLaunch('kugou');
   return new Promise((resolve) => {
     try {
-      const p = spawn(exe, [url], { detached: true, stdio: 'ignore', windowsHide: true });
+      const p = spawn(exe, [url], detachOpts(dirname(exe)));
       p.on('error', (e) => resolve({ ok: false, error: `起不来酷狗客户端：${String((e && e.message) || e)}` }));
       p.on('spawn', () => { try { p.unref(); } catch { /* 已经退了 */ } resolve({ ok: true }); });
     } catch (e) {
@@ -336,8 +364,10 @@ export async function playOnce(cfg, s, by, backendId, opts = {}) {
       if (!/^\d{4,}$/.test(sid)) sid = await songidOf({ songid: sid, songmid: str(carried.songmid), id: str(carried.id) });
       if (!/^\d{4,}$/.test(sid)) {
         const hit = await qqSearch(`${title} ${artist}`.trim(), { pagesize: 10, uin: c.qqUin, keyst: c.qqKeyst });
-        const strict = list.filter((x) => strictPair(x.name, x.singer, title, artist));
-        const best = strict.slice().sort((a, b) => (Number(b.duration) || 0) - (Number(a.duration) || 0))[0];
+        const list = (hit && hit.list) || [];
+        // 0.3.0：底名 + 歌手对得上即可选；版本词只影响排序（Live/伴奏不再一票否决）。
+        const cands = list.filter((x) => softPair(x.name, x.singer, title, artist));
+        const best = cands.slice().sort((a, b) => rankCandidate(b, title) - rankCandidate(a, title))[0];
         if (!best) {
           const dm0 = wantDur
             ? await fillTrackDuration(c, { source: 'qq', title, artist }, 5000)
@@ -390,8 +420,10 @@ export async function playOnce(cfg, s, by, backendId, opts = {}) {
         }
         /* 0.2.85（用户口径）：歌名、歌手都要对上 —— 以前同歌手命中就给 6 分、过 4 分线就放，
            实测点《雪霁天光》放成了同一歌手的《重写宇宙》。宁可报候选，也不许换一首歌。 */
-        const strict = list.filter((x) => strictPair(x.name, x.singer, title, artist));
-        if (!strict.length) {
+        /* 0.3.0（用户口径）：底名相同 + 歌手对得上就算这一首，版本不同只在排序上吃亏；
+           有多版时按 rankCandidate（版本吻合 > 字面一致 > 时长）取一条。 */
+        const cands = list.filter((x) => softPair(x.name, x.singer, title, artist));
+        if (!cands.length) {
           return finish({
             ok: false,
             error: `QQ 音乐没有完全对得上的版本：《${title}》${artist ? ` / ${artist}` : ''}`,
@@ -400,8 +432,7 @@ export async function playOnce(cfg, s, by, backendId, opts = {}) {
             durationSource: 'qq',
           });
         }
-        // 完全同名同歌手有多版时，取时长最长的一条（跟酷狗那套口径一致）
-        const best = strict.slice().sort((a, b) => (Number(b.duration) || 0) - (Number(a.duration) || 0))[0];
+        const best = cands.slice().sort((a, b) => rankCandidate(b, title) - rankCandidate(a, title))[0];
         mid = str(best.songmid);
         mediaMid = str(best.mediaMid) || mid;
         nm = str(best.name) || nm;
@@ -413,15 +444,23 @@ export async function playOnce(cfg, s, by, backendId, opts = {}) {
       /* 0.2.83（用户口径）：qqVkey 自己就会「要的档 → 128k → 试听档」往下掉；
          掉到试听档说明会员/版权只管这 60 秒 —— 那就别真放，只回一句，让上层去跨源或提示。 */
       if (got.ok && got.preview && fullOnly) {
+        /* 0.3.x：qqVkey 落到试听档时会先核会员 —— vip.ok && expired 才是真到期；
+           否则是票据（qm_keyst）没被服务端认，文案要说对，别一律甩「VIP 到期」。 */
+        const vip = (got.recheck && got.recheck.vip) || {};
+        const expired = Boolean(vip.ok && vip.expired);
+        const txt = expired
+          ? `《${title}》QQ 音乐 VIP 已到期，只能试听 60 秒`
+          : `《${title}》QQ 音乐只给到 60 秒试听（登录票据没被认，重新登录一次再试）`;
         return finish({
           ok: false,
-          error: `《${title}》QQ 音乐 VIP 到期，只能试听 60 秒`,
-          message: `《${title}》QQ 音乐 VIP 到期，只能试听 60 秒`,
+          error: txt,
+          message: txt,
           pick,
           durationMs: durMs0,
           durationSource: 'qq',
           state: 'need-vip',
-          vipExpired: true,
+          vipExpired: expired,
+          recheck: got.recheck || null,
         });
       }
       if (!got.ok) {

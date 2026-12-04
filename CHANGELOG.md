@@ -1,5 +1,129 @@
 # Changelog
 
+## 3.0.19 — 2026-12-04
+
+**冷启动收敛：同一音源几十秒内只拉一次，登录页不再反复刷新**
+
+用户现场：本机跑全量时 QQ 音乐 / 酷狗 / 网易云被重复拉起 2–3 次，网页登录窗刷新 2–3 次。
+
+根因三条：
+
+1. `_t_all.mjs` 是每个 `_t_*.mjs` 各起一个子进程，模块级的「最近启动时间」变量**跨进程根本看不见**，
+   于是每个碰到客户端的测试都判定「进程不在」再 spawn 一次；客户端单实例会把参数转给已有实例，
+   但用户看到的就是窗口被反复唤起。
+2. 酷狗 `openKugou()` 原来完全无闸，每次点歌都 `KuGou.exe <url>` 冷启一次。
+3. 三个登录页 launcher 在调试口已通时都无条件 `location.href` 导航 —— 于是每次调用都刷新页面。
+
+改动：
+
+- **新增 `src/launchgate.js`**：`launchRecent(name, ms)` / `noteLaunch(name)` / `clearLaunch(name)`，
+  状态落盘 `data/.launch-gate.json`，**跨进程可见**。落盘失败不影响主流程（失败即当没闸）。
+- **接入闸**：网易云客户端 60s、QQ 客户端 45s、酷狗客户端 45s、三个网页登录窗各 30s。
+  命中闸时**只等端口/SMTC 起来，不再 spawn 第二只**，返回 `{ ok:false, started:false, gated:true }` 或 `reused:true`。
+- **酷狗 `openKugou` 改 async**：先 `kugouRunning()`（tasklist）看进程，不在跑且 45s 内起过就先等最多 8.4s 再决定，不盲目再起一只。
+- **三个 launcher 加 `opts.nav`**：`qqOpenBrowser` / `kugouOpenBrowser` / `neteaseOpenWeb` 都能「复用窗口但不导航」；
+  QQ 续票路径改用 `{ nav: false }`，续票不再刷新用户正对着的登录页。
+- **`neteaseLogin` 加 45s 闸**：命中直接返回 `{ ok:true, reused:true }`，不再 spawn。
+- **`manifest.js`** 的 `py` 块登记 `launchgate.js`。
+
+验证：
+
+- 新增 `_t_launchgate.mjs`（7 项：命中/未命中/窗口过期/清理/子进程写入父进程读得到）全过。
+- 全量 `_t_all.mjs`：121 个文件全过，271.5s；期间客户端进程启动时间与 `.launch-gate.json` mtime **均未变**，
+  即 0 次新拉起、0 次登录页刷新。
+
+## 3.0.18 — 2026-12-04
+
+**QQ 会员「只能试听」自治：掉到试听档时核会员有效期，没到期就续票重取**
+
+用户现场：QQ 音乐账号会员正常，但陪听点歌只能拿到 60 秒试听。
+实测定位到两层原因：
+
+1. 老搜索接口（`search_for_qq_cp`，musicu 偶发 2001 时回退）的列表里**没有 `media_mid`**，
+   取链只能拿 songmid 拼 filename，服务端返回 `fnameHitCache_200` 且只给 `RS02` 试听档。
+2. `qm_keyst` 是滚动票据，配置里那份失效后服务端按匿名处理（会员接口返回 code=1000），
+   而免费歌 128k 匿名也能取到 —— 所以 `qqProbe` 的「验活通过」并不能证明票据有效。
+
+改动：
+
+- **新增 `qqSongMediaMid()`**：落到试听档且 `media_mid` 缺省时，按 songmid 查
+  `music.pf_song_detail_svr / get_song_detail_yqq` 补出 `media_mid`，补出别的值就重取一轮（匿名可用）。
+- **新增 `qqRefreshLogin()`**：从 QQ 登录窗口的 profile 重读 cookie 续票；
+  先读窗口，读不到才按需打开；`qqPersistHook` 把新 `qm_keyst` 写回配置（world 构造时注入）。
+- **新增 `qqPreviewRecheck()`**：只掉到试听档时才触发 —— 先 `force` 核一次会员有效期；
+  **明确到期就不做任何处理**（账号本来只有 60 秒，不弹窗、不重试），
+  其余（会员还有效 / 票据废到查不出来）→ 续票，票据真换了才重试取链。60 秒冷却，避免连点反复开窗。
+- **`qqVkey` 重构**：`call()` 每次现取 uin / cookie / g_tk（续票会就地改 cfg）；
+  取链抽成可重跑的 `runAll()`；`media`/`attempts` 改为可重建；结果附 `recheck`（会员/续票明细）与 `mediaFix`。
+- **`playerplay.js`**：试听提示不再一律甩「VIP 到期」——
+  `recheck.vip.ok && expired` 才是真到期，否则提示「登录票据没被认，重新登录一次再试」。
+
+验证：`--check` 三个文件通过；`_t_qq_preview`（4 首会员歌全 flac 整曲）、`_t_qq_vipinfo`、`_t_qq_tiers`、
+`_t_qq_quality`、`_t_tier_ladder`、`_t_fullonly`、`_t_playtool`、`_t_manifest`、`_t_world_refs` 全过。
+人为把 `qm_keyst` 打坏后实测：第一轮只给 `RS02` → 核会员（ok=false）→ 从 profile 续票（changed=true）
+→ 重取拿到 `M800` 320k 整曲。会员有效期实测读到 `2027-01-03 11:54:48`（未到期）。
+
+## 3.0.17 — 2026-12-04
+
+
+**MPV 与插件/宿主彻底脱钩（Coopanion 安装包升级不再被陪听占住）**
+
+用户口径：「让这几个 MPV 和插件分离，MPV 即使启动的时候也要与插件没有关系」。
+
+根因：`mpvio.js` 起 mpv 时没给 `cwd`，Windows 把宿主的 `resources\app` 当它的当前目录；
+mpv 又是 detached 常驻，进程一直持有这个目录的句柄 → Coopanion 安装器备份旧文件时
+`rename resources` 被 `Access is denied` → 回滚、退出码 2。
+
+- **新增 `src/detach.js`**：所有外部进程统一的脱钩口径
+  - `childEnv()`：剥掉 `ELECTRON_*` / `CHROME_*` / `NODE_OPTIONS` / `NODE_PATH` / `npm_*`，保留 PATH、SystemRoot；
+  - `detachOpts(cwd)`：`detached` + 无控制台 + **显式 cwd** + 干净环境。
+- **MPV**（`mpvio.js`）：spawn 改用 `detachOpts(mpvHome())`，工作目录落 `D:\Dev\mpvx`（或回退目录），
+  不再继承宿主目录；`tasklist` 探测也固定 cwd。
+- **所有其它外部进程补显式 cwd**
+  - `proc.js`：`cwd: null` 的脚本统一落 `py/`（原来会落到 `resources\app`）；
+  - 网易云客户端 `client.js`、酷狗 `playerplay.js`、QQ 客户端两处 `qqclient.js` 与 `qqpanel.js`、
+    QQ 评论 headless `qqcomment.js`、浏览器登录窗 `neteasepanel.js` / `kugoupanel.js` / `qqpanel.js`；
+  - 语音：`speak.js`（播放 PS）、`winvoice.js`、`edgevoice.js`（python）→ `data/`；
+  - `audioout.js`（每 250ms 一次）、`kugoupanel.js` 的 `curl` / `runCmd`、`download.js` 的资源管理器。
+- **插件停用/宿主退出带走 MPV**：`world.stop()` 末尾 `await quitMpv('world-stop')`，
+  以前 detached 的 mpv 没人收，宿主退了它还在。
+- **`manifest.js`**：`py` 块登记 `detach.js`。
+- 实测（handle64 对照）：旧 cwd 启动的 mpv 持有 `D:\Programs\Coopanion\resources\app` 句柄；
+  新口径启动的 mpv 查不到任何 `resources` 句柄。
+
+## 3.0.16 — 2026-12-04
+
+**版本词不再一票否决；MPV 档接力断了也不停止**
+
+用户口径：「名字带 Live 是优先选 Live，不是必须」；「MPV 这条新建规则，失败就放另外一首，不停止」；
+「客户端那条按现在的规则，客户端看得准」。
+
+- **版本匹配（三处统一：网易云 / 酷狗 / QQ）**
+  - 目标歌名自带 `Live` / `现场` → 同版候选 **+18**，且不再扣版本分；
+  - 目标不带 Live、候选只有 Live 版 → **照样放**（只扣 8），不再报「没有完全对得上的版本」；
+  - 目标带 Live 但没有 Live 版 → 放普通版，只标一句「没拿到要的版本」；
+  - 除 Live 外的版本词（伴奏 / DJ / remix / 氛围版等）命中目标词同样免扣，对不上统一扣 8（封顶 24）；
+  - `playlink.js` 新增 `versionTags` / `softPair` / `rankCandidate`；
+    `scoreSong` 版本词计分重写；网易云、酷狗候选判定由「字面完全一致」改成「底名 + 歌手对得上」；
+  - `playerplay.js` QQ 客户端 / MPV·QQ 两条搜索路径改用 `softPair` + `rankCandidate`
+    （版本吻合 > 字面一致 > 时长），不再因版本不同直接失败；
+  - `py/addplay.py` 同口径：`version_tags` + 质量闸 50 → **30**，「版本名」只在版本词确实不同时才标疑点；
+  - 顺手修掉 `qq-client` 分支里 `list` 未定义的原有 bug（走到那行会 ReferenceError）。
+
+- **接力点歌按播放器的源自动分档**（`world.js`，`isMpv = needs.backend === 'mpv'`）
+  - `mpv-*`：
+    - 播放条变了不再判 `not-hers` / `switched` —— `base` 跟到当前这首，接力继续；
+    - 30 秒核对没落到目标歌上 → 不关链，`base` 跟随；
+    - 点歌 60 秒没落地（`arming-giveup`）→ 只清 `pending`，重新挑；
+    - 投递失败 → **不重试同一首**，记进本轮跳过名单直接换一首；
+    - 连跳 3 首 → 缓 60 秒再挑，状态仍是「在跑」，面板不显示「已停止」；
+    - 历史遗留的 `not-hers` / `switched` / `arming-giveup` / `promise-lost` 关链状态进来自动接回。
+  - `*-client`（网易云 / 酷狗 / QQ 客户端）：**一行不改**，仍是原来的判定与反馈。
+  - `chain.js`：新一轮开张时把跳过名单一起清掉（`skip` / `skipCount` / `skipPauseUntil`）。
+
+- 单测：`_t_sametrack`、`_t_useraction`、`_t_world_refs`、`_t_manifest`、`_t_pick` 全过；
+  另跑 14 条版本匹配断言（Live 优先、反向放行、DJ 轻扣、排序方向）全过。
+
 ## 3.0.15 — 2026-12-04
 
 **向量改成永久存盘：只算新歌，重启不再全量重算 15 秒**

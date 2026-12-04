@@ -305,7 +305,10 @@ const tail = (s, n = 400) => String(s || '').slice(-n);
 export function runProc(job, opts = {}) {
   const p = profileOf(job, { source: opts.source });
   const timeoutMs = Number(opts.timeoutMs) || p.timeout;
-  const cwdAbs = opts.cwd || (p.cwd === 'py' ? PY_DIR : undefined);
+  /* 3.0.17（用户口径）：所有子进程都不继承宿主 cwd。
+     以前 `cwd: null` 的脚本会落到 Coopanion 的 `resources\app`，进程持有目录句柄，
+     宿主一升级就改名失败；现在统一落到 py/。 */
+  const cwdAbs = opts.cwd || PY_DIR;
   const exe = exeOf(p);
   const argv = argvOf(p, opts);
   const env = buildEnv(p.env, { cdpPort: opts.cdpPort, cwdAbs, extraEnv: opts.extraEnv });

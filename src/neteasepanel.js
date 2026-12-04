@@ -24,7 +24,9 @@ import {
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { POWERSHELL } from './proc.js';
+import { detachOpts, childEnv } from './detach.js';
 import { DATA_DIR, ensureDir } from './store.js';
+import { launchRecent, noteLaunch } from './launchgate.js';
 
 const str = (v) => String(v == null ? '' : v).trim();
 
@@ -170,7 +172,8 @@ function runPowerShell(script, env, timeoutMs = 8000) {
       if (err) reject(err); else resolve(out);
     };
     const p = spawn(POWERSHELL, ['-NoProfile', '-NonInteractive', '-Command', script], {
-      env: { ...process.env, ...env },
+      env: childEnv({ ...process.env, ...env }),
+      cwd: DATA_DIR,
       windowsHide: true,
       stdio: ['ignore', 'pipe', 'pipe'],
     });
@@ -562,6 +565,9 @@ export function neteaseLogin(cfg) {
   if (!exe) {
     return { ok: false, error: '没找到网易云客户端 exe；先在「听歌设置」里填客户端路径' };
   }
+  /* 刚被任一条播放流程冷启过就别再起第二只（单实例会互相抢焦点）。 */
+  if (launchRecent('netease', 45000)) return { ok: true, path: exe, reused: true };
+  noteLaunch('netease');
   try {
     const p = spawn(exe, [], { detached: true, stdio: 'ignore', cwd: dirname(exe) });
     p.unref();
@@ -650,10 +656,10 @@ function neteasePageTarget(targets) {
 }
 
 /** 打开（或复用）登录窗口。只摆窗口，登录动作由用户在窗口里做。 */
-export async function neteaseOpenWeb() {
+export async function neteaseOpenWeb(opts = {}) {
   if (await webDebugUp()) {
     const pg = neteasePageTarget(await webTargets());
-    if (pg && pg.webSocketDebuggerUrl) {
+    if (pg && pg.webSocketDebuggerUrl && opts.nav !== false) {
       await cdpCall(pg.webSocketDebuggerUrl, 'Runtime.evaluate', {
         expression: `location.href=${JSON.stringify(WEB_HOME)}; "nav"`, returnByValue: true,
       }, 5000);
@@ -662,6 +668,15 @@ export async function neteaseOpenWeb() {
   }
   const exe = WEB_BROWSERS.find((p) => existsSync(p));
   if (!exe) return { ok: false, error: '没找到 Edge 或 Chrome，装一个再点' };
+  /* 同一个 profile 刚被别的进程开过：等它的调试口，不再起第二只。 */
+  if (launchRecent('browser-ne', 30000)) {
+    for (let i = 0; i < 25; i += 1) {
+      await sleep(400);
+      if (await webDebugUp()) return { ok: true, launched: false, reused: true, note: '另一个进程刚打开了网易云登录窗' };
+    }
+    return { ok: false, error: '另一个进程刚打开了网易云登录窗，但这个调试口没通' };
+  }
+  noteLaunch('browser-ne');
   try { ensureDir(WEB_PROFILE); } catch { /* 建不出来就用默认目录 */ }
   try {
     const child = spawn(exe, [
@@ -671,7 +686,7 @@ export async function neteaseOpenWeb() {
       '--no-default-browser-check',
       '--disable-features=Translate',
       WEB_HOME,
-    ], { detached: true, stdio: 'ignore' });
+    ], detachOpts(dirname(exe)));
     child.unref();
   } catch (e) {
     return { ok: false, error: `启动浏览器失败：${String((e && e.message) || e)}` };

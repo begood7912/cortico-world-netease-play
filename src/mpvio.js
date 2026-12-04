@@ -17,6 +17,7 @@ import { mpvExe, mpvHome } from './kugoupanel.js';
 import { logPath, state as statePath } from './store.js';
 import { ensureTrack, getTrack, putTrack } from './trackdb.js';
 import { songMeta } from './track.js';
+import { detachOpts } from './detach.js';
 
 export const MPV_PIPE = '\\\\.\\pipe\\netease-play-mpv';
 const str = (v) => String(v == null ? '' : v).trim();
@@ -612,7 +613,7 @@ function pidAlive(pid) {
  *  只有真要强杀时才问一次，走原生 tasklist（15ms），不用 PowerShell。 */
 function pidIsMpv(pid) {
   return new Promise((resolve) => {
-    execFile('tasklist', ['/FI', `PID eq ${pid}`, '/FO', 'CSV', '/NH'], { windowsHide: true, timeout: 8000 }, (err, stdout) => {
+    execFile('tasklist', ['/FI', `PID eq ${pid}`, '/FO', 'CSV', '/NH'], { windowsHide: true, timeout: 8000, cwd: mpvHome() }, (err, stdout) => {
       if (err) return resolve(false);
       const hit = String(stdout || '').match(/"([^"]+)"/);
       resolve(Boolean(hit) && hit[1].toLowerCase() === 'mpv.exe');
@@ -693,7 +694,10 @@ async function ensureRunning(volume, restore = true, alignQueue = false) {
     `--log-file=${logPath('mpv.log')}`,
   ];
   try {
-    const child = spawn(mpvExe(), args, { detached: true, stdio: 'ignore', windowsHide: true });
+    /* 3.0.17（用户口径）：MPV 与插件/宿主彻底脱钩 —— 工作目录落在 mpv 自己的目录，
+       不继承宿主 Electron 的 `resources\app`（否则进程一直锁着 resources，
+       Coopanion 升级改名必失败）；环境也剥掉 ELECTRON_* 那套。 */
+    const child = spawn(mpvExe(), args, detachOpts(mpvHome()));
     // 0.2.56：自己记 pid —— 以后要杀就是 process.kill 一下，不用再去问系统「哪只是我们的」。
     if (child && child.pid) writePid(child.pid);
     child.on('error', (e) => { state.lastErr = `spawn: ${String((e && e.message) || e)}`; clearPid(child.pid); });

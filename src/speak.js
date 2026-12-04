@@ -333,8 +333,8 @@ export async function speak({ text, url = DEFAULT_URL, voice, speed, timeoutMs =
   let child;
   try {
     child = mp3
-      ? spawn(PS, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', PS1_MP3, file], { windowsHide: true })
-      : spawn(PS, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', PS1, file], { windowsHide: true });
+      ? spawn(PS, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', PS1_MP3, file], { windowsHide: true, cwd: DATA_DIR })
+      : spawn(PS, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', PS1, file], { windowsHide: true, cwd: DATA_DIR });
   } catch (e) {
     playing = false;
     if (mp3) { try { unlinkSync(mp3); } catch { /* 没生成 */ } }

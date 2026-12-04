@@ -155,6 +155,24 @@ BAD_WORDS = ["cover", "翻唱", "翻自", "片段", "伴奏", "钢琴", "纯音�
              "铃声", "消音", "和声", "八音盒", "童声", "变调", "加速", "电音", "抖音",
              "acoustic", "instrumental", "karaoke", "demo", "伴奏版", "纯享"]
 
+# 0.3.0（用户口径）：版本词不再是「两首歌」——
+#   歌名自己带 Live/现场 → 同版优先；没有同版就放普通版，不算失败；
+#   歌名没带 Live → 只有 Live 版也放（回执里标一句「不是原版」）。
+VERSION_WORDS = ["live", "现场", "演唱会", "livehouse", "氛围版", "伴奏版", "dj", "remix",
+                 "翻唱", "cover", "acoustic", "instrumental", "karaoke", "demo", "纯享",
+                 "钢琴", "纯音乐", "女声", "男声", "慢速", "降调", "升调", "铃声", "消音",
+                 "和声", "八音盒", "童声", "变调", "加速", "电音"]
+
+
+def version_tags(text):
+    """把一段文字里的版本词归一成集合（现场/演唱会/livehouse 统一记成 live）。"""
+    t = (text or "").lower()
+    out = set()
+    for w in VERSION_WORDS:
+        if w in t:
+            out.add("live" if w in ("现场", "演唱会", "livehouse") else w)
+    return out
+
 
 def die(msg, code=2):
     print(msg)
@@ -305,15 +323,24 @@ def score_song(so, detail, want_name, want_artist):
         pts += 8
         reasons.append("时长正常 +8")
 
-    low = raw_name.lower()
-    hits = [w for w in BAD_WORDS if w in low]
-    if hits:
-        penalty = min(45, 15 * len(hits))
+    # 0.3.0：版本词按「目标要不要」判 —— 对上 +18；对不上只扣 8（封顶 24），不再一票否决。
+    want_tags = version_tags(want_name)
+    cand_tags = version_tags(raw_name)
+    tag_hit = bool(want_tags & cand_tags)
+    extra = cand_tags - want_tags
+    if extra:
+        penalty = min(24, 8 * len(extra))
         pts -= penalty
-        reasons.append("版本词(%s) -%d" % (",".join(hits), penalty))
+        reasons.append("版本不同(%s) -%d" % (",".join(sorted(extra)), penalty))
+    elif want_tags and not tag_hit:
+        pts -= 6
+        reasons.append("没拿到要的版本 -6")
+    if tag_hit:
+        pts += 18
+        reasons.append("版本吻合(%s) +18" % ",".join(sorted(want_tags & cand_tags)))
 
     # 名字里带括号备注（如「起风了 (Acoustic)」「七里香 (MV版)」）通常是衍生版本
-    if re.search(r"[\(\（\[\【]", raw_name or ""):
+    if re.search(r"[\(\（\[\【]", raw_name or "") and not tag_hit and not extra:
         pts -= 8
         reasons.append("带括号版本备注 -8")
 
@@ -852,14 +879,21 @@ def batch_pick(s, name, artist, alt=(), _no_fix=False):
     for c in pool:
         cn = norm(c["name"])
         name_ok = cn in want or any(w and w in cn for w in want)
-        if not name_ok or c["score"] < 50:
+        # 0.3.0：闸门从 50 降到 30 —— 版本词不同只算「疑点」，不再判成放不了。
+        if not name_ok or c["score"] < 30:
             continue
         arts = c["artists"] or ""
         suspect = None
         if artist and artist.lower() not in arts.lower():
             suspect = "没找到 %s 的版本，用的是 %s" % (artist, arts)
-        if any(w in (c["name"] or "").lower() for w in BAD_WORDS):
+        want_tags = version_tags(name)
+        cand_tags = version_tags(c["name"])
+        extra = cand_tags - want_tags
+        if extra:
             suspect = ("%s；" % suspect if suspect else "") + "版本名：%s" % c["name"]
+        elif want_tags and not (want_tags & cand_tags):
+            suspect = ("%s；" % suspect if suspect else "") + "没拿到 %s 版，用的是 %s" % (
+                "/".join(sorted(want_tags)), c["name"])
         return c["song"]["id"], c["name"], c["artists"], suspect
 
     print("     候选里没有合格版本（最高分 %.0f：%s - %s）"

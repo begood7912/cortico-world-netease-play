@@ -8,7 +8,7 @@ import { DEFAULT_PLAYLIST, PKG_ROOT } from './python.js';
 import { OPTIONS_KIND, nameById, refresh as refreshPlaylists } from './playlists.js';
 import { panelInvoke } from './panel.js';
 // 0.2.53：启动时把 MPV 的播放模式补一遍（默认随机）—— MPV 常驻，光等 ensureRunning 等不到
-import { ensureMode as ensureMpvMode, startIdleWatch, stopIdleWatch, current as mpvCurrent } from './mpvio.js';
+import { ensureMode as ensureMpvMode, startIdleWatch, stopIdleWatch, current as mpvCurrent, quitMpv } from './mpvio.js';
 import { startSampler, stopSampler, setAnnouncer, setWarmer, setLikeSayer, setCommentSayer, setIdleSayer, setIdleSec, setIdleRepeat, setIdleAnchor, setChainGate, idleSecs, lastPlayedAt, lastTrack, readListens } from './listening.js';
 import { refresh as refreshOllama, refreshCloud, setCloudHint, cloudCfgOnDisk, cloudModelNames, EMBED_KIND, CHAT_KIND, MODEL_SOURCE_KIND, VRAM_MODE_KIND, hasModel } from './ollama.js';
 import { peekTake, generateTake } from './take.js';
@@ -46,6 +46,7 @@ import { playSong } from './play.js';
 import { applyPick, PANEL_NOW } from './recoPick.js';
 // 酷狗 token 自动续期：把宿主的 persist 交给 kugoupanel，自动刷新成功才写回配置
 import { setKugouPersist } from './kugoupanel.js';
+import { setQqPersist } from './qqpanel.js';
 
 /** 每日清零失败后的冷却：300 首全清要两三秒，失败时别每 12 秒又跑一遍（第 91 节） */
 const CLEAR_FAIL_COOLDOWN_MS = 5 * 60 * 1000;
@@ -145,6 +146,7 @@ export class NeteasePlayWorld {
     this._tools = null;
     if (ctx && typeof ctx.persist === 'function') {
       setKugouPersist((patch) => ctx.persist(patch));
+      setQqPersist((patch) => ctx.persist(patch));
     }
   }
 
@@ -1486,6 +1488,10 @@ export class NeteasePlayWorld {
     // 0.0.1.6.34：客户端没开时接力毫无意义（读不到进度、也放不了下一首），直接不动作
     // 0.1.40：这道闸只对网易云客户端成立；酷狗/MPV 走的是各自的读取源
     const needs = playerNeeds(c);
+    /* 0.3.0（用户口径）：按播放器卡里选的源分档 ——
+       mpv-* 走新规则（播放条变了不关链、失败就换下一首）；
+       *-client 沿用老规则（客户端那边判断得准，不改）。 */
+    const isMpv = needs.backend === 'mpv';
     if (needs.id === 'netease-client' && !(await cdpAlive(c.cdpPort))) return { ok: false, reason: 'player-off' };
 
     // ② 来源判定（0.16.58）：只有「她推给他、他接受了」这一轮才准接。
@@ -1499,7 +1505,22 @@ export class NeteasePlayWorld {
     // 0.16.67（第 99 节）：这一轮已经收场（切歌 / 装填被切走 / 不是她的歌）→ 直接返回。
     // 收场只做一次：以前同一个「切歌」事件每 12 秒被重判一次 not-hers，每次都把整份状态倒空。
     if (st && st.closed) {
-      return { ok: false, reason: 'closed', why: String(st.closed.reason || '') };
+      const why = String(st.closed.reason || '');
+      /* 0.3.0：MPV 档遇到「意外断」（不是用户动作、不是启动清零）→ 直接把链接回来：
+         origin 保持她这条线、base 换成当前正在放的这首，fail/skip 全清，接力继续。
+         客户端档维持原样（老规则不动）。 */
+      const recoverable = ['not-hers', 'switched', 'verified-switched', 'arming-giveup', 'promise-lost'];
+      if (isMpv && recoverable.includes(why) && st.origin === 'her-offer') {
+        st = saveChain({
+          closed: null, base: { name, artist: String(artist || ''), id: nameId },
+          lastSeen: name, lastSeenId: nameId,
+          pending: null, verify: null, fail: null, next: null, nextAt: 0,
+          offer: null, offeredBaseKey: '', skip: [], skipCount: 0, skipPauseUntil: 0,
+        });
+        logChainEvent({ ev: 'recover', why, name });
+      } else {
+        return { ok: false, reason: 'closed', why };
+      }
     }
 
     // 0.17.18（方案 B，A 的保险）：他点歌的请求还在飞（30 秒内）→ 一律不动。
@@ -1524,6 +1545,11 @@ export class NeteasePlayWorld {
         st = saveChain({ pending: null, lastSeen: name, lastSeenId: nameId });
       } else if (Date.now() - Number(st.pending.at || 0) >= ARM_GIVEUP_MS) {
         // 60 秒兜底（读不到标题、客户端没动静的情况）→ 收掉这一轮
+        if (isMpv) {
+          // 0.3.0：MPV 档不当成「停止」，只把装填状态放掉，重新挑一首接着来。
+          st = saveChain({ pending: null, lastSeen: name, lastSeenId: nameId });
+          return { ok: false, reason: 'arming-reset' };
+        }
         markClosed('arming-giveup');
         return { ok: false, reason: 'arming-giveup' };
       } else {
@@ -1553,6 +1579,14 @@ export class NeteasePlayWorld {
       if (sameTrack(verify.name, verify.id, name, nameId)) {
         // 目标歌确实在放 → 核对通过，清掉标记，接着按 base 正常跑
         st = saveChain({ verify: null, lastSeen: name, lastSeenId: nameId });
+      } else if (isMpv) {
+        /* 0.3.0：MPV 档核对没过 = 客户端自己接了下一首 / 这首没放上 → 不关链，
+           base 跟到当前这首，接着往下接。 */
+        st = saveChain({
+          verify: null, next: null, nextAt: 0, fail: null,
+          base: { name, artist: String(artist || ''), id: nameId },
+          lastSeen: name, lastSeenId: nameId,
+        });
       } else {
         // 到点还不在目标歌上 → 这才是真被他切走了
         saveChain({ verify: null, next: null, nextAt: 0 });
@@ -1595,6 +1629,15 @@ export class NeteasePlayWorld {
           logChainEvent({ ev: 'switch-after-announce', from: prevSeen, to: name, next: st.next.name });
           st = saveChain({ lastSeen: name, lastSeenId: nameId });
           forceNow = true;
+        } else if (isMpv) {
+          /* 0.3.0：MPV 档不看播放条判切歌 —— 歌换了就是新一轮的起点，
+             base 跟到当前这首，接力继续，不写 closed。 */
+          logChainEvent({ ev: 'mpv-follow', from: prevSeen, to: name });
+          st = saveChain({
+            next: null, nextAt: 0, fail: null,
+            base: { name, artist: String(artist || ''), id: nameId },
+            lastSeen: name, lastSeenId: nameId,
+          });
         } else {
           // 还没播报（离结尾还远）→ 他真想换歌，这一轮到此为止
           saveChain({ next: null, nextAt: 0 });
@@ -1617,13 +1660,24 @@ export class NeteasePlayWorld {
     if (verdict) {
       // not-hers 现在也只「收场」，不再 clearChain() —— 那会把「今天已清空」的章一起抹掉（第 97 节）
       if (verdict === 'not-hers') {
-        stopSpeaking();
-        markUserAction('switch', name);
-        markClosed('not-hers');
-        // 第 118 节：同样是「他切走了」，同样要给反馈，别让他以为接力还在跑
-        await this.chainStopNotice(c, '放的已经不是那首了');
+        if (isMpv) {
+          /* 0.3.0：MPV 档 base 与播放条对不上不算「你切走了」——把 base 换成当前这首，
+             接力继续；只有面板/AI 点歌、换来源这类真实用户动作才会停（上面 userAction 闸已拦）。 */
+          st = saveChain({
+            base: { name, artist: String(artist || ''), id: nameId },
+            lastSeen: name, lastSeenId: nameId, fail: null, skip: [], skipCount: 0,
+          });
+        } else {
+          stopSpeaking();
+          markUserAction('switch', name);
+          markClosed('not-hers');
+          // 第 118 节：同样是「他切走了」，同样要给反馈，别让他以为接力还在跑
+          await this.chainStopNotice(c, '放的已经不是那首了');
+          return { ok: false, reason: verdict };
+        }
+      } else {
+        return { ok: false, reason: verdict };
       }
-      return { ok: false, reason: verdict };
     }
 
     // ③ 歌单每日清零（懒清零：到点没开电脑就不管，下一次接力触发时先清再跑）
@@ -1645,6 +1699,15 @@ export class NeteasePlayWorld {
     // 从外面看就是「接力断了」。这里把「下次什么时候再试」写进返回值，也让状态可见。
     const failAt = Number(st.fail && st.fail.at) || 0;
     const failCount = Number(st.fail && st.fail.count) || 0;
+    // 0.3.0（MPV 档）：本轮已跳过的歌，挑下一首时全部排除，避免围着同一批失败打转。
+    const skipNames = (Array.isArray(st.skip) ? st.skip : []).map((x) => x && x.name).filter(Boolean);
+    // 0.3.0（MPV 档）：连跳 3 首 → 缓 60 秒，状态仍是「在跑」，不是「已停止」。
+    if (isMpv) {
+      const pauseUntil = Number(st.skipPauseUntil) || 0;
+      if (pauseUntil && Date.now() < pauseUntil) {
+        return { ok: false, reason: 'skip-pause', in: Math.round((pauseUntil - Date.now()) / 1000) };
+      }
+    }
     if (failAt && failCount >= CHAIN_RETRY_MAX) {
       return { ok: false, reason: 'retry-giveup', fail: st.fail, tries: failCount };
     }
@@ -1668,7 +1731,7 @@ export class NeteasePlayWorld {
         // 已经挑好、已经播过 —— 每 3 秒一次的采样到这里就返回，别重复播
         return { ok: false, reason: 'announced', next: picked.name, left: Math.round(prog.left) };
       }
-      const p = await this.pickNext(c, { exclude: [name, st.base.name, st.offer && st.offer.name] });
+      const p = await this.pickNext(c, { exclude: [name, st.base.name, st.offer && st.offer.name, ...skipNames] });
       if (!p) return { ok: false, reason: 'no-next' };
       const cand = {
         name: p.name, artist: p.artist || '', id: p.id || '',
@@ -1703,7 +1766,7 @@ export class NeteasePlayWorld {
     let next = st.next && Date.now() - Number(st.nextAt || 0) < nextTtl ? st.next : null;
     if (!next && !forceNow) {
       // 没赶上播报窗口（一进来就剩 5 秒 / 拖了进度 / next 过期）→ 现挑现播，但也不能静默
-      const p = await this.pickNext(c, { exclude: [name, st.base.name, st.offer && st.offer.name] });
+      const p = await this.pickNext(c, { exclude: [name, st.base.name, st.offer && st.offer.name, ...skipNames] });
       if (!p) return { ok: false, reason: 'no-next' };
       next = {
         name: p.name, artist: p.artist || '', id: p.id || '',
@@ -1714,6 +1777,11 @@ export class NeteasePlayWorld {
 
     if (!next) {
       // 承诺的那首不见了（理论上不会发生）→ 收场，别把 null 递下去
+      if (isMpv) {
+        // 0.3.0：MPV 档不收场，把挑歌状态清掉，下一次采样重新挑。
+        saveChain({ next: null, nextAt: 0, offer: null, offeredBaseKey: '', fail: null });
+        return { ok: false, reason: 'promise-reset' };
+      }
       markClosed('promise-lost');
       return { ok: false, reason: 'promise-lost' };
     }
@@ -1743,6 +1811,33 @@ export class NeteasePlayWorld {
       // 播报已经出口了，放失败 → 撤掉那首、面板别挂着「下一首播放《X》」，并告诉她一声
       const why = (played && played.message) || '放不了';
       logChainEvent({ ev: 'fail', name: next.name, why, tries: failCount + 1 });
+      if (isMpv) {
+        /* 0.3.0（用户口径）：MPV 档失败**不关链、不重试同一首** ——
+           把它记进本轮跳过名单，下一次采样直接挑另一首。
+           连跳 3 首才缓 60 秒（状态仍是「在跑」）。 */
+        const skips = (Array.isArray(st.skip) ? st.skip.slice(-6) : []);
+        skips.push({ name: next.name, id: String(next.id || ''), at: Date.now(), why: String(why).slice(0, 80) });
+        const skipCount = (Number(st.skipCount) || 0) + 1;
+        saveChain({
+          offer: null, offeredBaseKey: '', fail: null,
+          next: null, nextAt: 0,
+          skip: skips, skipCount,
+          skipPauseUntil: skipCount >= 3 ? Date.now() + 60 * 1000 : (Number(st.skipPauseUntil) || 0),
+        });
+        if (!inQuietHours(c)) {
+          const sayText = skipCount >= 3
+            ? `连着几首都对不上，缓一会儿再接。`
+            : `《${next.name}》没放上，换一首。`;
+          const sr = await speak({ text: sayText, url: c.ttsUrl, engine: c.ttsEngine, voice: c.ttsVoice }).catch(() => null);
+          if (!sr || sr.ok === false) {
+            await this.pushHerLine(`没放上《${next.name}》——${why}。换一首。`, { kind: 'chain-fail' });
+          }
+        }
+        return {
+          ok: false, reason: 'mpv-skip', offer: next, spoken: '',
+          message: why, left: Math.round(prog.left), skipCount,
+        };
+      }
       saveChain({
         offer: null,
         offeredBaseKey: '',
@@ -1787,6 +1882,7 @@ export class NeteasePlayWorld {
       count: nextCount,
       offeredBaseKey: '',
       fail: null,
+      skip: [], skipCount: 0, skipPauseUntil: 0,
     });
 
     // 第 146 节：播报 → 投递 → 成功，这个事件到这儿才算完
@@ -1942,6 +2038,9 @@ export class NeteasePlayWorld {
       this._clientTimer = null;
     }
     await stopSampler();
+    /* 3.0.17（用户口径）：插件停用/宿主退出时把 MPV 一起带走。
+       它是 detached 常驻进程，不主动退就会一直活着，锁着宿主目录，升级 Coopanion 必失败。 */
+    try { await quitMpv('world-stop'); } catch { /* 已经没了也正常 */ }
     // 没有常驻连接要断
   }
 }

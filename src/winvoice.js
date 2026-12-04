@@ -26,7 +26,7 @@ const PS = join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPow
 function run(args, timeoutMs) {
   return new Promise((resolve, reject) => {
     let done = false;
-    const ch = spawn(PS, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', PS1, ...args], { windowsHide: true });
+    const ch = spawn(PS, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', PS1, ...args], { windowsHide: true, cwd: DATA_DIR });
     const timer = setTimeout(() => {
       if (done) return;
       done = true;

@@ -17,8 +17,10 @@
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, statSync, rmSync, copyFileSync, readdirSync, readFileSync, writeFileSync, mkdirSync, accessSync, constants } from 'node:fs';
-import { join } from 'node:path';
+import { join, dirname } from 'node:path';
 import { DATA_DIR, ensureDir } from './store.js';
+import { detachOpts, childEnv } from './detach.js';
+import { launchRecent, noteLaunch } from './launchgate.js';
 
 export const KUGOU_DEBUG_PORT = 9223;
 /* profile 放 %LOCALAPPDATA%，不放 data\ —— 那是要打包备份的目录，浏览器缓存动辄一百多 MB。 */
@@ -527,7 +529,7 @@ function parseAuth(urls) {
  */
 export async function kugouOpenBrowser(url = HOME_URL, opts = {}) {
   if (await debugUp(KUGOU_DEBUG_PORT)) {
-    if (url) {
+    if (url && opts.nav !== false) {
       const t = await listTargets(KUGOU_DEBUG_PORT);
       const pg = t.find((x) => x.type === 'page' && /kugou\.com/.test(String(x.url || ''))) || t.find((x) => x.type === 'page');
       if (pg && pg.webSocketDebuggerUrl) {
@@ -538,6 +540,15 @@ export async function kugouOpenBrowser(url = HOME_URL, opts = {}) {
   }
   const exe = findBrowser();
   if (!exe) return { ok: false, error: '没找到 Edge 或 Chrome' };
+  /* 同一个 profile 刚被别的进程开过：只等端口通，不再起第二只。 */
+  if (launchRecent('browser-kugou', 30000)) {
+    for (let i = 0; i < 20; i += 1) {
+      await sleep(400);
+      if (await debugUp(KUGOU_DEBUG_PORT)) return { ok: true, launched: false, reused: true };
+    }
+    return { ok: false, error: '另一个进程刚打开了酷狗页，但这个调试口没通' };
+  }
+  noteLaunch('browser-kugou');
   ensureDir(KUGOU_PROFILE);
   let launchedPid = 0;
   try {
@@ -552,7 +563,7 @@ export async function kugouOpenBrowser(url = HOME_URL, opts = {}) {
         '--disable-features=Translate',
         url || HOME_URL,
       ],
-      { detached: true, stdio: 'ignore' },
+      detachOpts(dirname(exe)),
     );
     launchedPid = Number(child.pid) || 0;
     child.unref();
@@ -776,7 +787,7 @@ export function kugouMpvDownload(opts = {}) {
 function runCmd(cmd, args) {
   return new Promise((resolve) => {
     try {
-      const p = spawn(cmd, args, { stdio: 'ignore' });
+      const p = spawn(cmd, args, { stdio: 'ignore', cwd: DATA_DIR, windowsHide: true, env: childEnv() });
       p.on('error', () => resolve(-1));
       p.on('exit', (code) => resolve(code));
     } catch { resolve(-1); }
@@ -815,7 +826,7 @@ async function runMpvDownload(dir) {
   const total = await curlSize(url);
   mpvJob = { ...mpvJob, state: 'downloading', file, url, total, note: '正在下载' };
 
-  const child = spawn('curl.exe', ['-L', '--fail', '--silent', '--show-error', '-o', archive, url], { stdio: 'ignore' });
+  const child = spawn('curl.exe', ['-L', '--fail', '--silent', '--show-error', '-o', archive, url], { stdio: 'ignore', cwd: dir, windowsHide: true });
   const poll = setInterval(() => {
     let got = 0;
     try { got = statSync(archive).size; } catch { got = 0; }
@@ -857,7 +868,7 @@ async function runMpvDownload(dir) {
 function curlSize(url) {
   return new Promise((resolve) => {
     let buf = '';
-    const p = spawn('curl.exe', ['-sIL', url], { stdio: ['ignore', 'pipe', 'ignore'] });
+    const p = spawn('curl.exe', ['-sIL', url], { stdio: ['ignore', 'pipe', 'ignore'], cwd: DATA_DIR, windowsHide: true });
     p.stdout.on('data', (d) => { buf += String(d); });
     p.on('error', () => resolve(0));
     p.on('exit', () => {
