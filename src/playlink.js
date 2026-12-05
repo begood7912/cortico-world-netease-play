@@ -81,6 +81,42 @@ export function strictPair(candName, candArtist, wantName, wantArtist) {
   return exactTitle(candName, wantName) && artistHit(candArtist, wantArtist);
 }
 
+/* 0.3.0（用户口径）：版本词不是硬门槛 ——
+   歌名带 (Live) 的，同版 Live 优先；没有 Live 版就放普通版；
+   歌名没带 Live 的，只有 Live 版也放（播报里说清）。 */
+const VERSION_WORDS = ['live', '现场', '演唱会', 'livehouse', '氛围版', '伴奏版', 'dj', 'remix',
+  '翻唱', 'cover', 'acoustic', 'instrumental', 'karaoke', 'demo', '纯享', '钢琴', '纯音乐',
+  '女声', '男声', '慢速', '降调', '升调', '铃声', '消音', '和声', '八音盒', '童声', '变调', '加速', '电音'];
+
+/** 把一段文字里的版本词归成一个集合（现场/演唱会/livehouse 统一记成 live）。 */
+export function versionTags(text) {
+  const low = str(text).toLowerCase();
+  const out = new Set();
+  for (const w of VERSION_WORDS) {
+    if (low.includes(w)) out.add(w === '现场' || w === '演唱会' || w === 'livehouse' ? 'live' : w);
+  }
+  return out;
+}
+
+/**
+ * 版本词不硬判：底名（去括号、去 Live/现场标记）相同 + 歌手对得上，就算这一首。
+ * 用它取代 strictPair 之后，Live/伴奏/氛围版不再是"放不了"，只是排序上的偏好。
+ */
+export function softPair(candName, candArtist, wantName, wantArtist) {
+  const cb = liveBaseTitle(candName);
+  const wb = liveBaseTitle(wantName);
+  return !!cb && cb === wb && artistHit(candArtist, wantArtist);
+}
+
+/** 同一首里挑最优的那条：版本词吻合 > 字面完全一致 > 时长更长。 */
+export function rankCandidate(cand, wantName) {
+  const wantTags = versionTags(wantName);
+  const candTags = versionTags(`${str(cand && cand.name)} ${str(cand && cand.album)}`);
+  const hit = [...wantTags].some((t) => candTags.has(t));
+  const exact = exactTitle(str(cand && cand.name), str(wantName));
+  return (hit ? 10000 : 0) + (exact ? 1000 : 0) + Math.min(999, (Number(cand && cand.duration) || 0) / 100);
+}
+
 function exactTitle(candName, wantName) {
   // 只去空白，不剥括号：`蜉蝣志 (DJ版)` 不是 `蜉蝣志`，不能当原唱放。
   const c = str(candName).toLowerCase().replace(/\s+/g, '');
@@ -133,9 +169,11 @@ export function scoreSong(cand, want = {}, opts = {}) {
   const rawName = str(cand && cand.name);
   const nameN = normTitle(rawName);
   const wantN = normTitle(want.name);
-  const preferLive = !!(opts && opts.preferLive)
-    && ((cand && cand.live === true) || isLiveText(rawName, cand && cand.album))
-    && !hasOtherVersionWord(rawName);
+  /* 0.3.0：版本词按「目标要不要」判 —— 对得上 +18，对不上只轻扣 8（不再一票否决）。 */
+  const wantTags = versionTags(str(want.name));
+  const candTags = versionTags(`${rawName} ${str(cand && cand.album)}`);
+  const tagHit = [...wantTags].some((t) => candTags.has(t));
+  const extraTags = [...candTags].filter((t) => !wantTags.has(t));
 
   if (nameN && nameN === wantN) { pts += 45; reasons.push('歌名一致 +45'); }
   else if (wantN && nameN.includes(wantN)) { pts += 20; reasons.push('歌名包含 +20'); }
@@ -153,16 +191,23 @@ export function scoreSong(cand, want = {}, opts = {}) {
   else if (dur && dur < 150) { pts -= 25; reasons.push(`时长 ${Math.round(dur)}s 疑似片段 -25`); }
   else if (dur >= 150) { pts += 8; reasons.push('时长正常 +8'); }
 
-  const low = rawName.toLowerCase();
-  const hits = BAD_WORDS.filter((w) => low.includes(w)
-    && !(preferLive && (w === 'live' || w === '现场')));
+  /* 0.3.0：命中的版本词不扣；对不上的版本词只扣 8 一次（封顶 24），
+     这样"目标不带 Live、候选只有 Live 版"仍然能过线被放出来。 */
+  const hits = extraTags.length ? extraTags : [];
   if (hits.length) {
-    const penalty = Math.min(45, 15 * hits.length);
+    const penalty = Math.min(24, 8 * hits.length);
     pts -= penalty;
-    reasons.push(`版本词(${hits.join(',')}) -${penalty}`);
+    reasons.push(`版本不同(${hits.join(',')}) -${penalty}`);
+  } else if (wantTags.size && !tagHit) {
+    pts -= 6;
+    reasons.push('没拿到要的版本 -6');
   }
-  if (/[\(\（\[\【]/.test(rawName) && !preferLive) { pts -= 8; reasons.push('带括号版本备注 -8'); }
-  if (preferLive) { pts += 18; reasons.push('LIVE 优先 +18'); }
+  if (tagHit) {
+    const same = [...wantTags].filter((t) => candTags.has(t));
+    pts += 18;
+    reasons.push(`版本吻合(${same.join(',')}) +18`);
+  }
+  if (/[\(\（\[\【]/.test(rawName) && !tagHit && !hits.length) { pts -= 8; reasons.push('带括号版本备注 -8'); }
 
   if (cand && cand.mv) { pts += 6; reasons.push('有 MV +6'); }
   if (cand && Number(cand.fee) === 8) { pts -= 5; reasons.push('付费/无版权(fee=8) -5'); }
@@ -301,8 +346,7 @@ export async function kugouCandidates(name, artist, wantMixId = '') {
       return { ok: false, error: '搜不到这首歌', total: Number(r && r.total) || 0, list: [] };
     }
     const want = { name: nm, artist: ar };
-    // 0.2.51（用户口径）：点歌名自己标了 Live/现场 才要现场版；没标就只要原版。
-    const wantLive = isLiveText(nm);
+    // 0.3.0：Live 只在排序上优先（下面 kugouLookup 用），不再决定"能不能算同一首"。
     const list = r.list.map((it) => {
       const mixId = str(it.mixSongId);
       const live = isLiveText(it.name, it.album, it.otherName, it.suffix);
@@ -325,16 +369,9 @@ export async function kugouCandidates(name, artist, wantMixId = '') {
         score,
         reasons,
         idHit,
-        // 普通版仍按原来的「去空白后完全一致」；LIVE 版歌名常带 (Live)/现场，
-        // 去掉 Live/现场标记后与点歌名一致就算同名，才能进 liveExact 优先池。
-        // 0.2.51（用户口径）：带 Live 与不带 Live 是**两首歌**，不许互相顶替 ——
-        //   ① 字面完全一致（版本标记也一致）才算同一首；
-        //   ② 只有点歌名本身就写了 Live/现场时，才允许把名字没写全的现场版认成同名。
-        exact: artistHit(it.singer, ar) && (
-          exactTitle(it.name, nm)
-          || (wantLive && live && !hasOtherVersionWord(it.name)
-            && liveBaseTitle(it.name) === normTitle(nm))
-        ),
+        // 0.3.0（用户口径）：版本词不再当「两首歌」——底名相同 + 歌手对得上就算同一首，
+        // 版本只影响排序（kugouLookup 里 Live 优先、字面一致优先）。
+        exact: softPair(it.name, it.singer, nm, ar),
       };
     }).sort((a, b) => b.score - a.score);
     return { ok: true, total: Number(r.total) || list.length, list };
@@ -355,22 +392,11 @@ async function kugouLookup(name, artist, wantMixId = '', wantHash = '') {
   const hashHit = want ? r.list.find((c) => str(c.hash).toUpperCase() === want) : null;
   if (hashHit) return { hit: hashHit, candidates: r.list.slice(0, 5) };
   const exact = r.list.filter((c) => c.exact);
-  // 0.2.51：点歌名自己标了 Live/现场 才要现场版（与 kugouCandidates 里 exact 的判定同一条口径）
-  const wantLive = isLiveText(name);
-  /* 0.2.32（用户口径）：歌名 + 歌手完全对上就直接放，不再要求「只能有一条」。
-     同名同歌手有多个版本时，取时长最长的那条；时长相同保留搜索顺序最前的。
-     用户截图里的《后来》刘若英 5:38 会因此排到第一条。 */
+  /* 0.3.0（用户口径）：版本词只排先后，不再一票否决 ——
+     目标标了 Live 的，Live 版排前面；没标 Live 的，字面一致的排前面；
+     再往后按时长取最长。所以这里统一用 rankCandidate 排序。 */
   if (exact.length) {
-    // 0.2.37（用户口径）：酷狗同名同歌手有 LIVE 标识时，优先 LIVE（现场版通常音质/氛围更好）；
-    // LIVE 里再按旧规则取时长最长的那条，时长相同保留搜索顺序最前。
-    // 0.2.51：这条优先只在「点歌名自己要的是 Live」时生效，否则原版就是原版。
-    const liveExact = exact.filter((c) => c.live);
-    const pool = wantLive && liveExact.length ? liveExact : exact;
-    const best = pool.reduce((a, b) => {
-      const da = Number(a.duration) || 0;
-      const db = Number(b.duration) || 0;
-      return db > da ? b : a;
-    });
+    const best = exact.slice().sort((a, b) => rankCandidate(b, name) - rankCandidate(a, name))[0];
     return { hit: best, candidates: r.list.slice(0, 5) };
   }
   return { hit: null, candidates: r.list.slice(0, 5) };
@@ -496,8 +522,14 @@ export async function kugouUrl(cfg, s = {}, timeoutMs = 10000, opts = {}) {
   let via = 'songinfo';
   let candidates = [];
   let hit = null;
+  /* 4.0.0（用户口径 2026-12-05）：`direct` = 这一条是页面上「按记录点」的（搜索页/记忆页/
+     此刻页/队列都带明确 ID）。那就只按传进来的 ID 放，绝不再拿歌名去搜一版出来 ——
+     「版本对不上就回候选」这套只留给 AI 报名字（没有 ID）那一条路。
+     以前的毛病：有 hash、只是 albumId 空，也会被拖去 kugouLookup 打分，打不过就回
+     「没有完全对得上的版本，请按候选定准歌名/歌手」—— 那是给 AI 看的话，却弹给了用户。 */
+  const direct = opts.direct === true;
 
-  if (!hash || !albumId) {
+  if ((!hash || !albumId) && !(direct && hash)) {
     const look = await kugouLookup(name, artist, str(s.mixSongId), str(hash));
     hit = look.hit;
     candidates = look.candidates || [];
@@ -515,7 +547,9 @@ export async function kugouUrl(cfg, s = {}, timeoutMs = 10000, opts = {}) {
   if (!hash) {
     return {
       ok: false,
-      error: candidates.length ? '没有完全对得上的版本，请按候选定准歌名/歌手' : '不知道这首歌的 hash（搜不到）',
+      error: direct
+        ? '这一版没有可播的酷狗 hash（放不了）'
+        : (candidates.length ? '没有完全对得上的版本，请按候选定准歌名/歌手' : '不知道这首歌的 hash（搜不到）'),
       pick,
       candidates: candidates.map((c) => ({
         name: c.name, artist: c.singer, duration: Number(c.duration) || 0,
@@ -763,7 +797,7 @@ export async function neteaseCandidates(name, artist, timeoutMs = 8000) {
         id: str(it.id), name: str(it.name), artist: candArtist,
         duration: Number(it.duration) / 1000,
         score: s.score, reasons: s.reasons,
-        exact: exactTitle(normTitleText(it.name), nm) && artistHit(candArtist, ar),
+        exact: softPair(it.name, candArtist, nm, ar),
       };
     }).sort((a, b) => b.score - a.score);
     return { ok: true, total: list.length, list };
@@ -772,12 +806,13 @@ export async function neteaseCandidates(name, artist, timeoutMs = 8000) {
   }
 }
 
-/** 只接受唯一一条「歌名完全一致 + 歌手对得上」；有多条就交给 AI。 */
+/** 0.3.0：底名 + 歌手对得上就认这一首；有多版时按 rankCandidate 取最优，不再要求唯一。 */
 export async function neteasePickByName(name, artist, timeoutMs = 8000) {
   const r = await neteaseCandidates(name, artist, timeoutMs);
   if (!r.ok) return null;
   const exact = r.list.filter((c) => c.exact);
-  return exact.length === 1 ? exact[0] : null;
+  if (!exact.length) return null;
+  return exact.slice().sort((a, b) => rankCandidate(b, name) - rankCandidate(a, name))[0];
 }
 
 /** 歌词条目的 id 是否已经是可用的网易云 songId；不是就按歌名搜一次。
@@ -789,8 +824,8 @@ export async function neteaseResolve(s = {}, timeoutMs = 8000) {
   const artist = str(s.artist);
   const r = await neteaseCandidates(name, artist, timeoutMs);
   const exact = (r.list || []).filter((c) => c.exact);
-  if (exact.length === 1) {
-    const hit = exact[0];
+  if (exact.length) {
+    const hit = exact.slice().sort((a, b) => rankCandidate(b, name) - rankCandidate(a, name))[0];
     return {
       ok: true, id: hit.id, name: hit.name, artist: hit.artist, via: 'search',
       duration: Number(hit.duration) || 0,

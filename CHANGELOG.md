@@ -1,5 +1,690 @@
 # Changelog
 
+## 4.0.0 — 2026-12-05
+
+### 搜索三栏：谁取到谁显示，取到就不再重画（用户口径 2026-12-05）
+
+用户原话：「这个做三端 谁取到谁显示 取到就显示 后面不再刷新」。
+
+- 「陪听记忆」全网搜索以前是一次 `netQuery` 等三家齐——最慢的网易要 1.7 秒，整页跟着一起等。现在三栏各发一次（`netQuery` 带 `src` 走 `searchOne`），谁先回来先填自己那一栏，另外两栏继续显示「正在搜…」；骨架一次建好，谁的货到了只往自己栏里填，页面不跳版。
+- 每栏填完就**定稿**：新增 `netHand` 记住这次搜索，`renderNet()` 认领之后整片网栏一个字节都不碰。以前 tick 每 20 秒一次 `render → renderNet` 会 `replaceChildren()` 重建三栏，行的封面 `<img>` 全丢、等 `flushCovers` 再挂回来——既是「图片出现又消失」，也会把翻页 `insertBefore` 追加的行和滚动位置一起冲掉。
+- 「音乐搜索」页同口径：`doSearch` 三家各发一次，谁回来只画自己那一栏（`applyCol` 单栏重画，不整页重建）。
+- 实测单发耗时（刘德华）：酷狗 282ms / QQ 684ms / 网易 1723ms（网易要跑一遍歌手判定再补一次歌手歌单，反而最慢）。现在先出酷狗那一栏，网易最后补上。
+
+### 软件简介换成新文案
+
+市场里显示的就是 `package.json` 的 `description`（`describe.json` 里没有简介这一项）。改成：
+
+> Coopanion 大肥鱼的音乐播放器：不用动鼠标键盘，说歌名就直接放歌，还能一次让她挑多首歌放给你听。支持网易云音乐、酷狗音乐与 QQ 音乐。MPV 模式下可以跨音源播放，某家放不了会自动换到另一家，并告诉你用的是哪个音源。客户端模式同样支持：除酷狗客户端要开它自己的窗口外，全程零窗口、不抢焦点。
+
+版本仍是 4.0.0——npm 上 `dist-tags.latest` 是 3.0.19，4.0.0 从未发布过，不用升号。
+
+### `_t_click_payload` 不再看真数据脸色
+
+`recommend.json` 跟着当前播放器变，播放器是酷狗时那批歌根本没有 `songmid / mediaMid`，这个测试硬取前 3 条去断言 QQ 的键，必然失败（全量里唯一的红）。改成只挑带 QQ 键的条目，一条都没有就退到内置样本（巷口 / 晴天），测试不再依赖推荐池现在装的是哪家的歌。
+
+### 全量回归不再跑客户端那一组（用户口径 2026-12-05）
+
+用户原话：「客户端那边现在一直都没有去研究它的代码东西，那个东西一直都是稳定的，如果以后发现问题再说」——全量只留 MPV 链路 + 网页版 + 纯逻辑。
+
+- `_t_all.mjs` 加 `CLIENT` 名单（15 个），默认跳过并在结尾报「跳过 N 个客户端组」：`_t_addplay` / `_t_fast` / `_t_smoke`（网易云客户端 CDP 与状态读取）、`_t_kugou_vip~vip4`（酷狗浏览器/会员凭据）、`_t_qq` / `_t_qq_wait` / `_t_qq_client` / `_t_qq_client_fix` / `_t_qq_playlist` / `_t_qq_sign3~5`（QQ 登录窗口、客户端放歌、页面签名）。
+- 文件一个不删，只是默认不跑；`node _t_all.mjs --with-client` 可以连客户端组一起跑，`--list` 只列清单（含跳过项）。
+- 带过滤词（如 `node _t_all.mjs kugou`）按点名跑，不再套客户端过滤。
+- 现在默认 **115 个文件**（130 − 15），点名验证：`node _t_all.mjs webport` 只跑 1 个，✔ 通过。
+
+### 网页接口端口：改 `webPort` 立即生效、被占后能自己恢复
+
+`src/webapi.js` 以前只在第一次 `start()` 时读一次 `cfg.webPort`，之后 `if (srv && srv.listening) return` 直接挡掉 —— 配置里换了端口等于没改，非得重启宿主；而且 `boundPort` 在 listen 之前就赋值，被占时报出去的端口是错的。
+
+- 拆成 `ensureServer()`：目标端口与当前绑的一致就什么都不做；不一致先关旧再起新（`noteCfg` 每次递配置都会走一遍，所以改端口下一次面板调用就搬过去，不用重启宿主）。
+- listen 成功（`listening` 事件）才写 `boundPort`；`pendingPort` 挡住同一端口被重复 `createServer`；`srv !== s` 的旧回调一律丢弃。
+- 端口被占：清干净 `srv / boundPort / pendingPort`，不把宿主搞挂；占用解除后再递一次配置就自己起来了。
+- 换端口时顺手 `closeAllConnections()`，旧端口立刻放开，不留悬挂连接。
+- 新增 `_t_webport.mjs`：起 58199 → 重复 start 不重复起 → 改配置搬 58200（旧端口 fail）→ 58198 被占时不崩 → 占用解除后自动恢复，**全过**，退出码 0。
+- 宿主 14:45:48 重启，`webapi.js` mtime 14:44:49 早于启动；`/api/ping` 回 `port:58123` 正常。
+
+顺带确认：QQ 搜索在生产代码里已无老接口残留，`src/qqpanel.js:36` 只有 `search_for_qq_cp`（`client_search_cp` 仅存于一行注释 History）；榜单/歌词/单曲详情/评论各走自己的接口。
+
+### 封面三端同时查：限速按家独立（用户第二轮口径）
+
+用户口径（2026-12-05）：「三端其实查询的时候可以同时查询的，只要限制每端单独限制就可以了；查询的时候可以三端同时查询。」
+
+- 第一版是**一条全局时间线**（`netGate` 单变量 `gateAt`，所有外网请求 600ms 一步）：酷狗搜索排队时，QQ 那张也得干等，三家互相堵。
+- 改成**按通道各一条时间线**（`gateAt` 换成 Map：netease / kugou / qq / other，各 600ms 一步）：
+  - `coverDataUrl` 按地址域名认通道（music.126.net / kugou / y.qq），下载图也各走各的；
+  - `coverBatch` 先把地址按通道分组，各组并行下，组内仍 600ms 一张；
+  - `coverLookupTracks` 把待搜条目按 source 分三组，三组**并行**，组内串行 600ms 一首；「连着 3 首拿不到就停 4 秒」的退避也变成每家自己的。
+  - 此刻页的 priority 插队只顺延**那一条通道**。
+- 实测（宿主 14:24:31 重启，covers.js mtime 14:24:16）：
+  - 闸：三条不同域名地址 289ms / 同一条域名三条 1537ms → 三家是同时放行的。
+  - 三源并行补图（句号/说散就散/模特）185ms 全部拿到；三条单跑合计 50ms、最慢 17ms。
+  - 网页版三栏（网易云 159/589、酷狗 60/480、QQ 119/45474）同屏出图正常。
+
+### 全天改动检查后修（2026-12-05 14:0x，按检查报告的 1→2→3→4 顺序）
+
+用户要求：「把今天改动的代码整体梳理一遍，看看有没有错误和改动后遗留的痕迹」，检查出问题后一次性全修。
+
+**① 补查会误报（真错误，已污染了日志）**
+- 原实现：点歌后 1.8 秒看一次就下结论。点歌返 ok 只代表命令被收下，那时 MPV 往往还在放上一首（预加载/排队/被接力顶掉），于是「点《巷口》→ 看到《珊瑚海》」被记成 id-mismatch。`data/identity-errors.jsonl` 里 6 条全是这么来的（13:38–13:59）。
+- 改成轮询（src/playerctl.js `verifyAfterPlay`）：等 1.5 秒，之后每 0.6 秒看一次，最多 9 秒；看到目标 ID（拿不到 ID 时才按歌名）才开始核对；一直没看到只写一条 `play.verify`（reason=not-reached，带 saw/sawId/waitedMs），**不写 identity-errors、不动曲库账本**。
+- 实测：点《蜉蝣志》(酷狗) → 0.3 秒后手动跳到队列第 0 首《珊瑚海》 → 9 秒后 identity-errors 0→0，events.jsonl 记 `{"type":"play.verify","reason":"not-reached","want":"蜉蝣志","saw":"珊瑚海","waitedMs":9458}`（旧版本这里必写一条误报）。
+- `verifyPlayed` 立即核对的语义保留（测试与手工排查仍在用）；`schedulePlayVerify` 改挂 `verifyAfterPlay`。
+
+**② 试听片段污染曲库/账本**
+- listening.js 写库前剥「（试听 60 秒）」后缀、且不把 60 秒当真实时长（保留原时长）；playerplay.js 记账用干净歌名；playspec.js 新增 `stripPreviewTitle` / `isPreviewTitle`。
+- 补查里 `durBad` 对 `preview` 片段跳过（60 秒 vs 全曲不算「时长不符」）。
+- 存量清洗：trackdb.json 里 4 条 `xxx（试听 60 秒）` 已剥后缀、durationMs 60000→0（备份 trackdb.json.bak-previewfix-20261205）；identity-errors.jsonl 6 条测试期误报整体归档为 `.bak-20261205`。
+
+**③ 清掉改了没删的遗留**
+- src/world.js：删 `_probeGlobals()` 临时探针（0.17.56 留的，注释自己写着「便于确认后删掉」，每次启动还在往 data/log 写 globe-probe.json/.jsonl）及其无用的 fs 导入。
+- src/webapi.js：头注释从「网页挂在 doubao.link 上（公网）」改成本机口径；CORS 从 `Access-Control-Allow-Origin: *` + 无条件 Private-Network 收紧成**只回本机 origin**（127.0.0.1 / localhost / [::1]），外部网站拿不到 CORS 头；端口被占后 `srv` 正确置空，下次还能重试（以前占一次就永远起不来）。
+- webui/panel.js：删「实际在出声 · X」死代码（后端 playerActual 恒为 []，今天加了第二条真音源标签后彻底没用），`lastActual` 一并去掉。
+
+**④ 小瑕疵**
+- webui/panel.js 歌手卡 `coverBox('npr-acv', a.name, a.cover, a.name)` → 第 4 参（artist）改传空串（原来补图键「歌手名|歌手名」永远对不上）。
+- webui/panel.css：`.np-ctl-src2` 与 `.npr-psrc2` 公共部分合成一组选择器，尺寸各自保留（此刻页胶囊 / 播放条 3px 方块），外观不变。
+- 仓库根一次性脚本 181 个（`_probe_*.mjs` 等）移到 `D:\Dev\_archive\netease-play-cleanup-20261205\`（仓库内不再堆）；删 `data/trackdb.json.bak.verify`、`data/log/globe-probe.*`。
+
+验证：全量 126/128 通过；`_t_qq_quality` / `_t_qq_tiers` 失败原因是 QQ `c.y.qq.com/soso/fcgi-bin/client_search_cp` 现在回 500（手工 curl 同样 500），与改动无关。宿主 14:18:09 重启，8 个改动文件 mtime 14:09–14:11 均早于启动；web.html 重建 387.6 KB；网页版截图确认播放条「MPV · QQ 音乐 / MPV · 酷狗」两条标签与搜索三栏正常。
+
+**补（2026-12-05 14:5x）：这两个测试改到生产同款接口，不再打老接口**
+- 用户换 IP 后复测：老接口 `client_search_cp` 仍 500 / 5.1s / 空 body（换 IP 无关，是接口整条作废）；新接口 `search_for_qq_cp` 两次都是 200 / 237~291ms / 8.4 KB。
+- `_t_qq_quality.mjs`、`_t_qq_tiers.mjs` 的 URL 由 `client_search_cp` 改成 `search_for_qq_cp`，并适配扁结构：`songmid / songname / interval` + 顶层 `size128 / size320 / sizeflac / sizeape / sizeogg`，免费判定从 `pay.pay_play` 改 `pay.payplay`；新接口不返 `media_mid`，按生产口径拿 `songmid` 顶。
+- 两个脚本分别单跑通过（tiers 打出 6 首免费歌 × 16 档表，quality 巷口/晴天 10 档全 ✔，mpv 实播退出码 0）。老接口代码里已无引用，只剩 CHANGELOG 的历史记录。
+- 顺手修 `_t_qq_quality.mjs` 里 mpv 那两行 `Duration=?`：mpv 0.42 起日志不再打 `Duration: 00:03:51`（实测 166 行无一处），改成从进度行 `A: 00:00:01 / 00:05:20` 取右边总时长（旧写法兜底），音轨行也从 `Audio: ...` 换成 `● Audio ... (mp3 2ch 44100 Hz 128 kbps)` 的读法。另加两条断言：整首应 > 60s、试听段应 ≈ 60s。复跑：巷口 `Duration=00:03:51`(231s)、晴天试听 `00:01:00`(60s)，两条 ✔，退出码 0。
+
+
+### 缺封面：哪家的歌就去哪家取图，不跨家兜底
+
+用户口径（2026-12-05）：「这个 3 处修改，哪家的歌曲就优先去哪家取；磁盘里已有的（三家谁有都行）直接用；当前是哪家的歌没图就去那家取，别去其他地方兜底。」
+
+起因：正在放的《巷口》/梓渝（QQ，songmid 004N1WI313yVZh）没图。
+- QQ 取榜缓存（data/chart-qq.json）的歌曲项里没有 albumMid/cover，入队就是空；
+- ctlState 只按本地索引 data/covers.json 补地址，索引里没有「巷口|梓渝」；
+- 此刻页兜底调 coverLookupTracks，而它**只搜网易云**，网易云搜「巷口 梓渝」只回 1 条《清风》，对不上 → 永远空。
+- 其实 QQ 有图：https://y.qq.com/music/photo_new/T002R300x300M000002NxiF00T5YRT.jpg（HEAD 200 / image/jpeg / 49325 字节），插件取图通道也能转 dataURL（65791 字符）。
+
+改法（4 处）：
+- src/covers.js：新增 COVER_SEARCH（netease / kugou / qq 三家搜索各一个取封面的函数，QQ 按 albumMid 拼 T002R300x300M000、酷狗用搜索结果自带 cover）。
+  coverLookupTracks 的条目带 source（或 client）时**只搜那一家**；不带 source 的老调用仍走网易云。
+  cachedCover 命中（索引/磁盘上已有的图，不管当初哪家）直接返回，不联网。
+- src/panel.js playTrack：coverLater 把 forceBackend / 三源 source 归一成音源传给 coverLookupTracks（卡名 reco/wx 不算音源）。
+- src/panel.js now 快照：新增顶层 trackSource（取 playerCtl.trackSource），此刻页补图用它。
+- webui/panel.js：coverBox 加第 6 参 src（写 data-cs）；needKeys 带上 source；记忆页列表行（item.source||client）、搜索三栏（栏名 k）、队列行（x.source）、播放条（trackSource||source）都传；此刻页 npCovOf 带 st.trackSource。
+
+实测（2026-12-05 13:53 起，宿主 13:52:55 重启，src 三份 mtime 13:51:29 / 13:51:57 / 13:52:39 均早于启动）：
+- 指定 netease 查「巷口 梓渝」→ 空（360ms，证明不跨家）。
+- 指定 qq → `巷口|梓渝` len=65791（305ms）。
+- 指定 kugou 查「小幸运 (Live)/白静晨」→ len=29063（322ms）。
+- 指定 kugou 查「不该 (with aMEI)/周杰伦 张惠妹」→ len=43043（385ms）。
+- covers.json 由 334 条涨到 337 条，新增 巷口|梓渝（QQ 地址）、小幸运 (Live)|白静晨（酷狗地址）、不该…（酷狗地址）。
+- ctlState 队列里三条《巷口》与《小幸运 (Live)》已带地址；此刻页头部封面正常出图（截图 陪听记忆-巷口封面补上.png）。
+
+### 此刻页头部同步：也挂两条音源标签
+
+用户口径（2026-12-05）：「这个很好，然后此刻页同步修改。」
+
+- webui/panel.js：此刻页头部 `ctlSrc`（播放器档位，灰底）之后新增 `ctlSrc2`，
+  读 `ctlState.trackSource` 画**实际音源**（`MPV · 酷狗` / `MPV · 网易云` / `MPV · QQ 音乐`），
+  取不到就 hidden，绝不用档位冒充。`ctl.append` 顺序改为 ctlSrc、ctlSrc2、ctlVia、…
+- webui/panel.css：新增 `.np-ctl-src2`（白底描边）与 `.ne / .kg / .qq` 三色边字，`[hidden]` 不占位。
+- 此刻页卡片点歌（`playOne`）**不动**：推荐/天气池本来就是按「播放器」档位取榜取的歌，
+  item 不带音源字段，按档位放就是它自己的源；带 `forceBackend` 反而会引入不一致。
+
+实测（2026-12-05 13:44，宿主 13:43:23 重启，panel.js mtime 13:42:39 < StartTime）：
+- 面板窗口截屏，头部依次为 `MPV · QQ 音乐`（灰底，档位）→ `MPV · 酷狗`（白底蓝边，实际音源）→ `识别 · MPV 命名管道…`；
+  当时放着《珊瑚海》周杰伦/Lara梁心颐，档位是 QQ、实际在酷狗出声，两条正好不同，证明第二条真读了 trackSource。
+- 同刻 `/api/invoke ctlState`：label=`MPV · QQ 音乐`、backend=`mpv-qq`、trackSource=`qq`。
+- 截图：`陪听记忆-此刻页两条音源.png`、放大件 `陪听记忆-此刻页标签放大.png`。
+
+### 记忆页三栏点歌：点哪栏用哪家的源 + 播放条两条音源
+
+用户口径（2026-12-05）：「搜索到歌以后，我点网易云的，它返回酷狗没有。页面的点击应该就是按实际音源直接播放。」
+真因：记忆页搜索三栏 netRowOf 的点击只调了 play(item)，没把栏名带下去 ——
+play() 拿不到音源时，后端就用「播放器」卡里选的档位（当时的 MPV·酷狗）去放，
+拿网易云的数字 id 到酷狗找，于是弹「酷狗没有这个源」。独立「音乐搜索」页一直是带的，所以只有记忆页中招。
+
+- webui/panel.js netRowOf：点击改成 play(item, k)。
+- webui/panel.js play(item, srcWant)：srcWant 是 netease/kugou/qq 时额外带 forceBackend: mpv-<source>（后端只认 forceBackend，单传 source 只是记来源）。
+- 播放条：pSub 里新增第二颗标签 .npr-psrc2 —— 第一条仍是播放器档位（ctlState.label），
+  第二条是**实际音源**（ctlState.trackSource），例如「MPV · 酷狗」+「MPV · 网易云」；
+  取不到 trackSource 就藏起来，绝不用档位冒充。panel.css 加 .npr-psrc2（白底描边，按源上色）。
+
+实测：
+- 网页版点网易云栏第 2 行 → play 请求体 {"title":"蜉蝣志 (烟嗓版)","id":"3455006829","direct":true,"source":"netease","forceBackend":"mpv-netease"}。
+- 同参数单点：182ms 成功，backend=mpv-netease，MPV 报 298.026 秒（4:58）。
+- 播放条两条标签实测 ["MPV · 酷狗","MPV · 网易云"]，截图见 陪听记忆-两条音源标签.png。
+- 宿主 13:38:59 重启，panel.js mtime 13:37:38、web.html 13:37:43，均早于启动。
+
+
+### 播放后补查一次（防数据库污染）
+
+用户口径（2026-12-05）：「歌曲播放之后要补查一次，如果放的不对，要重新核对一次歌名，这是防止数据库的污染。」
+原先只有 0.2.33 的 mpvIdentity()（读播放条时核对，3 秒一跳、被动）；点歌那一刻没人管：
+inish() 里 
+ecordPick 是按「请求的那条」写的账本，实际放出来的是不是同一首，只有放起来才知道。
+
+- src/playerctl.js 新增 schedulePlayVerify() / erifyPlayed()：点歌成功 1.8 秒后补查一次。
+  取「实际在放什么」走 mpvio.status() 的**原始标签**（不能读 ctlState：那条标题会被曲库错名反盖，一盖就看不出库错了）；
+  MPV 之外的后端退到 ctlState（SMTC 给的就是标签原文）。
+- 核对口径完全沿用 0.2.33：先按 ID/hash/songmid 查曲库，没有才 nsureTrack 查官方（查到写回）；
+  再对歌手 → 时长（按秒取整，±1 秒）→ 最后回判歌名。
+- 三条出口：
+  1. 全对 → match，什么都不动；
+  2. **歌名不对、歌手和时长都对** → 认定「库里这条 ID 的歌名记错了」→ putTrack 按实际播放的标题纠正曲库 +
+     ixPick 纠正点歌账本（只改名、不加次数、不新建条目）；
+  3. 歌手或时长也对不上 → 保留当前标题，只写 data/identity-errors.jsonl（phase:"verify"）。
+- ID 对不上（点歌说放成了、实际放的是另一首）→ 只记 phase:"verify" + mismatch:["id"]（带 wantId/wantHash 便于对账），
+  曲库和账本都不碰。连点两首时用 erifyToken 只核对最后一次，避免把后点的那首记成放错了。
+- src/playerplay.js inish()：direct 且成功时挂一次补查，不 await、不阻塞播放。
+- src/fastplay.js 新增 ixPick()；py/record_pick.py 新增 mode:"fix"（按候选 id 找已有键，改 name/artist，次数不动；
+  找不到键只写 data/log/external.log 退出，绝不新建）。
+
+实测（本机真数据，《蜉蝣志》/冀文刚，kugou hash B99A4444…，203 秒）：
+
+- A 正常：{"ok":true,"why":"match"}，曲库不动。
+- B ID 对不上（want 775667336）：{"ok":false,"why":"id-mismatch"}，identity-errors 新增一条 mismatch:["id"]。
+- C 库名被改成「污染测试错名」：{"ok":true,"why":"fixed","from":"污染测试错名","to":"蜉蝣志"}，
+  曲库回到「蜉蝣志 / 冀文刚 / 203000ms」，xternal.log 记 ix-applied（键 mpv-kugou:809462833）。
+- 宿主端接线：点歌后 0.3 秒手动切到《珊瑚海》，1.8 秒那次核对写出
+  phase:"verify"、mismatch:["id"]、mpvTitle:"珊瑚海"、wantId:"809462833"。
+
+
+**「听歌排名」整页重做成「陪听记忆」—— 照 QQ 音乐 PC 21.x 那套骨架**
+
+用户口径：这一页要像 QQ 音乐，不要表格；页签名字叫「陪听记忆」，旁边给个按钮能打开网页版。
+样式先在 doubao-html 上逐轮验收（app_17kbfvz3v9h），验收完搬进插件真代码，这次是大版本。
+
+界面（`webui/panel.js` 新 `mount`，旧表格版留作 `mountLegacy` 对照）：
+
+1. 左栏浅灰 `#F7F8FA`：顶部 2×2 四格统计（总点歌 / 总听歌 / 歌手 / 累计时长）；
+   三项导航「点击 / 最近播放 / 本地和下载」；下面「按音源」三组（网易云 / 酷狗 / QQ），
+   每项右侧带条数；选中态是浅灰胶囊 + 深色字，**不是绿色**。
+2. 右栏纯白：54px 通栏十行（内部滚动）、**隔行浅灰斑马纹、不画分隔线**；
+   封面 38px 圆角 3px 首字色块（暂无图片，走 base64 的方案另行评估）；
+   歌名 13px + 歌手 11.5px 另起一行；数字右对齐 `tabular-nums`。
+3. 右上角两个互斥图标：三横线＝歌曲视图，人形＝歌手视图。歌手视图左 214px 歌手卡列
+   （圆色块 + 名字 + N 首 · M 次），右侧该歌手歌曲（行内听次数、时长），点行即播。
+4. 搜索「本地 / 全网」二选一：本地实时过滤当前列表（计数变 `6 / 300 首`）；
+   全网回车触发，走三源并行 `searchAll`，结果逐条带音源标签和「点播」小胶囊。
+5. 底部播放条（仿 QQ，64px）：封面色块 + 歌名歌手 / 上一首 · 绿色圆形播放键 · 下一首 /
+   3px 进度条（hover 浮白心绿点，点哪跳哪）/ 两端时间码 / 下载当前曲、打开下载文件夹。
+   数据全走 `ctlState`，动作走 `ctl`（toggle/prev/next/mode/seek），轮询 3 秒一次，
+   只在面板可见时拉。
+
+后端（`src/panel.js`）：
+
+- rank 分支新增四个方法：`ctl`（`ctlDo` + 顺带回 `ctlState`）、`ctlState`、`local`、`netQuery`
+  （带 `src` 走 `searchOne`，否则 `searchAll`）。
+- 新增 `rankLocalFiles(cfg)`：扫 `dlDirOf(cfg)`（默认 `D:\陪听MP3`），只要
+  mp3/flac/m4a/wav/ogg/ape，按 `歌手 - 歌名` 拆名，回 `{ok, dir, count, list:[{title, artist, ext, mb, at, file}]}`，
+  按修改时间倒序；读不到目录就回 `ok:false` 并带错误，前端原样显示。
+- `import` 补 `dlDirOf`。
+
+页签（`src/world.js`）：`rank` 的标题由「听歌排名」改为「陪听记忆 / Listening memory」，
+并新增 `links: [{ label: '打开记忆网页', href: 'https://vcnmumg226kv.doubao.link/app/app_17kbfvz3v9h' }]`，
+由宿主的 `pagetitle-actions` 渲染成页面标题行右侧按钮。
+
+样式表：`webui/panel.css` 末尾新增 `.npr-*` 独立命名空间（约 320 行），不动任何旧的 `.np-*` 规则。
+
+实测返工（2026-12-05 下午第一轮）：
+
+- 点本地歌会重启宿主 —— 根因是本地行 `onClick` 调 `dlOpen`（`spawn('explorer.exe')`）。
+  **「打开下载文件夹」整块功能删掉**（按钮、方法调用、`dlOpen` 引用全清），
+  播放条右侧那个位置换成「播放队列」入口。
+- 本地歌点了没声 —— 补 `rankPlayLocal(cfg,a)`：校验文件 → `playerNeeds(cfg).backend`
+  必须是 `mpv`（不是就明说去「模型」页切，不偷偷起第二个播放器）→ `mpvPlayUrl(...)`，
+  `listMode:'keep'`（选本地歌不清播放列表）。
+- 点行没反馈 —— 行 `cursor:pointer`、`:active` 变色、点击后 `.tap` 闪 320ms 浅绿、hover 序号变播放三角。
+- 本地列改「时长 / 格式」，时长借 `trackDurOf(source, title, artist)`，借不到留空。
+- 播放队列抽屉：标题「播放队列 / 共 N 首歌曲」+ 白卡列表，点行 jump、行尾移除，
+  顶部垃圾桶按用户要求删掉。
+- 搜索「本地 / 全网」分段控件字号偏大（用户截图）：`.npr-seg button` 提到 10.5px / 18px 高，
+  选择器带 `button` 压住 `.npr button { font: inherit }` 的继承。
+- **全网搜索恒空**：`renderNet` 只在 `r.netease/r.kugou/r.qq` 上找，而后端 `searchAll` 的形状是
+  `{ok,kw,mode,cols:{netease:{ok,list,error},...}}` → 永远取不到。改为先取 `r.cols` 再退回本体，
+  条目时长用 `x.duration`（秒）；三家全空时把各自 `error` 拼进空状态文案。
+- 本地行把格式拼进了 artist 传参（队列里出现 `泡沫 - G.E.M.邓紫棋 · MP3[local]`）：
+  拆成 `artist` 与 `showArtist`，只显示用后者。
+- 点「平凡之路」显示播放失败：流水里三次 `play.backend` 都是 `backend:"mpv-qq", ok:true`，
+  但 MPV 队列里三条平凡之路都没成当前曲（`playlistPos:-1`，实际停在「碎碎念」）——
+  命令被收下、mpv 解不开这条直链（VIP / 版权受限的典型表现）。前端补一道 1.6 秒回看：
+  播放条上的歌名对不上就直说「这首没放成」，不再让人猜。
+  **后续实测推翻了「VIP/版权」这个判断**：`_probe_qq.mjs` 取到 320k 直链
+  （`aqqmusic.tc.qq.com/M800002gKWXE1w1uv4.mp3`，206 / audio-mpeg / 12 042 645 字节 / ID3 头正常），
+  `_probe_qqplay.mjs` 直投 MPV 立刻播起来（playing=true，timePos 2.4s，dur 301）。QQ 账号侧
+  `qqUin=104105`、`qm_keyst` 95 字、`qq-vip.json` 到 2027-01-03 未过期。**链路本身没问题**。
+- 真凶在 `src/mpvio.js` 的 `playUrl`（keep 分支）：`playlist-play-index` 是「发了就不看回执」，
+  上一首还在预加载时这条命令会被吞掉 —— 条目进了队列、MPV 还在放上一首，
+  函数照样回 `ok:true`。这就是「点了平凡之路、界面上说在放、耳朵里还是碎碎念」。
+  改成看回执、失败重试一次、两次都不成回 `{ok:false, reason:'no-switch'}` 并明说
+  「这条已经进队列，可以在播放队列里手动点」，不再假装成功。
+- 另一个状态坑：MPV 是常驻进程，宿主重启多次它不退出，`mpv-list.json` 落盘的旧队列
+  又被 `ensureRunning` 恢复回来，跨重启容易错位（`playlistPos:-1`）。本轮清过一次
+  残留队列（`data/mpv-list.json`、`mpv-now.json`），任务 #69「冷启动下标对齐」仍待做。
+- 全网搜索结果改成**按音源分组竖排**（照「音乐搜索」页的样子）：一家一块，
+  块头「网易云音乐 · N 首 / 酷狗音乐 · N 首 / QQ 音乐 · N 首」，空的块直接写没搜到和原因；
+  行内不再挂来源小标签，序号改成通排。
+- 搜索框右侧加 `×` 一键清除：有字才出现，点了清关键词、清全网结果、回到初始提示。
+- **QQ 点歌放不出的根因（本轮锤死）**：`trackdb` 里 64 条 QQ 记录的 `mediaMid` 被写成了 `songmid`
+  （`playspec.js` 老兜底 `if (!o.mediaMid && o.songmid) o.mediaMid = o.songmid`）。
+  QQ 拼 filename 用的是 `M800 + mediaMid`，拿 songmid 顶上，服务端照样回 purl、照样标 320k，
+  但真去取是 **HTTP 404**（响应体 `{"error":...}`），mpv 放不出、界面还报「正在放」。
+  实测同一首《平凡之路》：`mediaMid=000T1Ws32MWrUj`（=songmid）→ 404；
+  `mediaMid=002gKWXE1w1uv4` → 206 / 12 042 645 字节。
+  修三处：① `playspec.js` 删掉那条兜底；② `playerplay.js` 的 mpv-qq 分支与 `resolveQueueUrl`
+  发现 mediaMid 为空或等于 songmid 时，按 songmid 现搜一次拿真 media_mid；
+  ③ 清洗 `data/trackdb.json` 里 64 条脏值（备份 `trackdb.json.bak-2026-12-05`）。
+  验证：mediaMid 置空后 `resolveQueueUrl` 自动补成 002gKWXE1w1uv4，HTTP 206 / 12MB。
+- **点歌记账漏记 QQ/酷狗（用户现场：蜉蝣志听了二十遍，一条都没进账本）**：
+  `py/record_pick.py` 里 `key = "%s:%s" % (client, sid) if (client and sid.isdigit()) else ""`
+  —— 只收纯数字 id。QQ 的 songmid（`000mvdhJ0oXejQ`）、酷狗 hash 都不是纯数字，
+  于是每天的点歌全走 `no-numeric-id` 丢掉（`data/log/external.log` 里一堆）。
+  改成有 sid 就记，键仍是 `client:sid`（`mpv-qq:000mvdhJ0oXejQ`），
+  前端 `srcsOf` 本来就认 `includes('qq')/includes('kugou')`，音源标签与三栏计数自动跟上。
+  验证：手动喂一条 → 账本新增 `mpv-qq:000mvdhJ0oXejQ count=1`。
+  注：历史那二十次没有流水可回补，只从现在开始记。
+- **全网搜索结果改成三栏卡片**（照「音乐搜索」页那套，用户口径「一眼看到同一首歌在不同平台的信息，
+  用颜色区分平台」）：一栏一家，栏头色条 + 名字 + 条数（网易云红 `#c62f2f` / 酷狗蓝 `#2ca2f0` /
+  QQ 绿 `#31c27c`），40px 紧凑行（28px 色块封面 + 歌名/歌手两行 + 时长），点行即用那一栏的源自播；
+  栏内自己滚动（上限 468px），窄窗口（<662px）自动落成一栏一栏竖排。
+- **搜索历史**：本地 / 全网各存 10 条（`localStorage` 的 `npr-hist-local` / `npr-hist-net`，
+  去重、最新在前），回车才记（不会把半截词记进去）；点历史 chip 直接复搜那一栏。
+  没历史时整行不占位，切换「本地/全网」时跟着换标签（本地最近 / 全网最近）。
+- 三栏各栏内部滚动（栏高拉齐、栏头常驻），外层列表在「全网」下不再自己滚、也不再冒页面级滚动条；
+  因为能往下滚，单次搜索量从每家 20 条放宽到 **60 条**（`searchpanel.js` `PAGE`，
+  三家 `pagesize` 夹取上限 20 → 60，实测网易云/酷狗/QQ 都能一次给 50 条，最慢 413ms）。
+- **真封面接上了**（收尾第二步）：搜索三家都带 `cover`（网易云走 `song/detail` 批量补 picUrl、
+  酷狗把 `Image` 的 `{size}` 换 240、QQ 用 `albummid` 拼 `T002R300x300M000*.jpg`）；
+  图落 `下载目录/封面`，文件名 = URL 的 sha1 前 16 位，**同一张专辑图只存一份**（不是每首歌一份）；
+  面板拿 data URL 显示，内存 LRU 400 张，取不到就退回首字色块。
+  点歌时把 `歌名|歌手 → 封面地址` 记进 `data/covers.json`，以后播放条 / 队列 / 历史列表都按这条回查，
+  不用每次再搜。实测：网易云 7/7、酷狗 59/59、QQ 60/60 都有图，9 张落地 413KB。
+- 点歌**当场就把封面刷到播放条**（不再等 1.6 秒的核对），后端同时把这张图预下到 `封面` 目录，
+  所以先显示的是本地文件、命中就秒出；本地没有才联网取。实测：无文件 → 127ms 下载落盘，
+  新进程读盘 3ms。
+- **库里老歌也有图了**：列表 / 歌手卡 / 队列 / 播放条上那些没有封面地址的行，按「歌名+歌手」
+  让后端现搜一次（网易云搜 5 条，歌名对得上才认），认下来写进 `data/covers.json` 并把图落到
+  `封面` 目录，第二次打开直接命中磁盘。网易云原图常 700KB~4MB（超上限会被丢），统一加
+  `?param=360y360` 取缩略图。实测用户截图里那 9 首都出图（828ms），瞎编的歌名正常放弃。
+- 按用户口径调了两头：**磁盘随便占、内存卡死**。
+  磁盘：网易云统一取 `?param=500y500`（实测平均 30KB/张，1 万首约 290MB，算上专辑复用更低），
+  上限放宽到 1.5MB 不再丢图；内存：后端缓存从「400 张」改成「64MB 字节上限」，
+  前端 url 缓存和 歌名缓存各封顶 240 条，超了丢最早的并清掉 tried 标记
+  （再滚回来重新问一次后端，命中磁盘，不会重复联网）。
+- **列表改成分批渲染**（用户口径：一屏全画太慢）：先出 30 行，滚到距底 300px 再续 30，
+  行尾有「已显示 x / y 首 · 继续往下滚加载」；换导航 / 换视图 / 改搜索词回到第一批，
+  切歌重绘时保留滚动位置不跳回顶部。
+- 封面取图只做**视野附近**的格子（上下各留 600px）；滚出两屏的行把 `img` 摘掉
+  （首字占位还在、地址和数据都留着），滚回来再挂回去 —— 几千首也不会把图全压在内存里。
+- 列表改成分批渲染（用户口径：一屏全画太慢）：先出 30 行，滚到距底 300px 再续 30，
+  行尾标「已显示 x / y 首 · 继续往下滚加载」；换导航 / 换视图 / 改搜索词回到第一批，
+  切歌重绘保留滚动位置不跳回顶部。**队列抽屉同样分批**（打开时若当前首在 30 之后会一次放到位）。
+- 封面只在**视野附近**取图（上下各留 600px）；滚出两屏的行把 img 摘掉（首字占位、地址、
+  数据都留着），滚回来再挂 —— 几千首也不会把图全压在内存里。
+- **修「列表 113 行以后没图」**：根因是网易云 `api/song/detail` 开始回 `code 405 / songs: []`
+  （前几十次还能通，之后一律 405），搜索页和按歌名补图都断在这。改走
+  `api/v3/song/detail?c=[{id,v:0}]`（字段 `al.picUrl`），老接口降为兜底。
+  实测第 124~140 行那批 15 首从 0/15 变成 **15/15**，1085ms。
+  同时把后端单批上限从 24 提到 30，跟前端一批 30 首对齐（之前每批会漏 6 首且被标记成「问过了」）。
+- **封面取图降速**（用户判断：太快触发对方拒绝）：搜索并发 5→2、每首之间歇 160ms，
+  图片下载并发 6→3、每张歇 80ms；连续 3 首拿不到就停 4 秒再继续。
+  前端每批从 30 首降到 15 首、批与批之间隔 400ms。
+  失败记录从「本进程永久黑名单」改成 5 分钟时效 —— 之前一次抖动那张图就永远没有。
+  实测：15 首一批约 3.7~4 秒，14/15、15/15 成功。
+- 取图节奏按用户口径改成**单取、1 秒一次**（不急）：搜索严格串行、每首之间歇 1000ms；
+  图片本身走 CDN，串行 2 并发、每张歇 250ms（不跟搜索抢同一把限额）。
+  实测 6 首无索引的曲目 8.3 秒补完，6/6 成功。
+- 取图间隔 1000ms → **600ms**（用户口径）；曲目索引查询加了「同名兜底」（歌手写法差一个字也能命中）。
+- **点歌当场出图**：`playTrack` 分两种——
+  `coverMode:'sync'`（陪听记忆页用户主动点）：播放先发出去，再把封面找好随返回带回，
+  前端直接画到播放条，不等那一屏慢慢补；
+  `'async'`（此刻页推荐 / 接力 / 工具点歌）：后台补图，不拖慢播放，补完下一 tick 就有。
+  这样从「此刻」页推荐过去的歌，陪听记忆里也有图。
+- 修 `nearView`：播放条不在列表容器里，之前会被「视野过滤」误判成远处而不取图。
+- **本地有图立即显示**（用户口径）：`rankSnapshot` 每行多带 `coverLocal`（后端 stat 磁盘判断，
+  判断结果带 memo），前端把封面请求拆两路——本地已有的走新方法 `coverLocal`（只读磁盘、不联网、
+  不限速、一批 48 张并行，实测 40 张 **11ms**），本地没有的才走原联网小批；重画列表时内存命中的当场画上。
+  前端要求不再「有图的也要等 2 秒」。
+- **取图全局限速**（用户口径：「QQ 酷狗一起限速」）：`covers.js` 加 `netGate` ——
+  补图链上所有外网请求（网易云搜索 + 网易云/QQ/酷狗的图片下载）共用一条 **600ms** 时间线，
+  不分域名。之前只限了网易云搜索，图片还并发 2、250ms 打 y.qq.com，等于把 QQ 也刷了。
+  实测 3 个跨域名请求 1840ms（第 1 个立即、之后每 600ms 一个），确认是同一条队列。
+  前端「按歌名现搜」每批 15 → 6 首，免得一次排 9 秒才回来。
+  **读磁盘的 coverLocal 不过闸**，本地有的图依旧立即显示。
+- **此刻页头部加封面**（用户口径：「此刻页面的播放条换成现在这个显示图片的」）：
+  结构改成 `header > .np-hero`（左 52px 圆角封面 + 右「谁在陪听 / 《歌名》歌手」），
+  下面还是原来的控制条。`nowSnapshot` 多返回 `cover` / `coverLocal`（同陪听记忆那套，
+  取自 data/covers.json + 磁盘判断）；前端本地有走 `coverLocal` 直接读盘，没有才联网补，
+  一首只取一次，没在放时清空回占位。
+- **修「此刻页图片不显示」**（真凶）：`cover` / `coverLocal` 两个方法原来只写在 rank 分支里，
+  此刻页调 `cover` 会落到「now 没有这个方法」，图永远不显示。现在提到所有 panel 分支**之前**统一处理。
+- 此刻页取图**优先级最高**：请求带 `priority:true`，`netGate` 支持插队（立刻发、后面排队顺延），
+  不再排在陪听记忆那屏批量补图后面；实测本地命中 **3ms** 返回 48KB。
+- 此刻页封面不看 `playing` —— 只要快照里有歌名就画（酷狗/MPV 有时歌名先到、在播状态没跟上，
+  按 playing 判会把图吞掉）；轮询 3s → **2s**。
+- **不再自动弹 QQ 网页**（用户口径，方案 A）：`qqPreviewRecheck` 里 `allowOpen` 从 true 改成 **false** ——
+  票据失效时只在登录窗本来就开着的情况下顺手读 cookie，**不再主动拉起可见的 Edge**。
+  （真凶证据：12:04:51 那个 `--remote-debugging-port=9224 --user-data-dir=...qq-profile https://y.qq.com/`
+  的 Edge 进程，无 headless，就是这里放出来的。）
+- **这种错给文字 + 语音**：`qqVkey` 把 `needLogin` 带到 `playerplay` → `playTrack` 生成 `notice`
+  （文字：到「模型 → QQ 音乐」点「打开登录窗」重新登录）并**直接念一句**
+  （`speak()`，没配语音就只留文字）；前端 `showPlayResult` 收到 `notice` 单独弹一条 toast，
+  陪听记忆 / 此刻 / 搜索三页点歌都覆盖。
+- **酷狗 / 网易云同步「文字 + 语音」报错**（用户口径：「看不到文字的时候用语音提示」）：
+  `playTrack` 里新增 `noticeOf(r, a)`，三家统一判——
+  · `needLogin`（QQ 票据被拒）→ 说「重新登录一下就好」
+  · `vipExpired` / `need-vip`（酷狗 / QQ 会员档落试听）→ 说「要会员才能完整播放，现在只能试听」
+  · `ok === false`（直链取不到、MPV 没放起来、后台通道出问题）→ 把 `message` 里那句人话念出来（截 40 字）
+  · 只拿到试听 → 说「只拿到试听片段」
+  文字走 `notice` → 前端 `showPlayResult` 单独弹一条 toast；语音走 `speak()`（cfg.ttsUrl / ttsVoice，已确认配置在）。
+  同一首同一种问题 **30 秒内只念一次**。
+- 点左栏任意入口（点击 / 最近播放 / 本地和下载 / 网易云 / 酷狗 / QQ音乐）自动切回「本地」，
+  全网搜索态下不再出现「点了没反应」；分段按钮高亮和输入框提示一并复位。
+- **栏内滚到底自动续页**：每栏到距底 120px 就按 `page+1` 再要一批（只往这一栏追加行，不重画整页，
+  滚动位置不丢），栏头条数跟着涨「已载/共」；取空、全重复或够 total 就停。
+  实测分页有效：酷狗 p2 新 59 条、QQ p2 新 42 / p3 新 46，网易云 total=7 一页到底。
+  三家分页都有轻微错位重条（酷狗 1/60、QQ 18/60），前端按「歌名+歌手」去重。
+- 搜索历史改成**点输入框才出现**：`kw` focus 才显、blur 后 160ms 收；chip 用 `mousedown`
+  阻止默认防止失焦导致点击落空。
+- 全网结果行里多出来的那个重复序号列去掉（截图里「1 平 平凡之路 1 5:02」的那个 1）。
+- 播放条「下载」前面加**音量喇叭**：点一下弹出竖条（11px 绿点 + 细轨，`rotate(-90deg)` 的
+  native range，走 `ctl volume`），拖动时数字实时跟，停手 160ms 才真发一条命令；
+  音量 0 / 静音时喇叭换成带叉图标，点面板别处自动收起。
+- **本机端口 + 网页版**（用户口径：「宿主开一个端口，让网页读取和链接控制操作」）：
+  · 新增 `src/webapi.js`：只绑 `127.0.0.1:58123`（`cfg.webPort` 可改），两条路由——
+    `/api/ping` 探活、`/api/invoke` 把 `{panel, method, args}` 原样转给 `panelInvoke`。
+    面板有什么方法网页就能调什么（`snapshot` / `play` / `ctl` / `ctlState` / `netQuery` / `cover`…），
+    逻辑不抄第二份，全部一个真源。`srv.unref()` 不拦宿主退出，`EADDRINUSE` 只打日志不抛。
+  · 同一端口还多一条 `/`：返回 `webui/web.html`（构建产物），**同源**，跨域 / 混合内容 /
+    私有网络预检一律不用管。本机浏览器直接开 `http://127.0.0.1:58123/` 就是完整网页版。
+  · `_build_web.mjs` 构建：不抄第二份 UI——内联 `webui/panel.css` + `webui/panel.js`
+    （只把 `export default {` 换成挂到 `globalThis.__NPR_PANELS__`），再用假 ctx
+    （`root` / `language` / `ui` / `invoke` / `interval`）把 rank 页 `mount` 起来；
+    输出两份：项目目录那份（可发 doubao-html）+ 仓库 `webui/web.html`（给端口用）。
+  · **改网页不用重启宿主**：`web.html` 是每次请求现读盘的，重跑构建脚本、浏览器刷新就是新版
+    （实测 web.html 12:29:30 晚于宿主 12:28:59 启动，网页照样是新行为）；
+    只有改 `src/webapi.js` 路由/端口、或改 `src/panel.js` 后端方法才需要重启宿主。
+  · 页签右上角「打开记忆网页」改指 `http://127.0.0.1:58123/`（原来指向旧的静态预览稿）。
+  · **三端时长（用户 2026-12-05 口径）**：同一首在 网易云 / 酷狗 / QQ 各存一份时长
+    （`durByClient`，来源 `data\track-dur.json` + 流水自己记的）。
+    · 记忆页（宿主面板）**只显示当前播放器音源那一份**（`snapshot.playerSource`，
+      mpv-kugou 就取 kugou），没记到这首的那一版就留空 —— 不再拿「三家最长」冒充。
+    · 网页版把时长**拆成三列**（网易云 / 酷狗 / QQ），当前音源那列加粗；
+      点任一列（列头或单元格）只切网页自己高亮哪一列，记在 `localStorage.npr-durpick`，
+      **不发任何后端请求、不动播放器**。`本地和下载` 那页是文件大小/格式，仍单列。
+    · 实现：`webui/panel.js` 里 `isWeb = !!ctx.web`（网页构建脚本给 `ctx.web=true`），
+      三列只在网页里建；CSS 用 `.npr.web3.dur3` 控制显隐，面板那边一行样式都不变。
+      列宽逐列对齐：`听歌 54 / 三端各 54 / 最近 58`，表头与行的横向 padding 统一 8px，
+      行容器与表头都不再留常驻 padding，滚动条宽度由 `syncHeadPad()` 量出来后补到表头右侧
+      （第一版漏了这几条，表头「最近」按内容撑宽 + 滚动条宽度差 → 整张表右移，已修）。
+    · **搜索页手动点的歌两边都记**（用户 2026-12-05 口径）：以前那页带 `noCount`
+      （只进听歌流水、不进点歌账本），现在去掉了 —— 点歌次数与听歌次数一起涨。
+      AI「搜一下」替你挑的那两路（`pickSearchPlay` / `pickSearchPlayAll`）仍带 `noCount`，
+      程序挑的不算你点的。实测：搜索页放一首 → `totalRequests` 476→477、
+      账本 `mpv-kugou:775667336` 12→13；播满一段后 `totalListens` 1809→1810。
+    · **播放条按参考图放大、图标同比放大、位置重排**（用户 2026-12-05 口径，
+      从他给的截图量的：条高约 104、封面 54、播放键 48、进度条 9）：
+      条高 64→104，封面 38→54，播放键 30→48，上一首/下一首/模式/音量/下载/队列
+      图标 15→20（音量 19），图标池 26→34；进度条 3px→9px、滑块 9→16、
+      时间 10.5→12.5；歌名 12.5→14.5、歌手 11→12.5、播放器标签 10→11；
+      左右两栏 200→248 / 80→118，中段按钮间距 10→18。
+    · **修播放条封面每 3 秒闪一次**（用户 2026-12-05 报「图片有了以后就不要刷新了」）：
+      真因是 `paintCtl` 每次刷新都写 `pCv.textContent = 首字`，把已挂上的封面
+      `<img>` 一起清掉，下一句 `setCoverImg` 再重挂同一张 dataURL（591KB 重新解码）。
+      改成首字单独一个 `.npr-cvl` span，只改它的文字，图不再被摘。
+      实测：修前 20 秒内 `npr-pcv` 的 `src` 被重设 6 次（约每 3 秒一次），
+      修后 20 秒 0 次，`imgAdded/imgRemoved/srcSet` 全 0，播放条仍正常出图。
+    · **顺着查了同一毛病的其他两处**（用户 2026-12-05 让一并查记忆页 / 此刻页）：
+      · 记忆页「播放队列」抽屉：抽屉开着时 tick 每 3 秒无条件 `replaceChildren`，
+        整列队列封面跟着重建、重新解码。加了签名判断（歌名/歌手/音源/有没有图/
+        当前第几首/展开到第几首），一样就直接返回。实测：抽屉开着 12 秒
+        `imgAdded/imgRemoved/srcSet` = 0/0/0（队列 23 张封面都在）。
+      · 此刻页：头部封面 `npCovOf` 本来就有「一首只取一次」的 `npCovKey` 守卫、
+        队列 `renderQueue` 本来就有签名守卫 —— 这两处没有该问题，未改。
+    · **修「搜索页点歌弹出没有完全对得上的版本」**（用户 2026-12-05 口径：
+      「页面上的点歌都是固定记录、有明确 ID，播放控制不该生效，只按当前传入的 ID 确定；
+      那套版本匹配只留给 AI 报名字」）：
+      真因是 `src/play.js` 的「有 ID 走 ID、无 ID 才搜索」只写在网易云客户端那一档，
+      MPV 三档直接进 `playOnBackend`，一句 ID 判断都没有；再叠上 `playlink.js` 的
+      `if (!hash || !albumId)` —— 有 hash 只缺 albumId（搜索结果里很常见）也被拖去
+      `kugouLookup` 按歌名打分，打不过就回那句给 AI 看的「请按候选定准歌名/歌手」。
+      改法：前端页面点歌（记忆页列表/歌手页/时长格、搜索页三栏、此刻页卡片、换源按钮）
+      一律带 `direct: true`；`play.js` 透传；`playOnce` 各档在 direct 且缺 ID 时直接说
+      「这一版没有…hash/songid，放不了」，不再按歌名搜；`kugouUrl` 在 direct 且 hash 在时
+      跳过 `kugouLookup`；`friendlyErr` 把那句 AI 话术翻成「这一版没有可播的资源」。
+      实测（本机真数据）：酷狗「蜉蝣志 / 云青」版 albumId 为空，direct 559ms 直接放起
+      （`MPV 正在放：蜉蝣志`）；direct 但不给 hash → 6ms 回「这一版没有酷狗 hash，放不了」；
+      同一首不带 direct（AI 报名字）→ 仍走搜索并回候选，老路原样保留；
+      网页点酷狗第 2 行抓到的请求体是 `direct:true + hash`，播放条 `MPV · 酷狗 / 云青`。
+    · **搜索三栏不再被 20 秒一次的 tick 整栏重建**（用户 2026-12-05：
+      「这边应该是显示以后就不再刷新」「图片载入应该是逐步的」）：
+      `render()` 每 20 秒拉一次 snapshot，`renderNet()` 无条件 `replaceChildren` 三栏，
+      116 个格子的封面全被摘掉、等 `flushCovers` 再挂回 —— 看着就是图出现又消失。
+      加了 `netSig`（关键词 + 三栏条数/错误 + 结果总条数；**不含** `netMore.loaded`，
+      因为翻页是往栏里追加行，签名一变就会把追加的行整栏覆盖掉），签名一样就 return。
+      实测 50 秒（跨两个 tick）：整栏重建 0 次、图片被摘 0 次、活着的封面 111/116（其余确实没图）。
+    · 播放条左侧标明当前播放器（用户 2026-12-05 口径）：歌手名字后面挂一颗小标签，
+      直接照抄 `ctlState.label`（`MPV · 酷狗` / `网易云客户端` …），按 `source` 上色
+      （网易云红、酷狗蓝、QQ 绿），没在放歌时自动隐藏。`.npr-psub` 一行为
+      「歌手 + 标签」，歌手先截断，标签不被挤掉。
+  · **入口口径（用户 2026-12-05 定）**：正式入口只有 `http://127.0.0.1:58123/` 这一个；
+    doubao-html 那份公网链接（app_17kbfvz3v9h）只当「看样式」的预览，不再作为发布/交付目标，
+    以后也不用再为公网环境折腾跨域与私有网络预检。
+  · `_build_web.mjs` 保留 `?still=1`：不开定时刷新，只渲一帧，留给截图验收用。
+  · `src/manifest.js` 补登记两块漏登的模块：`covers`（封面）、`webapi`（网页接口）。
+  · 实测：`/api/ping` → `ok`；`/api/invoke` 拿 300 首真数据（总点歌 463 / 总听歌 1790 /
+    歌手 378 / 75.9h）、封面全是真图；`ctl pause` → `playing:false` 且进度冻住，
+    `ctl play` → `playing:true` 且进度继续走，播完后自动接下一首。
+
+## 3.0.19 — 2026-12-04
+
+**冷启动收敛：同一音源几十秒内只拉一次，登录页不再反复刷新**
+
+用户现场：本机跑全量时 QQ 音乐 / 酷狗 / 网易云被重复拉起 2–3 次，网页登录窗刷新 2–3 次。
+
+根因三条：
+
+1. `_t_all.mjs` 是每个 `_t_*.mjs` 各起一个子进程，模块级的「最近启动时间」变量**跨进程根本看不见**，
+   于是每个碰到客户端的测试都判定「进程不在」再 spawn 一次；客户端单实例会把参数转给已有实例，
+   但用户看到的就是窗口被反复唤起。
+2. 酷狗 `openKugou()` 原来完全无闸，每次点歌都 `KuGou.exe <url>` 冷启一次。
+3. 三个登录页 launcher 在调试口已通时都无条件 `location.href` 导航 —— 于是每次调用都刷新页面。
+
+改动：
+
+- **新增 `src/launchgate.js`**：`launchRecent(name, ms)` / `noteLaunch(name)` / `clearLaunch(name)`，
+  状态落盘 `data/.launch-gate.json`，**跨进程可见**。落盘失败不影响主流程（失败即当没闸）。
+- **接入闸**：网易云客户端 60s、QQ 客户端 45s、酷狗客户端 45s、三个网页登录窗各 30s。
+  命中闸时**只等端口/SMTC 起来，不再 spawn 第二只**，返回 `{ ok:false, started:false, gated:true }` 或 `reused:true`。
+- **酷狗 `openKugou` 改 async**：先 `kugouRunning()`（tasklist）看进程，不在跑且 45s 内起过就先等最多 8.4s 再决定，不盲目再起一只。
+- **三个 launcher 加 `opts.nav`**：`qqOpenBrowser` / `kugouOpenBrowser` / `neteaseOpenWeb` 都能「复用窗口但不导航」；
+  QQ 续票路径改用 `{ nav: false }`，续票不再刷新用户正对着的登录页。
+- **`neteaseLogin` 加 45s 闸**：命中直接返回 `{ ok:true, reused:true }`，不再 spawn。
+- **`manifest.js`** 的 `py` 块登记 `launchgate.js`。
+
+验证：
+
+- 新增 `_t_launchgate.mjs`（7 项：命中/未命中/窗口过期/清理/子进程写入父进程读得到）全过。
+- 全量 `_t_all.mjs`：121 个文件全过，271.5s；期间客户端进程启动时间与 `.launch-gate.json` mtime **均未变**，
+  即 0 次新拉起、0 次登录页刷新。
+
+## 3.0.18 — 2026-12-04
+
+**QQ 会员「只能试听」自治：掉到试听档时核会员有效期，没到期就续票重取**
+
+用户现场：QQ 音乐账号会员正常，但陪听点歌只能拿到 60 秒试听。
+实测定位到两层原因：
+
+1. 老搜索接口（`search_for_qq_cp`，musicu 偶发 2001 时回退）的列表里**没有 `media_mid`**，
+   取链只能拿 songmid 拼 filename，服务端返回 `fnameHitCache_200` 且只给 `RS02` 试听档。
+2. `qm_keyst` 是滚动票据，配置里那份失效后服务端按匿名处理（会员接口返回 code=1000），
+   而免费歌 128k 匿名也能取到 —— 所以 `qqProbe` 的「验活通过」并不能证明票据有效。
+
+改动：
+
+- **新增 `qqSongMediaMid()`**：落到试听档且 `media_mid` 缺省时，按 songmid 查
+  `music.pf_song_detail_svr / get_song_detail_yqq` 补出 `media_mid`，补出别的值就重取一轮（匿名可用）。
+- **新增 `qqRefreshLogin()`**：从 QQ 登录窗口的 profile 重读 cookie 续票；
+  先读窗口，读不到才按需打开；`qqPersistHook` 把新 `qm_keyst` 写回配置（world 构造时注入）。
+- **新增 `qqPreviewRecheck()`**：只掉到试听档时才触发 —— 先 `force` 核一次会员有效期；
+  **明确到期就不做任何处理**（账号本来只有 60 秒，不弹窗、不重试），
+  其余（会员还有效 / 票据废到查不出来）→ 续票，票据真换了才重试取链。60 秒冷却，避免连点反复开窗。
+- **`qqVkey` 重构**：`call()` 每次现取 uin / cookie / g_tk（续票会就地改 cfg）；
+  取链抽成可重跑的 `runAll()`；`media`/`attempts` 改为可重建；结果附 `recheck`（会员/续票明细）与 `mediaFix`。
+- **`playerplay.js`**：试听提示不再一律甩「VIP 到期」——
+  `recheck.vip.ok && expired` 才是真到期，否则提示「登录票据没被认，重新登录一次再试」。
+
+验证：`--check` 三个文件通过；`_t_qq_preview`（4 首会员歌全 flac 整曲）、`_t_qq_vipinfo`、`_t_qq_tiers`、
+`_t_qq_quality`、`_t_tier_ladder`、`_t_fullonly`、`_t_playtool`、`_t_manifest`、`_t_world_refs` 全过。
+人为把 `qm_keyst` 打坏后实测：第一轮只给 `RS02` → 核会员（ok=false）→ 从 profile 续票（changed=true）
+→ 重取拿到 `M800` 320k 整曲。会员有效期实测读到 `2027-01-03 11:54:48`（未到期）。
+
+## 3.0.17 — 2026-12-04
+
+
+**MPV 与插件/宿主彻底脱钩（Coopanion 安装包升级不再被陪听占住）**
+
+用户口径：「让这几个 MPV 和插件分离，MPV 即使启动的时候也要与插件没有关系」。
+
+根因：`mpvio.js` 起 mpv 时没给 `cwd`，Windows 把宿主的 `resources\app` 当它的当前目录；
+mpv 又是 detached 常驻，进程一直持有这个目录的句柄 → Coopanion 安装器备份旧文件时
+`rename resources` 被 `Access is denied` → 回滚、退出码 2。
+
+- **新增 `src/detach.js`**：所有外部进程统一的脱钩口径
+  - `childEnv()`：剥掉 `ELECTRON_*` / `CHROME_*` / `NODE_OPTIONS` / `NODE_PATH` / `npm_*`，保留 PATH、SystemRoot；
+  - `detachOpts(cwd)`：`detached` + 无控制台 + **显式 cwd** + 干净环境。
+- **MPV**（`mpvio.js`）：spawn 改用 `detachOpts(mpvHome())`，工作目录落 `D:\Dev\mpvx`（或回退目录），
+  不再继承宿主目录；`tasklist` 探测也固定 cwd。
+- **所有其它外部进程补显式 cwd**
+  - `proc.js`：`cwd: null` 的脚本统一落 `py/`（原来会落到 `resources\app`）；
+  - 网易云客户端 `client.js`、酷狗 `playerplay.js`、QQ 客户端两处 `qqclient.js` 与 `qqpanel.js`、
+    QQ 评论 headless `qqcomment.js`、浏览器登录窗 `neteasepanel.js` / `kugoupanel.js` / `qqpanel.js`；
+  - 语音：`speak.js`（播放 PS）、`winvoice.js`、`edgevoice.js`（python）→ `data/`；
+  - `audioout.js`（每 250ms 一次）、`kugoupanel.js` 的 `curl` / `runCmd`、`download.js` 的资源管理器。
+- **插件停用/宿主退出带走 MPV**：`world.stop()` 末尾 `await quitMpv('world-stop')`，
+  以前 detached 的 mpv 没人收，宿主退了它还在。
+- **`manifest.js`**：`py` 块登记 `detach.js`。
+- 实测（handle64 对照）：旧 cwd 启动的 mpv 持有 `D:\Programs\Coopanion\resources\app` 句柄；
+  新口径启动的 mpv 查不到任何 `resources` 句柄。
+
+## 3.0.16 — 2026-12-04
+
+**版本词不再一票否决；MPV 档接力断了也不停止**
+
+用户口径：「名字带 Live 是优先选 Live，不是必须」；「MPV 这条新建规则，失败就放另外一首，不停止」；
+「客户端那条按现在的规则，客户端看得准」。
+
+- **版本匹配（三处统一：网易云 / 酷狗 / QQ）**
+  - 目标歌名自带 `Live` / `现场` → 同版候选 **+18**，且不再扣版本分；
+  - 目标不带 Live、候选只有 Live 版 → **照样放**（只扣 8），不再报「没有完全对得上的版本」；
+  - 目标带 Live 但没有 Live 版 → 放普通版，只标一句「没拿到要的版本」；
+  - 除 Live 外的版本词（伴奏 / DJ / remix / 氛围版等）命中目标词同样免扣，对不上统一扣 8（封顶 24）；
+  - `playlink.js` 新增 `versionTags` / `softPair` / `rankCandidate`；
+    `scoreSong` 版本词计分重写；网易云、酷狗候选判定由「字面完全一致」改成「底名 + 歌手对得上」；
+  - `playerplay.js` QQ 客户端 / MPV·QQ 两条搜索路径改用 `softPair` + `rankCandidate`
+    （版本吻合 > 字面一致 > 时长），不再因版本不同直接失败；
+  - `py/addplay.py` 同口径：`version_tags` + 质量闸 50 → **30**，「版本名」只在版本词确实不同时才标疑点；
+  - 顺手修掉 `qq-client` 分支里 `list` 未定义的原有 bug（走到那行会 ReferenceError）。
+
+- **接力点歌按播放器的源自动分档**（`world.js`，`isMpv = needs.backend === 'mpv'`）
+  - `mpv-*`：
+    - 播放条变了不再判 `not-hers` / `switched` —— `base` 跟到当前这首，接力继续；
+    - 30 秒核对没落到目标歌上 → 不关链，`base` 跟随；
+    - 点歌 60 秒没落地（`arming-giveup`）→ 只清 `pending`，重新挑；
+    - 投递失败 → **不重试同一首**，记进本轮跳过名单直接换一首；
+    - 连跳 3 首 → 缓 60 秒再挑，状态仍是「在跑」，面板不显示「已停止」；
+    - 历史遗留的 `not-hers` / `switched` / `arming-giveup` / `promise-lost` 关链状态进来自动接回。
+  - `*-client`（网易云 / 酷狗 / QQ 客户端）：**一行不改**，仍是原来的判定与反馈。
+  - `chain.js`：新一轮开张时把跳过名单一起清掉（`skip` / `skipCount` / `skipPauseUntil`）。
+
+- 单测：`_t_sametrack`、`_t_useraction`、`_t_world_refs`、`_t_manifest`、`_t_pick` 全过；
+  另跑 14 条版本匹配断言（Live 优先、反向放行、DJ 轻扣、排序方向）全过。
+
+## 3.0.15 — 2026-12-04
+
+**向量改成永久存盘：只算新歌，重启不再全量重算 15 秒**
+
+之前（0.17.43）为躲磁盘尖峰把向量改成只放进程内存，代价是宿主一重启，
+300 多首歌名要从头编码一遍，bge-m3 约 15 秒 —— 每次重算的都是本来不该算的东西。
+
+- 新增 `src/vecstore.js`：歌曲向量持久库，落 `data/vectors/songvec.jsonl`。
+  - **只追加，永不整份重写**。老 `embed-cache.json` 那 5.7MB 每 8 秒重写一次的尖峰从此没有。
+  - 向量用 base64(Float32) 存（约 5.5KB/条），解码进内存几十毫秒；1024 维不受影响。
+  - 键是「歌名 + 歌手」归一化文本（全角转半角、压空白、转小写），
+    卡① 的 `title` 与卡⑤ 的 `name` 落到同一个键，一首歌只有一个向量。
+  - 换了 embedding 模型：老文件改名 `songvec.<旧模型>.jsonl` 留档，新建一份，两个空间绝不混用。
+- 榜单改成两份（用户口径：一份现在取的，一份历史的）：
+  - `chart-current-<源>.json` —— 最近一次取下来的 300 首快照，覆盖写，带榜内名次与音源 ID；
+  - `chart-history.json` —— 历史上见过的歌，只增不重。
+  - 挂在 `ensureChart` 上，同一份榜（`at` 相同）只记一次，面板反复刷新不会重复写盘。
+- 跨源身份：同一首歌在网易云 / 酷狗 / QQ 各有各的 ID，一条向量下面挂一张表
+  （`id` / `hash+albumId` / `songmid+mediaMid`），从 `SOURCES` 取字段，不在别处重抄。
+  切换音源不会再变成两首歌两个向量。
+- **天气那 5 句仍然不入库**：那是查询向量，只在内存里活一轮，用完即丢。
+- 接入两处：`recommend.js`（卡①「今天听点什么」）、`wxreco.js`（卡⑤「按天气听点什么」）。
+- **三个音源的取榜上限统一升到 500，总量按勾选数平均**（2026-12-04 用户口径）：
+  - `FETCH_TAKE` / `POOL_CAP` 300 → **500**（`charts.js`，`songpool.js` 同步）；
+  - 新增 `fetchTakeOf(n)`：勾 1 个榜整榜取 500、勾 2 个各 250、勾 3 个各 166
+    （2026-12-04 晚修正：取数侧改为**每榜都取满 500**，均分只用于进池，见下面「池子口径修正」）；
+    （`chartSongs()` 的 `perChartTake` 仍负责第二轮补满与去重后补齐）；
+  - 网易云 / 酷狗 / QQ 三条取数路径全部走这条规则：`py/chart.js` 的硬上限 300 → 500，
+    酷狗 5 页 × 100，QQ 同配额；
+  - 快照 `chart-current-<源>.json` 与 `chart-history.json` 如实存全量，
+    旧的两代缓存口径（cur 覆盖、失败退 prev、换榜不兜底）不变；
+  - 敢提的原因：向量已固定落盘，一首歌一辈子只编一次 —— 首轮 500 条约 23 秒一次性，
+    之后每次换一批都是增量命中，计算量逐日下降。
+- **推荐位按榜单名次配额**（2026-12-04 用户口径：「1-100 名要占 50%」）：
+  - `src/recommend.js` 新增 `rankScore`（1-10 → 1.0、11-50 → 0.85、51-100 → 0.7、101-200 → 0.3、201-300 → 0.12）
+    与 `RANK_W` 微调加成，避免纯相似度把推荐压到榜中段（实测原来前 100 只占 20.6%）；
+  - 最终 5 首改成**名额制**：每批从榜前 100 名取 2 首，每 5 批有 1 批取 3 首，
+    剩下的名额从 100 名以后补 —— 实测 100 批稳定在 44%（两次跑完全一致）；
+    为什么不做成恰好 50%：把取 3 首的批次提到 2/5 就跳到 68%，中间没有可落的值；
+  - 「刚推过就硬排除」改成打分软扣 0.18（`SKIP_PENALTY`）——
+    原来硬排除在连点几十次时会把 144 首的池掏到只剩 16-29 首，名次配额也就无从发挥。
+- **池子口径修正**（2026-12-04 晚，用户口述逐字落）：
+  - 取数侧 `fetchTakeOf` 每榜都取满 500（榜本身不够就按接口实给）；
+  - 进池规则（`chartSongs`）：先把勾的榜**全取下来**（每榜取满 500），合并去重；
+    去重后不超过 500 → 全进池；超过 500 → 按**名次交错**取 500 首
+    （各榜第 1 名轮一遍、再各榜第 2 名……），保证每个榜的前段都进得来，不会被某一大榜整条挤掉；
+  - 实测池子：酷狗 600（500+100）→ **500**；QQ 399（299+100）→ 去重 **306**；
+  - 网易云另修一处（用户查出来的）：`/api/v6/playlist/detail` 的 `n` 参数基本被忽略，
+    热歌榜回 200 首、民谣榜（50 首）和网络热歌榜（100 首）只回**前 10 首**，池子被砍到 217；
+    改成 detail 只取 `trackIds` / `trackCount`，再用 `/api/song/detail?ids=[...]` 每批 200 个换详情、按原顺序拼回，
+    榜里有几首取几首（实测 200 / 50 / 100，池 302）；批量接口不通时退回 detail 自带的那几首，不整榜失败。
+  - 「听过就不推」改成**只降权不剔除**（`HEARD_PENALTY = 0.35`）：
+    原来台账 559 首把 350 的池剔到 205；现在池子按榜单条数走，听过的只排后面，挑不出别的时候仍会推。
+- 个人数据不进包：`package.json` 的 `files` 本就没收 `data/`，`.npmignore` 再补 `data/`、`data/vectors/` 一道。
+- **换模型不再扔掉旧向量**（用户口径：换模型要备份，换回来要把旧的取回来继续增量）：
+  - 每个模型家族一个备份 `songvec.<家族>.jsonl`，活跃库仍是 `songvec.jsonl`；
+  - 切到新模型时：先把活跃库**合并备份**进它自己的家族文件（同键取较新行，并集，不丢老条目），
+    再把新模型的备份（若有）取回来当活跃库；没有就从空开始；
+  - 切回旧模型：反向再来一次 —— 现模型那份备份留着，旧模型的库原样取回，之后继续 append 增量；
+  - 文件名用家族名（`model-a@latest`），老文件里存全名的行也认得出；
+  - 自测 `_t_modelswitch.mjs` 12 项：A→B 备份、B→A 取回且不重算、两边各自继续增量、备份完好。
+- **模型判定按家族名归一**（12-03 实测：bge-m3 的 CPU 版与 GPU 版是同一套权重，向量逐位相同）：
+  比模型时不看完整名字，取 `家族@tag` 并剥掉 `-cpu` / `-gpu` ——
+  `bge-m3:latest` 与 `bge-m3-cpu:latest` 算同一个库，切后端不白扔向量；
+  量化（`q8_0`）或真换权重（`bge-small-zh`）才整仓留档重建。老文件里存全名的行也按家族名对得上。
+- 向量只做差额（用户口径：新榜取来先和旧榜比，只有差额部分算向量并入库）：
+  - `recordChart` 除条数外再给出 `addedSongs` 差额清单（带音源 ID）；
+  - `ensureChart` 拿到差额后在后台调 `warmVectors` 预编码，**不挡面板**，
+    首次取榜约 15 秒补齐 300 首，之后通常 0–几十首；
+  - `warmVectors` 自己再按库查一遍，库里已有的直接命中，同批不重复起；
+  - 兜底那份（prev）不预热 —— 那是旧榜，预热它没有意义；
+  - 每次预热的 `差额 / 已算 / 命中 / 用时` 追加到 `data/log/vec.log`；
+  - 自测 `_t_warm.mjs` 8 项（假 Ollama 计数）：只发差额那条、库里已有的不重编码、再跑一轮 0 请求。
+- 榜单缓存改成**留两代**（用户口径：以前旧的第一份不丢，再往前的第二份丢掉）：
+  - 每次取成功，先把现在这份退成 `chart[-kg|-qq].prev.json`，更早那份直接被覆盖 ——
+    磁盘上永远只有 current + prev 两份，不会越攒越多。
+  - 取失败时先看 current，不合格（过期 / 换了榜 / 坏）再退 prev，**兜底从一代变两代**；
+    失败记录不占 prev 位，但会先把最后一次成功那份保住。
+  - 每份带 `gen`（cur / prev）标记，返回上层再补 `via`（这次是现取还是兜底）、`stale`、`staleMs`、`fallback`。
+  - 兜底那份**不覆盖当前快照**：几小时前的榜不该盖掉新快照，只记进历史，快照里写 `via/stale` 标记。
+  - 换榜不兜底：prev 是旧榜就一律不拿来顶（`matchesIds` 照旧生效）。
+  - 自测 `_t_chartgen.mjs` 14 项：两代轮转、第二份旧被丢、失败保住成功份、兜底取 prev、换榜不给旧榜、cur 优先。
+- 自测 `_t_vec.mjs` 共 22 项：归一化同键、三源身份校验、榜单双份与同批不重记、命中不重复编码、补身份后追加一行。
+
 ## 3.0.14 — 2026-12-03
 
 **真凶：搜索页点下载，后端直接回「search 没有 dlStart 这个方法」**
@@ -2260,3 +2945,50 @@ MPV 播放的同名歌不再被 SMTC 串走歌手。
 - 重新编写了发音逻辑，让说出来的语气更加贴近自然。
 - 调整了推荐的计算逻辑，大幅减少了计算任务，减少了刷新歌曲时卡顿的情况。
 
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+- **此刻页的播放列表改成右下角弹窗，样式照「陪听记忆」那张队列抽屉**：
+  · 结构换成 `.npr-qphd/.npr-qpsub/.npr-qplist/.npr-qrow`（白卡 10px 圆角、列表浅灰 `#f7f8fa`、
+    28px 封面、歌名 13px + 音源小标、歌手 11.5px 灰、行尾 24px 移除圆钮、当前行浅绿 `#f1f9f4`），
+    容器新类 `.np-qp` 定位 `fixed; right:16px; bottom:16px; 344px`，进场 160ms 上浮淡入；
+  · 「播放列表」按钮改为开/关这张弹窗；弹窗右上 × 也能收；
+  · **点面板别处自动关闭**（`pointerdown` 捕获阶段判断 `queueBox.contains`，按钮本身除外），
+    和记忆页那张抽屉一个手感；
+  · 副标题写「共 N 首歌曲 · 正在放第 K 首」，打开时把当前行滚进可视区（只滚列表内部）。
+
+- **此刻页队列弹窗的封面**（用户实测「列表图片不显示」）：根因是 `data/mpv-list.json` 的队列项
+  只有歌名/歌手/音源，**没有 cover**，前端只能画首字。改为 `ctlState` 返回前统一补 ——
+  `src/playerctl.js` 新增 `withCover()`：对每项 `cachedCover(title, artist)` 查本地封面索引
+  （同步、只读内存+磁盘、不联网），命中就填 `cover`，并用 `thumbUrl()` 换成 120px 小图
+  （网易云 `?param=120y120`、酷狗 `/stdmusic/240/`→`/120/`、QQ `T002R300x300`→`T002R150x150`）。
+  实测队列 3 首全部命中，HTTP 200 / image/jpg / 3~6KB。没命中仍是首字色块（换成柔和彩色底）。
+
+- **此刻页队列封面（第二次修，真因）**：宿主 webview **不加载外链图片**，记忆页那些封面是后端
+  下载后转 `dataURL` 才画出来的，而此刻页直接把 `https://...` 塞进 `img.src` → 永远空着。
+  改为前端 `covFill()/covPump()`：拿到 url 先查内存缓存，没有就攒批（6 个一批）调后端
+  `cover` 方法（`priority:true` 插队）换成 dataURL 再回填所有等这张图的 img；失败就留首字色块。
+  `sig` 里加了「有没有图」一位，后端补图后重画一次不会漏。桩测：前两行 img 拿到 dataURL，第三行仍是色块。

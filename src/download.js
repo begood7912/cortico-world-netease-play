@@ -356,7 +356,7 @@ export function dlStart(cfg, aIn = {}) {
 export function dlOpen(cfg) {
   const dir = dlDirOf(cfg);
   try {
-    spawn('explorer.exe', [dir], { detached: true, stdio: 'ignore' }).unref();
+    spawn('explorer.exe', [dir], { detached: true, stdio: 'ignore', cwd: dir }).unref();
     return { ok: true, dir };
   } catch (e) {
     return { ok: false, dir, error: String((e && e.message) || e) };

@@ -6,3 +6,7 @@ py/.pidcache.json
 py/_probe_*
 native/
 *.tgz
+# 个人数据：向量库、榜单快照、听歌记录，一律不进包
+# （files 白名单本来就没收 data/，这里再加一道，防止以后有人把 data 加进白名单）
+data/
+data/vectors/

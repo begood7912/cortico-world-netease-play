@@ -17,8 +17,10 @@ import { mpvExe, mpvHome } from './kugoupanel.js';
 import { logPath, state as statePath } from './store.js';
 import { ensureTrack, getTrack, putTrack } from './trackdb.js';
 import { songMeta } from './track.js';
+import { detachOpts } from './detach.js';
 
-export const MPV_PIPE = '\\\\.\\pipe\\netease-play-mpv';
+/* 3.0.20：允许用环境变量指到另一条管道 —— 自测起独立 mpv 实例，不碰正在用的那只。 */
+export const MPV_PIPE = process.env.MPVIO_PIPE || '\\\\.\\pipe\\netease-play-mpv';
 const str = (v) => String(v == null ? '' : v).trim();
 /* 0.2.47：酷狗队列行可能只有 mixSongId、没有 id；落盘/读盘时统一把它当 id。 */
 const entryId = (it) => str(it && it.id) || str(it && it.mixSongId);
@@ -66,14 +68,25 @@ const IDLE_KILL_MS = 10 * 60 * 1000;
 const IDLE_TICK_MS = 30 * 1000;
 let lastActiveAt = Date.now();
 let idleTimer = null;
+/* 3.0.20（用户口径）：常驻开关。`mpvKeepAlive`（设置页可勾）为真时：
+   · 宿主退出/插件停用不带走 MPV（world.stop 那边不再 quitMpv）；
+   · 空闲 10 分钟也不自杀 —— 否则「常驻」只延命 10 分钟，等于没做。
+   关掉这个开关就完整回到 3.0.17 的口径。 */
+let keepAlive = true;
+export function setKeepAlive(on) { keepAlive = on !== false; }
+export function keepAliveOn() { return keepAlive; }
 /** 任何「有意图的操作」都算活动：起播、入队、暂停、切歌、调音量、切模式。 */
 function touch() { lastActiveAt = Date.now(); }
 export function idleKillMs() { return IDLE_KILL_MS; }
 
-/** 队列：{ title, artist, url, hash, albumId, source }，index 指向正在放的那首。 */
+/** 队列：{ title, artist, url, hash, albumId, source }，index 指向正在放的那首。
+ *  3.0.20：`win` 是 MPV 里实际存在的那几项（顺序与 MPV playlist 一致），每项 `{ q, eid, url }`：
+ *  q = 在我们队列里的下标，eid = MPV 的 playlist_entry_id。MPV 那边只留
+ *  [上一首, 当前, 下一首]，不再持有整条队列 —— 队列的唯一真源在 `queue` 里。 */
 const state = {
   queue: [],
   index: -1,
+  win: [],
   volume: DEFAULT_VOLUME,
   startedAt: 0,
   lastErr: '',
@@ -113,53 +126,48 @@ async function prop(name, timeout = 2000) {
   return r && r.data != null ? r.data : null;
 }
 
-/* 进程刚起（或 MPV 被重启）时，把 mpv-list.json 里的队列重新追加回 MPV。
-   只在管道刚建好时调用；已经在跑的 MPV 不动。 */
+/* 进程刚起（或 MPV 被重启）时，从 mpv-list.json 恢复队列。
+   3.0.20：MPV 不再持有整条队列 —— 只把「上次在听的那首」投进去并暂停，
+   剩下的靠窗口（startWheel）在播起来之后自己补。 */
 async function restoreSaved() {
+  if (state.queue.length) return;
   const saved = readList();
   if (!saved.length) return;
+  state.queue = saved;
+  const want = readListIndex();
+  state.index = Math.max(0, Math.min(saved.length - 1, want >= 0 ? want : 0));
   const count = Number(await prop('playlist-count')) || 0;
-  if (count > 0) {
-    if (!state.queue.length) state.queue = saved;
-    return;
-  }
-  let loaded = [];
-  for (const it of saved) {
-    if (!it.url) continue;
-    const r = await ipc(['loadfile', it.url, 'append'], 3000);
-    if (r && (!r.error || r.error === 'success')) loaded.push(it);
-  }
-  if (!loaded.length) {
-    state.queue = [];
-    state.index = -1;
-    return;
-  }
-  state.queue = loaded;
-  state.index = 0;
-  await ipc(['set_property', 'playlist-pos', 0], 2000);
+  if (count > 0) { await rebuildWin(); return; }
+  const url = await urlFor(state.index);
+  if (!url) return;
+  const r = await ipc(['loadfile', url, 'replace'], 5000);
+  if (!r || (r.error && r.error !== 'success')) return;
+  await rebuildWin();
+  await ensureNext();
   await ipc(['set_property', 'pause', true], 2000);
 }
 
-/* 固定上限：从前面删，直到 MPV 实际队列不超过 limit。删完把播放位置重新对齐。
-   以 MPV 的 playlist-count 为准，不能只看内存队列 —— 否则两边一旦对不上会多删。 */
+/* 3.0.20：队列上限只在**我们自己的队列**上裁，MPV 那边只有窗口，不参与。
+   原来按 playlist-count 裁，窗口化之后那套会把整条队列删掉。 */
 async function trimTo(limit) {
   const cap = normListLimit(limit);
-  let count = Number(await prop('playlist-count')) || 0;
-  /* 内存队列比 MPV 还长，说明落盘文件和实际队列已经错位；只保留最后 count 条。 */
-  if (count > 0 && state.queue.length > count) state.queue = state.queue.slice(-count);
-  if (count === 0) state.queue = [];
-  while (count > cap) {
-    const r = await ipc(['playlist-remove', 0], 3000);
-    if (!r || (r.error && r.error !== 'success')) break;
-    count -= 1;
-    if (state.queue.length) state.queue.shift();
-    if (state.index > 0) state.index -= 1;
-    if (state.index < 0) state.index = 0;
+  if (state.queue.length <= cap) return;
+  let drop = state.queue.length - cap;
+  /* 从最前面删，但绝不删掉正在播的那首（它一旦变成第 0 项就停手）。 */
+  while (drop > 0 && state.index > 0) {
+    state.queue.shift();
+    state.index -= 1;
+    drop -= 1;
   }
-  if (count > 0 && state.queue.length > count) state.queue = state.queue.slice(-count);
+  /* 还在超，就动尾部（正在播的保住）。 */
+  while (drop > 0 && state.queue.length > cap) {
+    state.queue.pop();
+    drop -= 1;
+  }
   if (state.index >= state.queue.length) state.index = state.queue.length - 1;
-  if (state.index < 0) state.index = 0;
-  if (state.queue.length) await ipc(['set_property', 'playlist-pos', state.index], 3000);
+  orderCache = null;
+  try { unlinkSync(ORDER_FILE); } catch { /* 本来就没有 */ }
+  saveList();
 }
 
 function saveNow(it) {
@@ -205,6 +213,9 @@ const listEntry = (it) => ({
   // 0.2.78：数字 songid —— 卡② 留言数、卡④ 评论拿它直查，省掉 mid→id 换算与搜索
   songid: String(it.songid || ''),
   source: String(it.source || ''),
+  /* 3.0.20：这条 URL 是什么时候取的。投递前用它判「新不新鲜」——
+     超过 8 小时一律当旧链重取，不再靠猜「22 小时过期」。 */
+  urlAt: Number(it.urlAt) || 0,
 });
 
 function saveList() {
@@ -281,6 +292,26 @@ const sourceFromUrl = (u) => {
   if (/qqmusic\.qq\.com|tc\.qq\.com/i.test(s)) return 'qq';
   return '';
 };
+/* 3.0.20：窗口对齐。MPV 里只有 2~3 项，按 entry_id / URL 认出它是队列里的哪一首，
+   再用「当前」标记把 state.index 拉正。整条 playlist 反查队列的那套（syncQueueWithPlaylist）
+   在窗口模式下已经没有意义，保留函数只给老路径兜底，status 不再调用它。 */
+function applyPlaylist(playlist) {
+  if (!Array.isArray(playlist) || !playlist.length) return;
+  const win = [];
+  for (const e of playlist) {
+    if (!e) continue;
+    const eid = Number(e.id) || 0;
+    const url = String(e.filename || '');
+    const known = state.win.find((w) => w.eid && w.eid === eid);
+    const q = known ? known.q : findQByUrl(url);
+    if (q < 0) continue;
+    win.push({ q, eid, url });
+  }
+  if (win.length) state.win = win;
+  const cur = playlist.findIndex((e) => e && e.current === true);
+  if (cur >= 0 && win[cur]) state.index = win[cur].q;
+}
+
 let queueSig = '';
 
 function syncQueueWithPlaylist(playlist, pos) {
@@ -547,15 +578,13 @@ export async function status() {
   const metadata = await get('metadata');
   const playlist = await get('playlist');
   const on = (v) => v === true || v === 'inf' || v === 'yes' || (typeof v === 'number' && v > 0);
-  /* 随机优先判定：0.2.21 起随机模式同时开 loop-playlist=inf，
-     若先看 loop 会误判成列表循环。 */
-  const mode = shuffle === true ? 'shuffle' : on(loopFile) ? 'single' : on(loop) ? 'loop' : 'off';
   const pos = Number.isInteger(playlistPos) ? playlistPos : -1;
-  /* 0.2.30：内部队列只在这一处对齐。空列表不动 state.queue —— 否则 MPV 刚重启、
-     还没 restoreSaved 时会把盘上的队列先冲掉。 */
-  if (Array.isArray(playlist) && playlist.length) syncQueueWithPlaylist(playlist, pos);
+  /* 3.0.20：窗口只有 2~3 项，按 MPV 的 current 标记认「当前」是哪一首，
+     再用它把我们队列里的 index 对齐。不再按整条 playlist 反查队列（那套随窗口退役）。 */
+  if (Array.isArray(playlist) && playlist.length) applyPlaylist(playlist);
+  const mode = on(loopFile) ? 'single' : readMode();
   /* 0.2.45：MPV 对 outer/url 报的是 obj%2F...mp3；先清洗，再用队列里对齐后的当前条目兜底。 */
-  const curTitle = String((current(pos) || {}).title || '').trim();
+  const curTitle = String((current(-1) || {}).title || '').trim();
   return {
     ok: true,
     pause: pause === true,
@@ -565,7 +594,9 @@ export async function status() {
     duration: Number(duration) || 0,
     volume: Number(volume) || 0,
     idle: idle === true,
-    playlistPos: pos,
+    /* 队列下标（我们的真源），不是 MPV 窗口内的位置。 */
+    playlistPos: state.index,
+    mpvPos: pos,
     mode,
     metadata: metadata && typeof metadata === 'object' ? metadata : {},
   };
@@ -612,7 +643,7 @@ function pidAlive(pid) {
  *  只有真要强杀时才问一次，走原生 tasklist（15ms），不用 PowerShell。 */
 function pidIsMpv(pid) {
   return new Promise((resolve) => {
-    execFile('tasklist', ['/FI', `PID eq ${pid}`, '/FO', 'CSV', '/NH'], { windowsHide: true, timeout: 8000 }, (err, stdout) => {
+    execFile('tasklist', ['/FI', `PID eq ${pid}`, '/FO', 'CSV', '/NH'], { windowsHide: true, timeout: 8000, cwd: mpvHome() }, (err, stdout) => {
       if (err) return resolve(false);
       const hit = String(stdout || '').match(/"([^"]+)"/);
       resolve(Boolean(hit) && hit[1].toLowerCase() === 'mpv.exe');
@@ -650,14 +681,19 @@ async function alignExisting(s, { alignQueue = false } = {}) {
   const saved = readList();
   if (!saved.length) return s;
   try {
+    if (!state.queue.length) state.queue = saved;
+    if (state.index < 0) {
+      const want = readListIndex();
+      state.index = Math.max(0, Math.min(state.queue.length - 1, want >= 0 ? want : 0));
+    }
     const count = Number(await prop('playlist-count')) || 0;
-    if (count === saved.length) return s;
-    await ipc(['playlist-clear'], 3000);
-    for (const it of saved) if (it.url) await ipc(['loadfile', it.url, 'append'], 3000);
-    const idx = Math.max(0, Math.min(saved.length - 1, state.index >= 0 ? state.index : 0));
-    await ipc(['set_property', 'playlist-pos', idx], 3000);
-    state.queue = saved.slice();
-    state.index = idx;
+    if (count > 0) { await rebuildWin(); return s; }
+    /* 3.0.20：只投「当前这首」，不再把整条队列 append 进去。 */
+    const url = await urlFor(state.index);
+    if (!url) return s;
+    await ipc(['loadfile', url, 'replace'], 3000);
+    await rebuildWin();
+    await ensureNext();
     saveList();
   } catch { /* 重建失败就让它保持原样，playUrl 那边还有兜底 */ }
   return s;
@@ -693,7 +729,10 @@ async function ensureRunning(volume, restore = true, alignQueue = false) {
     `--log-file=${logPath('mpv.log')}`,
   ];
   try {
-    const child = spawn(mpvExe(), args, { detached: true, stdio: 'ignore', windowsHide: true });
+    /* 3.0.17（用户口径）：MPV 与插件/宿主彻底脱钩 —— 工作目录落在 mpv 自己的目录，
+       不继承宿主 Electron 的 `resources\app`（否则进程一直锁着 resources，
+       Coopanion 升级改名必失败）；环境也剥掉 ELECTRON_* 那套。 */
+    const child = spawn(mpvExe(), args, detachOpts(mpvHome()));
     // 0.2.56：自己记 pid —— 以后要杀就是 process.kill 一下，不用再去问系统「哪只是我们的」。
     if (child && child.pid) writePid(child.pid);
     child.on('error', (e) => { state.lastErr = `spawn: ${String((e && e.message) || e)}`; clearPid(child.pid); });
@@ -744,6 +783,8 @@ export async function playUrl(url, meta = {}) {
        都要从 current() 里读到它们，丢了就只能退回按歌名搜（同名另一首就串了）。 */
     songmid: meta.songmid || '', mediaMid: meta.mediaMid || '',
     source: meta.source || '',
+    /* 3.0.20：记下这条链是什么时候取的，投递前据此判新旧。 */
+    urlAt: Date.now(),
   });
   let r;
   if (mode === 'clear') {
@@ -753,23 +794,48 @@ export async function playUrl(url, meta = {}) {
     }
     state.queue = [item];
     state.index = 0;
+    state.win = [];
+    orderCache = null;
+    try { unlinkSync(ORDER_FILE); } catch { /* 本来就没有 */ }
+    await rebuildWin();
+    await ensureNext();
   } else {
     if (!state.queue.length) state.queue = readList();
-    /* ensureRunning 已经把旧队列恢复回 MPV；如果这里是已运行中的 MPV 但列表为空，
-       先把落盘的旧队列补进去，再追加新歌。 */
-    const count = Number(await prop('playlist-count')) || 0;
-    if (count === 0 && state.queue.length) {
-      for (const it of state.queue) {
-        if (it.url) await ipc(['loadfile', it.url, 'append'], 3000);
-      }
-    }
+    /* 3.0.20：窗口模式不再把整条旧队列塞进 MPV —— 只追加这一首，
+       切过去之后再补「下一首」，前面多余的由 pruneWin 收掉。 */
+    state.queue.push(item);
+    const qNew = state.queue.length - 1;
     r = await ipc(['loadfile', String(url), 'append'], 5000);
     if (!r || (r.error && r.error !== 'success')) {
+      state.queue.pop();
       return { ok: false, error: `mpv 不收这个地址：${String((r && r.error) || '无响应').slice(0, 120)}` };
     }
-    state.queue.push(item);
-    state.index = state.queue.length - 1;
-    await ipc(['set_property', 'playlist-pos', state.index], 3000);
+    await rebuildWin();
+    const pl = await prop('playlist');
+    const at = Array.isArray(pl) ? pl.length - 1 : -1;
+    /* 4.0.0：这里以前是「发了就不管」—— 实测点《平凡之路》出现过
+       「条目进了队列、MPV 还在放上一首、界面却报成功」（流水里三条 ok:true，
+       playlist-pos 从来没切过去）。playlist-play-index 有可能在上一首仍在预加载时被吞掉，
+       所以看一眼回执，失败了重试一次；两次都不成就如实回失败，别让上层以为在放。 */
+    let sw = null;
+    if (at >= 0) {
+      sw = await ipc(['playlist-play-index', at], 3000);
+      if (!sw || (sw.error && sw.error !== 'success')) {
+        await ipc(['playlist-play-index', at], 3000).then((x) => { sw = x; }, () => {});
+      }
+    }
+    if (!sw || (sw.error && sw.error !== 'success')) {
+      saveList();
+      return {
+        ok: false,
+        reason: 'no-switch',
+        error: 'MPV 没接住这次切歌（这条已经进队列，可以在「播放队列」里手动点）',
+      };
+    }
+    state.index = qNew;
+    await rebuildWin();
+    await ensureNext();
+    await pruneWin();
     if (mode === 'limit') await trimTo(limit);
   }
   /* 0.2.18：不再全局设置 force-media-title —— 它会在切歌/自动下一首后变成上一首的残留。
@@ -803,12 +869,14 @@ export async function enqueueUrl(url, meta = {}) {
     /* 0.2.71：同 playUrl，QQ 队列也要留住 songmid / media_mid。 */
     songmid: meta.songmid || '', mediaMid: meta.mediaMid || '',
     source: meta.source || '',
+    urlAt: Date.now(),
   }));
   if (state.index < 0) {
     state.index = 0;
     saveNow(state.queue[0]);
   }
   if (mode === 'limit') await trimTo(limit);
+  await rebuildWin();
   saveList();
   return { ok: true, queued: state.queue.length };
 }
@@ -865,27 +933,43 @@ export async function seekTo(sec) {
   return { ok: true, timePos: t };
 }
 
-/** 从播放列表里删掉指定位置（面板上的叉）。删当前这首时让 MPV 自己接下一首。 */
+/** 从播放列表里删掉指定位置（面板上的叉）。
+ *  3.0.20：`index` 是**我们队列的下标**，窗口里只有 2~3 项，所以先换算成 MPV 里的位置。
+ *  删当前这首：按用户口径「立即打断、直接放下一首」—— mpv 后面还有项时它自己切，
+ *  没有就由我们补投并开播。 */
 export async function removeAt(index) {
   if (!state.queue.length) state.queue = readList();
-  const s = await status();
-  if (s && Number.isInteger(s.playlistPos) && s.playlistPos >= 0) state.index = s.playlistPos;
+  await rebuildWin();
   const target = Number(index);
   if (!Number.isInteger(target) || target < 0 || target >= state.queue.length) return { ok: false, error: '队列里没有这一首' };
   const wasCurrent = target === state.index;
   const it = state.queue[target];
   const up = await ensureRunning(state.volume);
   if (up) {
-    const r = await ipc(['playlist-remove', target], 3000);
-    if (!r || (r.error && r.error !== 'success')) return { ok: false, error: 'mpv 不删这一首' };
+    const w = state.win.find((x) => x.q === target);
+    if (w) {
+      const pl = await prop('playlist');
+      const at = Array.isArray(pl) ? pl.findIndex((e) => Number(e && e.id) === w.eid) : -1;
+      if (at >= 0) {
+        const r = await ipc(['playlist-remove', at], 3000);
+        if (!r || (r.error && r.error !== 'success')) return { ok: false, error: 'mpv 不删这一首' };
+      }
+    }
   }
   state.queue.splice(target, 1);
+  fixOrderAfterRemove(target);
   if (target < state.index) state.index -= 1;
+  state.win = state.win
+    .filter((x) => x.q !== target)
+    .map((x) => (x.q > target ? { ...x, q: x.q - 1 } : x));
   if (wasCurrent) {
-    const after = up ? await status() : null;
-    state.index = after && Number.isInteger(after.playlistPos) && after.playlistPos >= 0
-      ? after.playlistPos
-      : Math.min(target, state.queue.length - 1);
+    if (state.index >= state.queue.length) state.index = state.queue.length - 1;
+    /* 删当前项时 mpv 会停住（实测：后面有项它会自动切，没有就进 idle）。
+       统一按用户口径处理：立刻放下一首。 */
+    if (state.index >= 0) await playAt(state.index);
+  } else {
+    await ensureNext();
+    await pruneWin();
   }
   if (!state.queue.length) {
     state.index = -1;
@@ -902,10 +986,10 @@ export async function stop() {
   const s = await status();
   if (!s) return { ok: true, note: '本来就没在跑' };
   await ipc(['quit']);
-  state.queue = [];
-  state.index = -1;
-  try { unlinkSync(NOW_FILE); } catch { /* 本来就没有 */ }
-  try { unlinkSync(LIST_FILE); } catch { /* 本来就没有 */ }
+  /* 3.0.20（用户口径）：队列是我们的真源，MPV 只是播放器 ——
+     收掉播放器不等于清空队列，所以 mpv-list.json / mpv-now.json 都保留。 */
+  state.win = [];
+  state.startedAt = 0;
   return { ok: true };
 }
 
@@ -931,7 +1015,10 @@ export function current(pos = -1) {
   return readNow();
 }
 
-/** 设置播放模式：off / loop（列表循环）/ shuffle（随机）/ single（单曲循环）。 */
+/** 设置播放模式：off / loop（列表循环）/ shuffle（随机）/ single（单曲循环）。
+ *  3.0.20（用户口径）：MPV 的播放列表由我们控 —— 除「单曲」用 MPV 的 loop-file，
+ *  其余模式**都不让 MPV 自己随机/循环**（它只有窗口里的 2~3 项，一循环就锁在那几首上）。
+ *  随机顺序由 ensureOrder() 在本地洗一次并固定。 */
 export async function setMode(mode) {
   const m = ['off', 'loop', 'shuffle', 'single'].includes(String(mode)) ? String(mode) : 'off';
   const s = await status();
@@ -942,23 +1029,22 @@ export async function setMode(mode) {
       await ipc(['set_property', 'loop-file', 'inf'], 2000);
       await ipc(['set_property', 'loop-playlist', 'no'], 2000);
       await ipc(['set_property', 'shuffle', false], 2000);
-    } else if (m === 'loop') {
-      await ipc(['set_property', 'loop-playlist', 'inf'], 2000);
-      await ipc(['set_property', 'loop-file', 'no'], 2000);
-      await ipc(['set_property', 'shuffle', false], 2000);
-    } else if (m === 'shuffle') {
-      await ipc(['set_property', 'loop-file', 'no'], 2000);
-      /* 0.2.21：随机要「永远点不完」—— 同时让列表无限循环；
-         手动下一首由 next() 随机跳，自动播到队尾也由 MPV 接着随机。 */
-      await ipc(['set_property', 'loop-playlist', 'inf'], 2000);
-      await ipc(['set_property', 'shuffle', true], 2000);
     } else {
       await ipc(['set_property', 'loop-file', 'no'], 2000);
       await ipc(['set_property', 'loop-playlist', 'no'], 2000);
       await ipc(['set_property', 'shuffle', false], 2000);
+      /* 第一次切进随机（或从别的模式切回来）重新洗一次；
+         一直停在随机上就不洗 —— 用户口径「不动它就是这个顺序」。 */
+      if (m === 'shuffle') {
+        const prev = readMode();
+        if (prev !== 'shuffle') reshuffle();
+        else ensureOrder();
+      }
     }
     /* 0.2.53：他切过就记住，MPV 下次起来按这个来；默认是随机（见 DEFAULT_MODE） */
     writeMode(m);
+    /* 模式变了「下一首是谁」就变了，窗口里那一首可能不再该是下一首：重排窗口。 */
+    if (m !== 'single') { await ensureNext(); await pruneWin(); }
     return { ok: true, mode: m };
   } catch (e) {
     return { ok: false, error: String((e && e.message) || e) };
@@ -1001,6 +1087,8 @@ export async function quitMpv(reason = 'idle') {
 /** 0.2.55（用户口径）：空闲 10 分钟就把 MPV 收掉 —— 判据是「真没加载任何文件」（idle），
  *  暂停在中途的不算：那还算在听，杀了他会丢位置。 */
 async function idleTick() {
+  /* 3.0.20：常驻模式下不判空闲（只在关掉「不随宿主」时才恢复 10 分钟自收）。 */
+  if (keepAlive) return { ok: true, skipped: 'keepalive' };
   const s = await status();
   if (!s) return { ok: true, skipped: 'no-mpv' };
   if (!s.idle) { touch(); return { ok: true, skipped: 'busy' }; }
@@ -1022,41 +1110,19 @@ export function stopIdleWatch() {
 /** 自测用：立刻跑一次空闲判定（不等到 30 秒的 tick）。 */
 export async function idleCheckNow() { return idleTick(); }
 
-/** 队列里切到指定下标（播放列表点击用）。 */
+/** 队列里切到指定下标（播放列表点击用）。3.0.20 起走窗口：窗口里有的直接切，没有就重新投。 */
 export async function jumpToIndex(index) {
   if (!state.queue.length) state.queue = readList();
-  const s = await status();
-  if (s && Number.isInteger(s.playlistPos) && s.playlistPos >= 0) state.index = s.playlistPos;
-  const target = Number(index);
-  if (!Number.isInteger(target) || target < 0 || target >= state.queue.length) return { ok: false, error: '队列里没有这一首' };
-  const it = state.queue[target];
-  const up = await ensureRunning(state.volume);
-  if (!up) return { ok: false, error: 'mpv 没在跑' };
-  /* 0.2.18：必须切 playlist-pos，不能 loadfile replace —— replace 会把整条队列压成一首，
-     下一首之后就再也回不到上一首（实测就是这个症状）。 */
-  let r = await ipc(['set_property', 'playlist-pos', target], 5000);
-  if (!r || (r.error && r.error !== 'success')) {
-    // 队列文件与 MPV 实际列表对不上时，才退回单曲替换；至少这首能放出来。
-    r = await ipc(['loadfile', it.url, 'replace'], 5000);
-    if (!r || (r.error && r.error !== 'success')) return { ok: false, error: 'mpv 不收这个地址' };
-  }
-  state.index = target;
-  saveNow(it);
-  saveList();
-  await ipc(['set_property', 'pause', false]);
-  return { ok: true, title: it.title, artist: it.artist, index: state.index };
+  return jumpToIndexNew(index);
 }
 
-/** 队列里切到下一首 / 上一首（都是我们自己记过的地址，不用重新取链）。 */
+/** 队列里切到下一首 / 上一首（3.0.20：由我们的顺序决定，不再让 MPV 随机跳）。 */
 async function jumpTo(delta) {
   if (!state.queue.length) state.queue = readList();
-  const s = await status();
-  if (s && Number.isInteger(s.playlistPos) && s.playlistPos >= 0) state.index = s.playlistPos;
-  const target = state.index + delta;
-  if (target < 0) return { ok: false, error: '已经是第一首了' };
-  const it = state.queue[target];
-  if (!it) return { ok: false, error: '队列里没有下一首' };
-  return jumpToIndex(target);
+  await rebuildWin();
+  const target = delta > 0 ? nextQ(state.index) : prevQ(state.index);
+  if (target < 0) return { ok: false, error: delta > 0 ? '队列里没有下一首了' : '已经是第一首了' };
+  return jumpToIndexNew(target);
 }
 
 /** 随机模式：从队列里随机挑一首，不按顺序、不走到头就停。 */
@@ -1072,14 +1138,480 @@ async function jumpRandom() {
   return jumpToIndex(target);
 }
 
+/* 3.0.20：上下首一律按我们排好的顺序走（随机走 order，循环走环形），
+   不再让 MPV 的 shuffle 自己摇 —— 那会打破「序列固定」的语义。 */
 export async function next() {
-  const s = await status();
-  if (s && s.mode === 'shuffle') return jumpRandom();
-  return jumpTo(1);
+  if (!state.queue.length) state.queue = readList();
+  await rebuildWin();
+  const target = nextQ(state.index);
+  if (target < 0) return { ok: false, error: '队列里没有下一首了' };
+  return jumpToIndexNew(target);
 }
 
 export async function prev() {
-  const s = await status();
-  if (s && s.mode === 'shuffle') return jumpRandom();
-  return jumpTo(-1);
+  if (!state.queue.length) state.queue = readList();
+  await rebuildWin();
+  const target = prevQ(state.index);
+  if (target < 0) return { ok: false, error: '已经是第一首了' };
+  return jumpToIndexNew(target);
 }
+
+/* ================================================================== */
+/* 3.0.20 播放窗口（事件驱动）                                          */
+/*                                                                     */
+/* 用户口径：MPV 的播放列表完全由我们控制，它只当播放器。              */
+/*   · 窗口固定 [上一首, 当前, 下一首]，队列的唯一真源在 state.queue；  */
+/*   · URL 临投现取 + 投前验活（Range: bytes=0-0），不靠猜过期时间；    */
+/*   · 当前是谁只认 MPV 的事件（start-file / end-file），不靠轮询猜；   */
+/*   · MPV 侧 shuffle / loop-playlist 全关，随机与循环由我们排。        */
+/* ================================================================== */
+
+const WIN_SIZE = 3;
+const PRELOAD_SEC = 60;                 // 剩多少秒把下一首投进去
+const URL_FRESH_MS = 8 * 3600 * 1000;   // 链超过 8 小时当旧链，重投前重取
+const WHEEL_TICK_MS = 1500;
+const ORDER_FILE = statePath('mpv-order.json');
+
+/** URL 来源：由 world.js 注入（按 source 走 neteaseUrl / kugouUrl / qqVkey）。
+ *  返回 '' 表示取不到。mpvio 自己不引 playlink，避免循环依赖。 */
+let urlProvider = null;
+export function setUrlProvider(fn) { urlProvider = fn || null; }
+
+/* ---------------- 顺序（随机由我们排） ---------------- */
+
+let orderCache = null;
+function readOrder() {
+  try {
+    const j = JSON.parse(readFileSync(ORDER_FILE, 'utf8')) || {};
+    if (Array.isArray(j.order)) return j.order.filter((n) => Number.isInteger(n));
+    return null;
+  } catch { return null; }
+}
+function writeOrder(order) {
+  try {
+    writeFileSync(ORDER_FILE, JSON.stringify({ order, at: Date.now() }), 'utf8');
+  } catch { /* 记不下就这轮用内存的 */ }
+}
+/** 洗牌一次并固定：队列长度没变就沿用盘上同长的顺序。
+ *  用户口径「点了随机只打乱一次，不动它就一直这个顺序」。 */
+function ensureOrder(force = false) {
+  const n = state.queue.length;
+  if (!n) return [];
+  if (!force && orderCache && orderCache.length === n) return orderCache;
+  const disk = readOrder();
+  if (!force && disk && disk.length === n) { orderCache = disk; return orderCache; }
+  const idx = Array.from({ length: n }, (_, i) => i);
+  for (let i = idx.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(Math.random() * (i + 1));
+    const t = idx[i]; idx[i] = idx[j]; idx[j] = t;
+  }
+  orderCache = idx;
+  writeOrder(idx);
+  return idx;
+}
+export function reshuffle() {
+  orderCache = null;
+  return ensureOrder(true);
+}
+
+/** 队列里删掉第 target 项后，把随机顺序里的下标一起修正。 */
+function fixOrderAfterRemove(target) {
+  if (!orderCache) return;
+  const n = state.queue.length;                 // 调用方已 splice 过，这里拿到的是删后的长度
+  const next = orderCache
+    .filter((q) => q !== target)
+    .map((q) => (q > target ? q - 1 : q));
+  if (next.length !== n || next.some((q) => q < 0 || q >= n)) {
+    orderCache = null;
+    try { unlinkSync(ORDER_FILE); } catch { /* 本来就没有 */ }
+    return;
+  }
+  orderCache = next;
+  writeOrder(next);
+}
+
+/** 下一首在队列里的下标（按当前模式算）。-1 = 没有下一首。 */
+function nextQ(q) {
+  const n = state.queue.length;
+  if (!n) return -1;
+  const m = readMode();
+  if (m === 'single') return q >= 0 ? q : 0;      // 单曲：同一首（MPV loop-file 也开着）
+  if (m === 'shuffle') {
+    const ord = ensureOrder();
+    const at = ord.indexOf(q);
+    if (at < 0) return ord[0] === undefined ? -1 : ord[0];
+    return at + 1 < ord.length ? ord[at + 1] : -1;
+  }
+  if (m === 'loop') return (q + 1) % n;
+  return q + 1 < n ? q + 1 : -1;                  // off
+}
+
+/** 上一首在队列里的下标（按当前模式算）。-1 = 没有上一首。 */
+function prevQ(q) {
+  const n = state.queue.length;
+  if (!n) return -1;
+  const m = readMode();
+  if (m === 'single') return q >= 0 ? q : 0;
+  if (m === 'shuffle') {
+    const ord = ensureOrder();
+    const at = ord.indexOf(q);
+    if (at <= 0) return -1;
+    return ord[at - 1];
+  }
+  if (m === 'loop') return (q - 1 + n) % n;
+  return q > 0 ? q - 1 : -1;
+}
+
+/* ---------------- 取链 + 验活 ---------------- */
+
+/** 投前验活：只取 1 字节，200/206 且像音频就算可用。 */
+async function probeUrl(url) {
+  try {
+    const r = await fetch(url, {
+      method: 'GET',
+      headers: { Range: 'bytes=0-0', 'User-Agent': 'Mozilla/5.0' },
+      signal: AbortSignal.timeout(8000),
+    });
+    const ct = String(r.headers.get('content-type') || '').toLowerCase();
+    try { await r.body?.cancel(); } catch { /* 不读正文 */ }
+    if (r.status !== 200 && r.status !== 206) return false;
+    if (!ct) return true;                                   // CDN 不给类型时不卡
+    return /audio|mpeg|octet-stream|mp4|flac/.test(ct);
+  } catch { return false; }
+}
+
+/** 拿一首可用的直链：新鲜的直接用，旧的/失败的现取并验活。写回队列。 */
+async function urlFor(q) {
+  const it = state.queue[q];
+  if (!it) return '';
+  const fresh = it.url && Date.now() - (Number(it.urlAt) || 0) < URL_FRESH_MS;
+  let url = '';
+  if (fresh && await probeUrl(it.url)) return it.url;
+  if (urlProvider) {
+    try { url = String((await urlProvider(it)) || ''); } catch { url = ''; }
+  }
+  if (!url) url = String(it.url || '');
+  if (!url) return '';
+  if (!(await probeUrl(url))) return '';
+  it.url = url;
+  it.urlAt = Date.now();
+  state.queue[q] = it;
+  saveList();
+  return url;
+}
+
+/* ---------------- 窗口 ---------------- */
+
+function findQByUrl(url) {
+  const u = urlKey(url);
+  if (!u) return -1;
+  for (let i = 0; i < state.queue.length; i += 1) {
+    if (urlKey(state.queue[i].url) === u) return i;
+  }
+  return -1;
+}
+
+/** 按 MPV 实际的 playlist 重建 `state.win` / `state.index`。
+ *  窗口只有 2~3 项，按 eid 认项，不再用 URL 反查整条队列。 */
+async function rebuildWin() {
+  const pl = await prop('playlist');
+  if (!Array.isArray(pl)) return state.win;
+  applyPlaylist(pl);
+  const it = state.queue[state.index];
+  if (it) saveNow(it);
+  return state.win;
+}
+
+/** 窗口超长就删掉「当前之前」最早的那一项。永远不动正在播的。 */
+async function pruneWin() {
+  let guard = 0;
+  while (state.win.length > WIN_SIZE && guard < 8) {
+    guard += 1;
+    const curAt = state.win.findIndex((w) => w.q === state.index);
+    if (curAt <= 0) break;
+    const r = await ipc(['playlist-remove', 0], 3000);
+    if (!r || (r.error && r.error !== 'success')) break;
+    state.win.shift();
+  }
+}
+
+/** 保证窗口里有「下一首」。没有就现取链、验活、append。 */
+async function ensureNext() {
+  if (state.index < 0) return { ok: false, reason: 'no-current' };
+  /* 先跟 MPV 对一次账：enqueueUrl / 外部按键都可能让窗口变了，
+     不做这一步会重复 append 同一首（实测出过 count=3）。 */
+  await rebuildWin();
+  const nq = nextQ(state.index);
+  if (nq < 0) return { ok: false, reason: 'no-next' };
+  if (state.win.some((w) => w.q === nq)) return { ok: true, already: true, q: nq };
+  const url = await urlFor(nq);
+  if (!url) return { ok: false, reason: 'no-url', q: nq };
+  const r = await ipc(['loadfile', url, 'append'], 5000);
+  if (!r || (r.error && r.error !== 'success')) return { ok: false, reason: 'mpv-reject', q: nq };
+  await rebuildWin();
+  return { ok: true, q: nq };
+}
+
+/** 直接让某一首开始播：投它 + 投下一首 + 删掉多余的。用于点歌/切歌。 */
+export async function playAt(q, { autoPlay = true } = {}) {
+  const target = Number(q);
+  if (!Number.isInteger(target) || target < 0 || target >= state.queue.length) {
+    return { ok: false, error: '队列里没有这一首' };
+  }
+  const up = await ensureRunning(state.volume);
+  if (!up) return { ok: false, error: 'mpv 没在跑' };
+  const url = await urlFor(target);
+  if (!url) return { ok: false, error: '取不到可用直链' };
+  /* 清空窗口重投，保证顺序干净：当前 + 下一首。 */
+  await ipc(['playlist-clear'], 3000);
+  state.win = [];
+  const r = await ipc(['loadfile', url, 'replace'], 5000);
+  if (!r || (r.error && r.error !== 'success')) return { ok: false, error: 'mpv 不收这个地址' };
+  state.index = target;
+  state.queue[target].url = url;
+  state.queue[target].urlAt = Date.now();
+  saveList();
+  saveNow(state.queue[target]);
+  state.startedAt = Date.now();
+  await ipc(['set_property', 'pause', false], 2000);
+  await rebuildWin();
+  await ensureNext();
+  return { ok: true, index: state.index, title: state.queue[target].title };
+}
+
+/** 队列里切到指定下标（面板点击用）。 */
+export async function jumpToIndexNew(index) {
+  const target = Number(index);
+  if (!Number.isInteger(target) || target < 0 || target >= state.queue.length) {
+    return { ok: false, error: '队列里没有这一首' };
+  }
+  /* 目标已经在窗口里：直接让 MPV 切过去，不用重新取链。 */
+  const hit = state.win.find((w) => w.q === target);
+  if (hit) {
+    const pl = await prop('playlist');
+    const idx = Array.isArray(pl) ? pl.findIndex((e) => Number(e && e.id) === hit.eid) : -1;
+    if (idx >= 0) {
+      const r = await ipc(['playlist-play-index', idx], 5000);
+      if (r && (!r.error || r.error === 'success')) {
+        state.index = target;
+        saveNow(state.queue[target]);
+        saveList();
+        await ipc(['set_property', 'pause', false], 2000);
+        return { ok: true, index: target, title: state.queue[target].title };
+      }
+    }
+  }
+  return playAt(target);
+}
+
+/* ---------------- 事件长连接 ---------------- */
+
+let evSock = null;
+let evReconnect = null;
+let evSeq = 0;
+const evPending = new Map();
+const evQ = [];
+let evBusy = false;
+let wheelTimer = null;
+let lastIdleAt = 0;
+const END_HISTORY_MAX = 20;
+
+function evLog(...a) {
+  if (process.env.MPVIO_DEBUG) console.log('[mpvio]', ...a);
+}
+
+/** 长连接上发一条命令（比每条新开 socket 便宜得多）。 */
+function evCmd(commands, timeoutMs = 5000) {
+  return new Promise((resolve) => {
+    if (!evSock || evSock.destroyed) return resolve(null);
+    const id = ++evSeq;
+    const timer = setTimeout(() => { evPending.delete(id); resolve(null); }, timeoutMs);
+    evPending.set(id, (msg) => { clearTimeout(timer); resolve(msg); });
+    try {
+      evSock.write(`${JSON.stringify({ command: commands, request_id: id })}\n`);
+    } catch {
+      clearTimeout(timer); evPending.delete(id); resolve(null);
+    }
+  });
+}
+
+async function evGet(name, timeoutMs = 3000) {
+  const r = await evCmd(['get_property', name], timeoutMs);
+  return r && r.error === 'success' ? r.data : null;
+}
+
+/** 事件入口：串行处理，避免两次 refill 撞在一起。 */
+function pushEvent(e) {
+  evQ.push(e);
+  if (!evBusy) pumpEvents();
+}
+
+async function pumpEvents() {
+  if (evBusy) return;
+  evBusy = true;
+  try {
+    while (evQ.length) {
+      const e = evQ.shift();
+      try { await handleEvent(e); } catch (err) {
+        state.lastErr = `ev:${String((err && err.message) || err).slice(0, 120)}`;
+      }
+    }
+  } finally { evBusy = false; }
+}
+
+async function handleEvent(e) {
+  const ev = String(e.event || '');
+  if (ev === 'start-file') {
+    await rebuildWin();
+    await ensureNext();
+    await pruneWin();
+    return;
+  }
+  if (ev === 'end-file') {
+    const reason = String(e.reason || '');
+    const eid = Number(e.playlist_entry_id) || 0;
+    evLog('end-file', reason, eid);
+    if (reason === 'eof') {
+      /* 正常播完：MPV 会自己接窗口里的下一项（实测零间隙）。
+         如果窗口里没有下一项（预投没赶上，播完就停住），这里补投并开播。 */
+      await rebuildWin();
+      await ensureNext();
+      const idleNow = await prop('idle-active');
+      if (idleNow === true && state.queue.length) {
+        const pl = await prop('playlist');
+        if (Array.isArray(pl) && pl.length) {
+          const cur = pl.findIndex((x) => x && x.current === true);
+          if (cur < 0) await ipc(['playlist-play-index', 0], 3000);
+        } else if (state.index >= 0) {
+          await playAt(state.index);
+        }
+      }
+      return;
+    }
+    if (reason === 'error') {
+      /* 这首打不开（403 / 链过期）：重取链替换掉这一项，重试一次。 */
+      const w = state.win.find((x) => x.eid === eid) || state.win.find((x) => x.q === state.index);
+      if (!w) return;
+      const it = state.queue[w.q];
+      if (!it) return;
+      it.urlAt = 0;                     // 强制重取
+      const url = await urlFor(w.q);
+      if (!url) {
+        state.lastErr = `bad-url:${String(it.title || '').slice(0, 40)}`;
+        return;
+      }
+      const pl = await prop('playlist');
+      const idx = Array.isArray(pl) ? pl.findIndex((x) => Number(x && x.id) === eid) : -1;
+      if (idx < 0) return;
+      await ipc(['loadfile', url, 'append'], 5000);
+      await rebuildWin();
+      const pl2 = await prop('playlist');
+      const newIdx = Array.isArray(pl2) ? pl2.length - 1 : -1;
+      if (newIdx >= 0) {
+        await ipc(['playlist-move', newIdx, idx], 3000);
+        await ipc(['playlist-play-index', idx], 3000);
+      }
+      await rebuildWin();
+      return;
+    }
+    /* stop：我们主动切/删引起的，状态已由调用方维护，这里只对齐。 */
+    if (reason === 'stop') await rebuildWin();
+    return;
+  }
+  if (ev === 'idle') {
+    /* 窗口播空进 idle：循环/随机模式下接着放下一首；off 模式到头就停。
+       防抖 3 秒，避免一次 idle 被重复处理成多次 playAt。 */
+    const now = Date.now();
+    if (now - lastIdleAt < 3000) return;
+    lastIdleAt = now;
+    if (!state.queue.length || state.index < 0) return;
+    const nq = nextQ(state.index);
+    if (nq < 0) return;
+    await playAt(nq);
+    return;
+  }
+}
+
+function attachEvents() {
+  if (evSock && !evSock.destroyed) return;
+  if (evReconnect) return;
+  const sock = net.connect({ path: MPV_PIPE });
+  evSock = sock;
+  let buf = '';
+  sock.on('connect', () => { evLog('events connected'); });
+  sock.on('data', (d) => {
+    buf += d.toString('utf8');
+    const lines = buf.split(/\r?\n/);
+    buf = lines.pop() || '';
+    for (const line of lines) {
+      const s = line.trim();
+      if (!s) continue;
+      let msg;
+      try { msg = JSON.parse(s); } catch { continue; }
+      if (msg && msg.request_id && evPending.has(msg.request_id)) {
+        const cb = evPending.get(msg.request_id);
+        evPending.delete(msg.request_id);
+        cb(msg);
+        continue;
+      }
+      if (msg && msg.event) pushEvent(msg);
+    }
+  });
+  sock.on('error', () => { /* 交给 close 处理 */ });
+  sock.on('close', () => {
+    if (evSock === sock) evSock = null;
+    for (const [, cb] of evPending) cb(null);
+    evPending.clear();
+    scheduleReconnect();
+  });
+}
+
+function scheduleReconnect() {
+  if (evReconnect) return;
+  evReconnect = setTimeout(() => {
+    evReconnect = null;
+    attachEvents();
+  }, 3000);
+  if (evReconnect.unref) evReconnect.unref();
+}
+
+/** 每 1.5 秒维护一次窗口：剩 60 秒就补投下一首。 */
+async function wheelTick() {
+  if (!evSock || evSock.destroyed) { attachEvents(); return { ok: false, reason: 'no-events' }; }
+  const idle = await evGet('idle-active');
+  if (idle === null) return { ok: false, reason: 'no-mpv' };
+  if (idle === true) {
+    if (state.queue.length && state.index >= 0) {
+      const nq = nextQ(state.index);
+      if (nq >= 0) await playAt(nq);
+    }
+    return { ok: true, idle: true };
+  }
+  const dur = Number(await evGet('duration')) || 0;
+  const pos = Number(await evGet('time-pos')) || 0;
+  if (dur > 0 && dur - pos <= PRELOAD_SEC) await ensureNext();
+  else if (!state.win.some((w) => w.q === nextQ(state.index))) await ensureNext();
+  await pruneWin();
+  return { ok: true, remain: dur > 0 ? Math.max(0, dur - pos) : -1 };
+}
+
+export function startWheel() {
+  attachEvents();
+  if (wheelTimer) return;
+  wheelTimer = setInterval(() => { wheelTick().catch(() => {}); }, WHEEL_TICK_MS);
+  if (wheelTimer.unref) wheelTimer.unref();
+}
+
+export function stopWheel() {
+  if (wheelTimer) { clearInterval(wheelTimer); wheelTimer = null; }
+  if (evReconnect) { clearTimeout(evReconnect); evReconnect = null; }
+  if (evSock) { try { evSock.destroy(); } catch { /* 已断 */ } evSock = null; }
+}
+
+/** 自测用：立刻跑一次窗口维护。 */
+export async function wheelCheckNow() {
+  attachEvents();
+  await new Promise((r) => setTimeout(r, 400));
+  return wheelTick();
+}
+

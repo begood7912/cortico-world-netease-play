@@ -43,9 +43,9 @@ const IDS = (() => {
  * 0.16.62：上限从 100 放到 300 —— 单榜要「整榜全取」，卡在 100 就拿不全。
  * 榜本身最多也就 200 首上下，所以 300 实际等于「拿满」。
  */
-const TAKE = Math.min(300, Math.max(5, Number(P.take) || 300));
+const TAKE = Math.min(500, Math.max(5, Number(P.take) || 500));
 /** 请求服务端时先多要一点再切 —— 有的榜会回不足 n 条，切完不至于太少。 */
-const ASK = Math.max(TAKE, 500);
+const ASK = Math.max(TAKE, 520);
 
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36';
 
@@ -54,27 +54,53 @@ function out(obj) {
 }
 
 /** 直接请求公开榜单接口；不读客户端 cookie，不带登录态。 */
-async function fetchChart(id) {
-  const url = `https://music.163.com/api/v6/playlist/detail?id=${encodeURIComponent(id)}&n=${ASK}`;
-  const res = await fetch(url, {
-    headers: {
-      'User-Agent': UA,
-      Referer: 'https://music.163.com/',
-      Accept: 'application/json,text/plain,*/*',
-    },
-    signal: AbortSignal.timeout(20000),
-  });
+const HDRS = {
+  'User-Agent': UA,
+  Referer: 'https://music.163.com/',
+  Accept: 'application/json,text/plain,*/*',
+};
+
+async function fetchJson(url) {
+  const res = await fetch(url, { headers: HDRS, signal: AbortSignal.timeout(20000) });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  const j = await res.json();
+  return res.json();
+}
+
+/**
+ * 3.0.15（用户查出来的）：`/api/v6/playlist/detail` 的 `n` 参数基本被忽略 ——
+ * 热歌榜回 200 首，民谣榜（50 首）、网络热歌榜（100 首）只回前 10 首，池子因此被砍成 217。
+ * 改成两步：detail 只拿 trackIds / trackCount / 榜名，再用 `/api/song/detail?ids=[...]` 分批换详情，
+ * 每批 200 个 id，按 trackIds 原顺序拼回去 —— 这样榜里有几首就取几首。
+ * 拿不到（接口抽风）就退回 detail 自带的那几首，不整榜失败。
+ */
+async function fetchChart(id) {
+  const j = await fetchJson(`https://music.163.com/api/v6/playlist/detail?id=${encodeURIComponent(id)}&n=${ASK}`);
   const pl = j && j.playlist;
-  if (!pl || !Array.isArray(pl.tracks)) throw new Error(`响应没有 playlist.tracks（code ${j && j.code}）`);
+  if (!pl) throw new Error(`响应没有 playlist（code ${j && j.code}）`);
+  let tracks = Array.isArray(pl.tracks) ? pl.tracks : [];
+  const ids = ((pl.trackIds) || []).map((t) => t && t.id).filter(Boolean).slice(0, TAKE);
+  if (ids.length > tracks.length) {
+    try {
+      const got = [];
+      for (let i = 0; i < ids.length; i += 200) {
+        const chunk = ids.slice(i, i + 200);
+        const u = `https://music.163.com/api/song/detail?ids=${encodeURIComponent(JSON.stringify(chunk))}`;
+        const g = await fetchJson(u);
+        if (g && Array.isArray(g.songs)) got.push(...g.songs);
+      }
+      const byId = new Map(got.map((s) => [String(s.id), s]));
+      const ordered = ids.map((x) => byId.get(String(x))).filter(Boolean);
+      if (ordered.length > tracks.length) tracks = ordered;
+    } catch { /* 批量接口不通就用手上这些，别整榜失败 */ }
+  }
+  if (!tracks.length) throw new Error(`响应没有 tracks（code ${j && j.code}）`);
   return {
     id: String(id),
     ok: true,
     name: pl.name,
     updateTime: pl.updateTime,
     trackCount: pl.trackCount,
-    tracks: pl.tracks.slice(0, TAKE),
+    tracks: tracks.slice(0, TAKE),
   };
 }
 

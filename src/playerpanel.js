@@ -26,6 +26,7 @@ import { kugouToken, mpvExe } from './kugoupanel.js';
 import { NETEASE_TIERS, neteaseTierOf } from './neteasepanel.js';
 import { clearKugouQueue } from './kgqueue.js';
 import { dlDirOf, normDir, DL_DIR_DEFAULT } from './download.js';
+import { setKeepAlive as setMpvKeepAlive } from './mpvio.js';
 
 /** #38：MPV 三档音质 —— 酷狗/网易云共用同一套档位；选中即写即生效，下一次取链按档走。 */
 export const TIERS = NETEASE_TIERS;
@@ -265,6 +266,8 @@ export function playerSnapshot(cfg) {
       max: LIST_LIMIT_MAX,
       defaultLimit: LIST_LIMIT_DEFAULT,
     },
+    /* 3.0.20（用户口径）：MPV 是否常驻（不随宿主退出）。默认开。 */
+    keepAlive: c.mpvKeepAlive !== false,
     /* 3.0.6（用户口径）：「下载」存到哪 —— 默认 D:\陪听MP3，可改、可用系统对话框挑。 */
     dl: {
       dir: dlDirOf(c),
@@ -317,6 +320,14 @@ export function playerSet(ctx, cfg, a) {
     if (!Number.isFinite(n)) return { ...playerSnapshot(cfg), ok: false, error: '列表上限要填一个整数' };
     const clamped = Math.max(LIST_LIMIT_MIN, Math.min(LIST_LIMIT_MAX, n));
     persist(ctx, cfg, { mpvListLimit: clamped });
+    return { ok: true, saved: true, ...playerSnapshot(cfg) };
+  }
+  /* 3.0.20（用户口径）：MPV 常驻开关。勾上 = 宿主退出不带走 MPV；去掉 = 随宿主动作。
+     保存后立刻把新口径交给 mpvio（空闲自杀那层也按它走），不用等下次启动。 */
+  if (a && a.keepAlive != null) {
+    const on = a.keepAlive === true || a.keepAlive === 'true' || a.keepAlive === 1;
+    persist(ctx, cfg, { mpvKeepAlive: on });
+    setMpvKeepAlive(on);
     return { ok: true, saved: true, ...playerSnapshot(cfg) };
   }
   /* 3.0.6（用户口径）：「下载」存到哪。只用绝对路径（D:\陪听MP3 / \\NAS\share），

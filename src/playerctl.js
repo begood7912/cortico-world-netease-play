@@ -20,8 +20,29 @@ import { playOnBackend } from './playerplay.js';
 import { takeKugouQueue } from './kgqueue.js';
 import { qqState, qqControl, qqSeek, qqVolume, qqMute } from './qqclient.js';
 import { neteaseResolve, kugouResolve } from './playlink.js';
-import { getTrack, ensureTrack } from './trackdb.js';
+import { getTrack, ensureTrack, putTrack } from './trackdb.js';
+import { fixPick } from './fastplay.js';
 import { state, ensureDir } from './store.js';
+import { event } from './log.js';
+import { cachedCover } from './covers.js';
+
+/* 4.0.0（用户口径）：此刻页的播放列表照记忆页那张抽屉做，行里要有封面。
+   队列项本身只有歌名/歌手/音源，这里用封面索引同步补一枪（只读内存+磁盘，不联网）；
+   没有就留空，前端退回「首字色块」。地址统一换成小图（行里只有 28px）。 */
+const thumbUrl = (u) => {
+  let s = String(u || '');
+  if (!s) return '';
+  if (/music\.126\.net/.test(s)) {
+    if (!/[?&]param=/.test(s)) s += '?param=120y120';
+    return s;
+  }
+  s = s.replace('/stdmusic/240/', '/stdmusic/120/');
+  s = s.replace(/T002R300x300M000/, 'T002R150x150M000');
+  return s;
+};
+const withCover = (q) => (Array.isArray(q)
+  ? q.map((it) => ((it && it.cover) ? it : { ...it, cover: thumbUrl(cachedCover(it && it.title, it && it.artist)) }))
+  : q);
 
 const str = (v) => String(v == null ? '' : v).trim();
 
@@ -47,7 +68,7 @@ const IDENTITY_ERR_FILE = state('identity-errors.jsonl');
 const identErrSeen = new Set();
 function logIdentityError(obj) {
   const key = [
-    obj.source, obj.id, obj.hash, obj.mpvTitle, obj.mpvArtist,
+    obj.phase || '', obj.source, obj.id, obj.hash, obj.mpvTitle, obj.mpvArtist,
     obj.queueTitle, obj.queueArtist, obj.officialTitle, obj.officialArtist,
     (obj.mismatch || []).join(','),
   ].join('|');
@@ -372,7 +393,22 @@ export async function ctlState(cfg, nowIn) {
     const s = await mpvio.status();
     /* 0.2.54（用户口径）：MPV 没在跑时状态条也别空着 —— 显示盘上记着的音量，
        它就是要起的那个值；这样「设好就一直保持」在没放歌的时候也看得见。 */
-    if (!s) return { ...base, volume: mpvio.savedVolume(), detected: 'mpv', via: VIA.mpv, viaEn: VIA_EN.mpv, error: mpvio.mpvExists() ? 'MPV 没在跑' : '本机还没有 mpv' };
+    if (!s) {
+      /* 3.0.20（用户口径）：MPV 没在跑也要把队列读出来 —— 队列本来就落盘在
+         `data/mpv-list.json`，`queueSnapshot()` 在没有内存队列时就读盘，纯 fs，不 spawn。
+         以前这里直接给 base 里的空队列，所以「切到 MPV 档、还没点歌」时列表永远是空的。 */
+      const q0 = mpvio.queueSnapshot(-1);
+      return {
+        ...base,
+        volume: mpvio.savedVolume(),
+        queue: withCover(q0.queue),
+        queueIndex: -1,
+        detected: 'mpv',
+        via: VIA.mpv,
+        viaEn: VIA_EN.mpv,
+        error: mpvio.mpvExists() ? 'MPV 没在跑' : '本机还没有 mpv',
+      };
+    }
     /* 0.2.46：MPV 网易云的 obj%2F 标题里没有 ID；先按 playlist filename 的 songId
        查本地/官方，回填当前行的标题和歌手，再走后面的身份核对。idle 时没有当前曲目，
        不拿旧队列去回填。 */
@@ -413,7 +449,7 @@ export async function ctlState(cfg, nowIn) {
       durSec: caps.progress ? s.duration : null,
       volume: Math.round(s.volume || 0),
       mode: s.mode || 'off',
-      queue: queueNow,
+      queue: withCover(queueNow),
       queueIndex: q.index,
     };
   }
@@ -579,4 +615,219 @@ export async function ctlState(cfg, nowIn) {
 export function ctlLabel(cfg) {
   const m = playerMeta(cfg);
   return { id: m.id, label: m.label, labelEn: m.labelEn, source: m.source, backend: m.backend };
+}
+
+/* ---------------------------------------------------------------------------
+   4.0.0（用户口径 2026-12-05）：「歌曲播放之后要补查一次；如果放的不对，就重新核对
+   一次歌名 —— 这是防止数据库的污染。」
+
+   跟 0.2.33 的 mpvIdentity 分工不同：那条是**读播放条**时核对（3 秒一跳、被动）；
+   这里补的是**点歌那一刻**没人管的那一段 ——
+     · finish() 里 recordPick 是按「请求的那条」写的账本，实际放出来的是不是同一首、
+       歌名对不对，只有放起来之后才知道；
+     · direct 之后更是如此：页面点歌只认 ID，ID 万一指错，账本和曲库就跟着错。
+
+   核对口径完全沿用 0.2.33（不另立新规）：
+     先用 ID/hash/songmid 查曲库，没有才查官方（ensureTrack，查到写回曲库）；
+     再对歌手、按时长（按秒取整，±1 秒）、最后回判歌名 ——
+     只有歌名对不上、歌手和时长都对 → 认定「库里这条 ID 的歌名记错了」，
+     用实际播放的标题纠正曲库 + 点歌账本（fixPick 只改名、不加次数）；
+     歌手或时长也对不上 → 保留当前标题，只写 identity-errors，一律不动曲库。
+   ID 都对不上（放出来的是另一条）→ 只记现场，曲库和账本都不碰。
+   --------------------------------------------------------------------------- */
+
+/* 4.0.0（2026-12-05 检查后修）：原来只等 1.8 秒看一次就下结论，实测会误报 ——
+   点歌返 ok 只代表命令被收下，那时 MPV 往往还在放上一首（预加载/排队/被接力顶掉），
+   1.8 秒看到的还是旧歌，于是「点《巷口》→ 看到《珊瑚海》」被记成 id-mismatch，
+   防污染的功能自己往 identity-errors 里写了 4 条假记录。现在改成轮询：
+   先等 1.5 秒，再每 0.6 秒看一次，最多等到 9 秒；
+   · 看到目标 ID（后端没有 ID 时按歌名）→ 那一刻才做核对；
+   · 一直没看到 → 只写一条 play.verify（not-reached），**不记 identity-errors、不动曲库账本**。 */
+const VERIFY_DELAY_MS = 1500;
+const VERIFY_POLL_MS = 600;
+const VERIFY_MAX_MS = 9000;
+/* 只核对「最后一次点歌」：连点两首时，前一次的核对直接作废，免得把后点的那首记成放错了。 */
+let verifyToken = 0;
+
+/** 点歌成功后挂一次延迟核对（不 await、不阻塞播放；定时器 unref，不拖住进程退出）。 */
+export function schedulePlayVerify(cfg, backendId, want = {}, delayMs = VERIFY_DELAY_MS) {
+  const w = {
+    title: str(want && want.title),
+    artist: str(want && want.artist),
+    id: str(want && want.id),
+    hash: str(want && want.hash).toUpperCase(),
+    songmid: str(want && want.songmid),
+    mixSongId: str(want && want.mixSongId),
+    source: str(want && want.source),
+    client: str(want && want.client) || str(backendId),
+    preview: !!(want && want.preview),
+  };
+  if (!w.title) return;
+  const my = (verifyToken += 1);
+  const t = setTimeout(() => { verifyAfterPlay(cfg, w, my).catch(() => { /* 核对失败不影响播放 */ }); },
+    Math.max(400, Number(delayMs) || VERIFY_DELAY_MS));
+  if (t && typeof t.unref === 'function') t.unref();
+}
+
+const idEq = (a, b) => {
+  const A = str(a).toUpperCase();
+  const B = str(b).toUpperCase();
+  return !!A && !!B && A === B;
+};
+/** 歌名松比对：去大小写/空白/分隔符后相等或互相包含（「蜉蝣志」vs「蜉蝣志 (Live)」算同一首）。 */
+function titleHit(a, b) {
+  const A = looseName(a);
+  const B = looseName(b);
+  if (!A || !B) return false;
+  return A === B || A.includes(B) || B.includes(A);
+}
+
+/** 取「现在真正在放什么」——MPV 走原始标签（不能用 ctlState：那条标题会被曲库错名反盖，
+   一盖就看不出库错了）；其它后端走 ctlState（SMTC 给的就是标签原文）。 */
+async function currentRaw(cfg) {
+  const needs = playerNeeds(cfg);
+  if (needs.backend === 'mpv') {
+    const s = await mpvio.status();
+    if (!s || !s.playing) return null;
+    const cur = mpvio.current(s.playlistPos) || {};
+    const md = (s.metadata && typeof s.metadata === 'object') ? s.metadata : {};
+    return {
+      title: mpvio.cleanMpvTitle(md.title) || mpvio.cleanMpvTitle(s.title),
+      artist: str(md.artist),
+      durSec: Number(s.duration) || 0,
+      id: str(cur.id), hash: str(cur.hash), songmid: str(cur.songmid),
+      mediaMid: str(cur.mediaMid), source: str(cur.source),
+    };
+  }
+  const st = await ctlState(cfg);
+  if (!st || st.ok === false || !st.playing) return null;
+  return {
+    title: str(st.title), artist: str(st.artist),
+    durSec: Number(st.durSec) || 0,
+    id: str(st.trackId), hash: str(st.trackHash), songmid: str(st.trackSongmid),
+    mediaMid: str(st.trackMediaMid), source: str(st.trackSource) || str(st.source),
+  };
+}
+
+/** 现在放的这条是不是这次点的那首（有 ID 就比 ID；都拿不到 ID 才按歌名认）。 */
+function reachedTarget(now, w) {
+  const actualIds = [now.id, now.hash, now.songmid].filter(Boolean);
+  const wantIds = [w.id, w.hash, w.mixSongId, w.songmid].filter(Boolean);
+  if (actualIds.length && wantIds.length) return actualIds.some((a) => wantIds.some((b) => idEq(a, b)));
+  return titleHit(now.title, w.title);
+}
+
+const sleep = (ms) => new Promise((r) => { const t = setTimeout(r, ms); if (t.unref) t.unref(); });
+
+/** 轮询到目标真起来为止，再核对。到不了就只记一条日志，绝不写 identity-errors。 */
+async function verifyAfterPlay(cfg, w, token) {
+  const t0 = Date.now();
+  await sleep(Math.max(400, VERIFY_DELAY_MS));
+  let last = null;
+  for (;;) {
+    if (token != null && token !== verifyToken) return { ok: false, why: 'superseded' };
+    try { last = await currentRaw(cfg); } catch { last = null; }
+    if (last && str(last.title) && reachedTarget(last, w)) {
+      return verifyPlayed(cfg, w, token);
+    }
+    if (Date.now() - t0 >= VERIFY_MAX_MS) {
+      event('play.verify', {
+        ok: false, reason: 'not-reached', client: w.client, source: w.source,
+        want: w.title, wantId: w.id || w.mixSongId || w.songmid,
+        saw: last ? str(last.title) : '', sawId: last ? (last.id || last.songmid || last.hash) : '',
+        waitedMs: Date.now() - t0,
+      });
+      return { ok: false, why: 'not-reached', saw: last ? str(last.title) : '' };
+    }
+    await sleep(VERIFY_POLL_MS);
+  }
+}
+
+export async function verifyPlayed(cfg, w, token = null) {
+  if (token != null && token !== verifyToken) return { ok: false, why: 'superseded' };
+  const now = await currentRaw(cfg);
+  if (!now) return { ok: false, why: 'not-playing' };
+  const aTitle = str(now.title);
+  const aArtist = str(now.artist);
+  if (!aTitle) return { ok: false, why: 'no-title' };
+
+  const src = str(now.source) || w.source;
+  const actualIds = [now.id, now.hash, now.songmid].filter(Boolean);
+  const wantIds = [w.id, w.hash, w.mixSongId, w.songmid].filter(Boolean);
+  const idKnown = actualIds.length > 0 && wantIds.length > 0;
+  const idHit = idKnown && actualIds.some((a) => wantIds.some((b) => idEq(a, b)));
+  const sameSongName = titleHit(aTitle, w.title);
+
+  /* ① 放出来的是另一条 ID：就是「点歌说放成了，实际放的是别的一首」—— 必记现场。
+     （连点两首的情况已由 verifyToken 挡掉，这里看到的一定是最后那次点歌的结果。） */
+  if (idKnown && !idHit) {
+    logIdentityError({
+      phase: 'verify', source: src,
+      id: now.id, hash: now.hash, songmid: now.songmid,
+      wantId: w.id, wantHash: w.hash, wantMixSongId: w.mixSongId,
+      mpvTitle: aTitle, mpvArtist: aArtist,
+      queueTitle: w.title, queueArtist: w.artist,
+      officialTitle: '', officialArtist: '',
+      mpvDurationSec: now.durSec, officialDurationSec: 0,
+      mismatch: ['id'],
+    });
+    return { ok: false, why: 'id-mismatch' };
+  }
+  /* 拿不到 ID 的后端只能按歌名认；不是同一首就不归这次核对管。 */
+  if (!idKnown && !sameSongName) return { ok: false, why: 'other-track' };
+
+  /* ② 同一条：查曲库（没有才查官方），按老规矩核歌手 → 时长 → 歌名。 */
+  const key = { id: now.id, hash: now.hash, songmid: now.songmid };
+  let db = getTrack(src, key) || getTrack(src, { id: w.id, hash: w.hash, songmid: w.songmid });
+  if (!db) {
+    db = await ensureTrack(cfg, {
+      source: src, id: key.id || w.id, hash: key.hash || w.hash,
+      title: aTitle, artist: aArtist, timeoutMs: 3000,
+    });
+  }
+  if (!db || !str(db.title)) return { ok: false, why: 'no-official' };
+
+  const officialTitle = str(db.title);
+  const officialArtist = str(db.artist);
+  const officialSec = Number(db.durationMs) > 0 ? Math.round(Number(db.durationMs) / 1000) : 0;
+  const nowSec = Number(now.durSec) > 0 ? Math.round(Number(now.durSec)) : 0;
+  const artistBad = !!(officialArtist && aArtist && !sameArtist(officialArtist, aArtist));
+  /* 试听片段只有 60 秒，跟全曲时长天然对不上 —— 这是已知口径，不算「时长不符」。 */
+  const durBad = !!(officialSec && nowSec && !w.preview && Math.abs(officialSec - nowSec) > 1);
+  const titleBad = !titleHit(officialTitle, aTitle);
+
+  if (!titleBad && !artistBad && !durBad) return { ok: true, why: 'match' };
+
+  /* ③ 歌名不对，但歌手和时长都对 → 库里这条 ID 的歌名记错了：改正，不加新条目。 */
+  if (titleBad && !artistBad && !durBad) {
+    putTrack({
+      source: src,
+      id: str(db.id) || key.id,
+      hash: str(db.hash) || key.hash,
+      songmid: str(db.songmid) || key.songmid,
+      mediaMid: now.mediaMid,
+      title: aTitle,
+      artist: aArtist,
+      durationMs: nowSec ? nowSec * 1000 : 0,
+    });
+    try {
+      fixPick({
+        ids: [key.id, key.hash, key.songmid, w.id, w.hash, w.mixSongId, w.songmid],
+        name: aTitle, artist: aArtist, client: w.client,
+      });
+    } catch { /* 账本纠正失败不影响播放 */ }
+    return { ok: true, why: 'fixed', from: officialTitle, to: aTitle };
+  }
+
+  /* ④ 歌手或时长也对不上 → 不可能是同一个录音：保留当前标题，只留现场。 */
+  logIdentityError({
+    phase: 'verify', source: src,
+    id: key.id, hash: key.hash, songmid: key.songmid,
+    mpvTitle: aTitle, mpvArtist: aArtist,
+    queueTitle: w.title, queueArtist: w.artist,
+    officialTitle, officialArtist,
+    mpvDurationSec: nowSec, officialDurationSec: officialSec,
+    mismatch: [titleBad ? 'title' : '', artistBad ? 'artist' : '', durBad ? 'duration' : ''].filter(Boolean),
+  });
+  return { ok: false, why: 'mismatch' };
 }

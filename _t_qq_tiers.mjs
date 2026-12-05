@@ -18,18 +18,34 @@ async function vkey(mid, filename) {
   return ((d.midurlinfo || [])[0] || {}).purl || '';
 }
 
+/* 2026-12-05：老接口 client_search_cp 已整条 500，改用生产同款 search_for_qq_cp。
+   新接口给扁结构：pay.payplay（0 免费 / 1 会员）+ 顶层 size128/size320/sizeflac/sizeape/sizeogg，
+   没有 media_mid（生产也拿 songmid 顶）。 */
+const SEARCH_API = 'https://c.y.qq.com/soso/fcgi-bin/search_for_qq_cp';
+
 async function search(kw, n = 12) {
-  const r = await fetch(`https://c.y.qq.com/soso/fcgi-bin/client_search_cp?p=1&n=${n}&w=${encodeURIComponent(kw)}&format=json&cr=1&new_json=1&platform=yqq.json`, { headers: { 'User-Agent': UA, Referer: 'https://y.qq.com/' } });
-  return (((await r.json()).data || {}).song || {}).list || [];
+  const r = await fetch(`${SEARCH_API}?p=1&n=${n}&w=${encodeURIComponent(kw)}&format=json&cr=1&new_json=1&platform=yqq.json`, {
+    headers: { 'User-Agent': UA, Referer: 'https://y.qq.com/' },
+    signal: AbortSignal.timeout(9000),
+  });
+  if (!r.ok) throw new Error(`搜索接口 HTTP ${r.status}`);
+  return ((((await r.json()).data || {}).song || {}).list || []);
 }
 
-/* 1) 找几首免费歌（pay_play=0 且非会员歌）扩样本 */
+/* 1) 找几首免费歌（payplay=0 且不是会员歌）扩样本 */
 const kws = ['小情歌 苏打绿', '平凡之路 朴树', '成都 赵雷', '起风了 买辣椒也用券', '漠河舞厅 柳爽', '孤勇者 陈奕迅'];
 const freeList = [];
 for (const kw of kws) {
   const list = await search(kw, 6);
-  const s = list.find((x) => Number(x.pay && x.pay.pay_play) === 0 && (x.file || {}).media_mid);
-  if (s) freeList.push({ name: s.name, singer: (s.singer || [])[0]?.name || '', mid: s.mid, media: s.file.media_mid, sec: s.interval, sz: s.file });
+  const s = list.find((x) => Number(x.pay && x.pay.payplay) === 0 && Number(x.size128) > 0);
+  if (s) freeList.push({
+    name: s.songname,
+    singer: ((s.singer || [])[0] || {}).name || '',
+    mid: s.songmid,
+    media: s.songmid,
+    sec: Number(s.interval) || 0,
+    sz: { size_128: Number(s.size128) || 0, size_320: Number(s.size320) || 0, size_flac: Number(s.sizeflac) || 0 },
+  });
 }
 // 加上已确认的巷口
 freeList.unshift({ name: '巷口', singer: '梓渝', mid: '004N1WI313yVZh', media: '004N1WI313yVZh', sec: 231, sz: { size_128: 3712919, size_320: 9282016, size_flac: 49081212 } });
@@ -51,8 +67,7 @@ for (const s of freeList.slice(0, 6)) {
     const ok = await vkey(s.mid, `${p}${s.media}${ext}`);
     cells.push((ok ? '✔' : '✘').padStart(8));
   }
-  const tag = Number(s.sz && s.sz.size_128) ? '' : '';
-  console.log((`${s.name}·${s.singer}`).slice(0, 16).padEnd(16) + cells.join(''));
+  const tag = Number(s.sz && s.sz.size_128) ? '' : '';  console.log((`${s.name}·${s.singer}`).slice(0, 16).padEnd(16) + cells.join(''));
 }
 
 console.log('\n===== 会员歌 晴天 · 逐档实测 =====');

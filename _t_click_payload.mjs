@@ -5,8 +5,20 @@ import fs from 'node:fs';
 import { carryIds, readinessOf, deriveSong } from './src/playspec.js';
 
 const rec = JSON.parse(fs.readFileSync('data/recommend.json', 'utf8'));
-const src = (rec.items || rec.songs || []).slice(0, 3);
-console.log('recommend.json 条目数 =', (rec.items || rec.songs || []).length, '| ver =', rec.ver);
+const all = (rec.items || rec.songs || []);
+/* 2026-12-05：recommend.json 跟着当前播放器变 —— 播放器是酷狗时那批歌根本没有 songmid，
+   以前硬取前 3 条，就等于拿酷狗歌去断言 QQ 的键，必然失败。现在只挑带 QQ 键的条目；
+   一条都没有（推荐池现在全是酷狗/网易云）就用内置样本，测试不再看真数据的脸色。 */
+const QQ_SAMPLE = [
+  { name: '巷口', artist: '梓渝', id: '004N1WI313yVZh', songmid: '004N1WI313yVZh', mediaMid: '004N1WI313yVZh', durMs: 231000 },
+  { name: '晴天', artist: '周杰伦', id: '0039MnYb0qxYhV', songmid: '0039MnYb0qxYhV', mediaMid: '0039MnYb0qxYhV', durMs: 269000 },
+];
+let src = all.filter((it) => it && (it.songmid || it.mediaMid)).slice(0, 3);
+let fromReal = true;
+if (!src.length) { src = QQ_SAMPLE; fromReal = false; }
+console.log('recommend.json 条目数 =', all.length, '| ver =', rec.ver,
+  `| 带 QQ 键的 ${all.filter((it) => it && (it.songmid || it.mediaMid)).length} 条`,
+  fromReal ? '（用真数据）' : '（真数据里没有 QQ 条目，用内置样本）');
 
 // ① 后端快照那一层（src/panel.js:803 的映射）
 const snap = src.map((it) => ({

@@ -40,7 +40,7 @@ const qqChart = { name: '晴天', artist: '周杰伦', id: '97773', songmid: '00
 eq(readinessOf('qq', qqChart).ok, true, 'QQ 榜条目键齐（songmid+mediaMid）');
 eq(readinessOf('qq', { name: '晴天', id: '97773' }).ok, false, '只给数字 songid → 判成要搜（正是卡①以前的样子）');
 eq(deriveSong({ name: 'x', id: '0039MnYb0qxYhV' }, 'qq').songmid, '0039MnYb0qxYhV', 'id 长得像 songmid → 当 songmid');
-eq(deriveSong({ name: 'x', id: '0039MnYb0qxYhV' }, 'qq').mediaMid, '0039MnYb0qxYhV', 'media_mid 缺 → 先用 songmid 顶');
+eq(deriveSong({ name: 'x', id: '0039MnYb0qxYhV' }, 'qq').mediaMid, '', 'media_mid 缺 → 不拿 songmid 顶（那会拿到服务端 320k 但 HTTP 404 的假链），留给 playerplay 补查');
 eq(readinessOf('netease', { name: 'x', id: '186016' }).ok, true, '网易云数字 id 单键就够');
 
 // 3 空串不冲掉 carry

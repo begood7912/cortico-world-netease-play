@@ -17,8 +17,10 @@
  */
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, readdirSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, dirname } from 'node:path';
 import { PY_DIR, POWERSHELL, parseLastJson, runProc } from './proc.js';
+import { detachOpts } from './detach.js';
+import { launchRecent, noteLaunch } from './launchgate.js';
 
 const str = (v) => String(v == null ? '' : v).trim();
 const NUM = /^\d{4,}$/;
@@ -82,7 +84,7 @@ export function qqSend(exe, args, { timeoutMs = 2000 } = {}) {
     try {
       /* detached + unref：这条进程可能是「启动器」（热态秒退），也可能是客户端本体（冷启动），
          两种情况都不能等、更不能杀 —— 到点就当已交付。 */
-      const p = spawn(exe, args, { detached: true, stdio: 'ignore', windowsHide: true });
+      const p = spawn(exe, args, detachOpts(dirname(exe)));
       p.unref();
       const timer = setTimeout(() => fin({ ok: true, sent: true, note: '已交给 QQ 音乐' }), timeoutMs);
       p.on('error', (e) => { clearTimeout(timer); fin({ ok: false, error: `起不来 QQ 音乐：${String((e && e.message) || e)}` }); });
@@ -111,7 +113,7 @@ export function qqRunning(force = false) {
     /* 注意：这台机器上 tasklist 不在 PATH 里，必须给绝对路径，否则恒判「没在跑」 */
     const exe = `${process.env.SystemRoot || 'C:\\Windows'}\\System32\\tasklist.exe`;
     const r = spawnSync(exe, ['/FI', 'IMAGENAME eq QQMusic.exe', '/NH'], {
-      encoding: 'utf8', timeout: 3000, windowsHide: true,
+      encoding: 'utf8', timeout: 3000, windowsHide: true, cwd: dirname(exe),
     });
     on = /QQMusic\.exe/i.test(String(r && r.stdout || ''));
   } catch { on = false; }
@@ -130,9 +132,26 @@ export async function qqEnsureClient(cfg, { waitMs = 20000 } = {}) {
   const exe = qqExe(cfg);
   if (!exe) return { ok: false, started: false, error: '找不到 QQMusic.exe（设置里可以填 QQ 音乐路径）' };
   const t0 = Date.now();
+  /* 跨进程闸：另一条进程刚冷启过它，就只等，不再拉第二只（单实例会互相抢焦点）。 */
+  if (launchRecent('qq', 45000)) {
+    const up0 = await waitUp(waitMs);
+    if (!up0) {
+      return {
+        ok: false,
+        started: false,
+        gated: true,
+        error: `刚有别的进程拉起过 QQ 音乐，这次没重复启动；${Math.round(waitMs / 1000)} 秒后它还没出现`,
+      };
+    }
+    await waitSmtc();
+    return { ok: true, started: false, ms: Date.now() - t0 };
+  }
+  let spawned = false;
   try {
-    const p = spawn(exe, [], { detached: true, stdio: 'ignore', windowsHide: true });
+    const p = spawn(exe, [], detachOpts(dirname(exe)));
     p.unref();
+    noteLaunch('qq');
+    spawned = true;
   } catch (e) {
     return { ok: false, started: false, error: `起不来 QQ 音乐：${String((e && e.message) || e)}` };
   }
@@ -141,18 +160,33 @@ export async function qqEnsureClient(cfg, { waitMs = 20000 } = {}) {
     await sleep(700);
     if (qqRunning(true)) { up = true; break; }
   }
-  if (!up) return { ok: false, started: true, error: `QQ 音乐 ${Math.round(waitMs / 1000)} 秒没起来` };
+  if (!up) return { ok: false, started: spawned, error: `QQ 音乐 ${Math.round(waitMs / 1000)} 秒没起来` };
 
   /* 3.0.0：进程在还不够 —— 改等它的 SMTC 会话真正挂上再发命令（最多 6000ms）。
      以前是盲等固定 2200ms：建得慢就白发一次命令（被客户端吞掉）、再走复核白等一轮，
      建得快又白等；现在一挂上就发，冷启实测少 0.5~1.5 秒。 */
+  await waitSmtc();
+  return { ok: true, started: true, ms: Date.now() - t0 };
+}
+
+/** 等 QQ 音乐进程出现（不含 SMTC）。 */
+async function waitUp(waitMs) {
+  const t0 = Date.now();
+  while (Date.now() - t0 < waitMs) {
+    if (qqRunning(true)) return true;
+    await sleep(700);
+  }
+  return false;
+}
+
+/** 等 SMTC 会话挂上再发命令（最多 6000ms）。 */
+async function waitSmtc() {
   const rdy = Date.now();
   while (Date.now() - rdy < 6000) {
     const st = await qqState({ fresh: true });
     if (st && st.smtc) break;
     await sleep(700);
   }
-  return { ok: true, started: true, ms: Date.now() - t0 };
 }
 
 /** 放一首（songid 必须是十进制数字，这是命令行唯一的认法）。 */

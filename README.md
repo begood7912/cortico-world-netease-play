@@ -108,10 +108,16 @@ webui/            客户端面板（panel.js + panel.css）
 ## 自测
 
 ```
+node _t_all.mjs           # 全量：MPV 链路 + 网页版 + 纯逻辑（默认跳过客户端那一组）
+node _t_all.mjs --list    # 只列清单：跑哪些、跳过哪些
+node _t_all.mjs --with-client   # 连客户端组（网易云/酷狗/QQ 客户端）一起跑
+
 node _t_manifest.mjs     # manifest 分层/归属/对端声明
 node _t_source.mjs       # 来源开关：翻译、门控、天气只读缓存
 node _t_schema.mjs       # 设置项 schema
-node _t_smoke.mjs        # 冒烟
 ```
+
+客户端那一组（`_t_addplay` / `_t_fast` / `_t_smoke` / `_t_kugou_vip*` / `_t_qq_client*` / `_t_qq_sign*` 等 15 个）
+需要音乐客户端本身开着才能跑，那块代码长期稳定、平时不动，所以全量默认不跑。
 
 `_t_source.mjs` 默认不碰 `data/`；要在本包目录里跑「设置页切换」那一段，设 `NCM_TEST_LIVE=1`。

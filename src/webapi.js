@@ -1,0 +1,201 @@
+/**
+ * 4.0.0：给「陪听记忆」网页版用的本机 HTTP 接口。
+ *
+ * 4.0.0（2026-12-05 检查后修）：早前这页还发布到公网（doubao.link）当样式预览，
+ * 为那个场景开的 `Access-Control-Allow-Origin: *` + `Private-Network: true` 已经收回 ——
+ * 现在入口只有 `http://127.0.0.1:58123/`（用户口径：「以后只有这个」），
+ * 页面与本接口同源，不再需要任何跨域头；留着 `*` 等于让**任意网站**都能读你的听歌数据、
+ * 控你的播放器。公网那份仅作样式参考，不再连这里。
+ *
+ * 所有能力本来就在 `panelInvoke` 里 —— 所以这里只做一层薄薄的 HTTP 转发，
+ * 一条 `/api/invoke` 就能调面板的任意方法（snapshot / play / ctl / netQuery / cover …），
+ * 网页那边跟面板用同一套方法名，逻辑不用抄第二份。
+ *
+ * 安全口径：**只绑 127.0.0.1**，不监听外部网卡。
+ * 端口：cfg.webPort，默认 58123。
+ */
+
+import { createServer } from 'node:http';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { panelInvoke } from './panel.js';
+
+const PORT_DEFAULT = 58123;
+/* 网页版首页：_build_web.mjs 生成的同款单文件（与面板同一套 CSS/JS）。
+   从这里打开就是同源，跨域、混合内容、私有网络预检全都不用管。 */
+const PAGE = fileURLToPath(new URL('../webui/web.html', import.meta.url));
+let srv = null;
+let lastCfg = null;
+let lastCtx = null;
+let boundPort = 0;
+/** 正在 listen 的端口（0 = 没在起）。挡住同一端口被重复 createServer。 */
+let pendingPort = 0;
+
+const wantPort = () => Number(lastCfg && lastCfg.webPort) || PORT_DEFAULT;
+
+function applyCfg(cfg, ctx) {
+  if (cfg && typeof cfg === 'object') lastCfg = cfg;
+  if (ctx && typeof ctx === 'object') lastCtx = ctx;
+}
+
+/** 宿主每次调面板前把最新 cfg / ctx 递进来（配置改了不用重启网页服务）。
+ *  4.0.0：顺带盯住 `cfg.webPort` —— 配置里换了端口，下一次面板调用就搬过去，
+ *  不用重启宿主（以前只认第一次的端口，改了配置等于没改）。 */
+export function noteCfg(cfg, ctx) {
+  applyCfg(cfg, ctx);
+  ensureServer();
+}
+
+/* 跨域头只发给**本机来源**（127.0.0.1 / localhost 任意端口）：
+   页面通常与本接口同源，压根用不到；留这一档只是方便本机别的端口/文件调试。
+   公网网站拿不到 CORS 头，浏览器就不许它读数据、更不许它控播放。 */
+const LOCAL_ORIGIN = /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/i;
+function corsOf(req) {
+  const o = String((req.headers && req.headers.origin) || '');
+  if (!LOCAL_ORIGIN.test(o)) return {};
+  return {
+    'Access-Control-Allow-Origin': o,
+    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+    'Access-Control-Allow-Headers': 'content-type',
+    'Access-Control-Allow-Private-Network': 'true',
+    'Access-Control-Max-Age': '86400',
+    Vary: 'Origin',
+  };
+}
+
+function send(res, code, obj, type = 'application/json; charset=utf-8') {
+  const body = type.startsWith('application/json') ? JSON.stringify(obj) : String(obj);
+  res.writeHead(code, { ...(res._cors || {}), 'Content-Type': type, 'Cache-Control': 'no-store' });
+  res.end(body);
+}
+
+function readBody(req) {
+  return new Promise((resolve) => {
+    let raw = '';
+    let over = false;
+    req.on('data', (d) => {
+      if (over) return;
+      raw += d;
+      if (raw.length > 4 * 1024 * 1024) { over = true; raw = ''; }
+    });
+    req.on('end', () => {
+      if (!raw) return resolve({});
+      try { resolve(JSON.parse(raw)); } catch { resolve({}); }
+    });
+    req.on('error', () => resolve({}));
+  });
+}
+
+const ver = () => {
+  try { return String(process.env.npm_package_version || ''); } catch { return ''; }
+};
+
+async function handle(req, res) {
+  const url = new URL(req.url || '/', `http://127.0.0.1:${boundPort || PORT_DEFAULT}`);
+  res._cors = corsOf(req);
+  if (req.method === 'OPTIONS') {
+    res.writeHead(204, res._cors);
+    res.end();
+    return;
+  }
+  /* 首页：本机浏览器直接打开 http://127.0.0.1:58123/ 就是「陪听记忆」网页版 */
+  if (url.pathname === '/' || url.pathname === '/index.html' || url.pathname === '/rank') {
+    try {
+      const html = readFileSync(PAGE, 'utf8');
+      send(res, 200, html, 'text/html; charset=utf-8');
+    } catch (e) {
+      send(res, 404, `<h1>还没生成网页</h1><p>先跑一次 <code>_build_web.mjs</code>。</p>`
+        + `<p style="opacity:.6">${PAGE}</p>`, 'text/html; charset=utf-8');
+    }
+    return;
+  }
+  if (url.pathname === '/api/ping') {
+    send(res, 200, { ok: true, world: 'netease-play', web: 'rank', port: boundPort, ver: ver() });
+    return;
+  }
+  /* 主入口：{ panel, method, args } —— args 必须给数组（宿主协议就是这么要求） */
+  if (url.pathname === '/api/invoke') {
+    const q = url.searchParams;
+    const body = req.method === 'POST' ? await readBody(req) : {};
+    const panel = String(body.panel || q.get('panel') || 'rank');
+    const method = String(body.method || q.get('method') || 'snapshot');
+    let args = body.args;
+    if (!Array.isArray(args)) {
+      /* GET 调试用：所有参数塞在 args 这个 JSON 串里 */
+      const raw = q.get('args');
+      if (raw) { try { args = JSON.parse(raw); } catch { args = []; } }
+    }
+    if (!Array.isArray(args)) args = [{}];
+    try {
+      const r = await panelInvoke(lastCfg || {}, panel, method, args, lastCtx, null);
+      send(res, 200, r === undefined ? { ok: true } : r);
+    } catch (e) {
+      send(res, 200, { ok: false, error: e instanceof Error ? e.message : String(e) });
+    }
+    return;
+  }
+  send(res, 404, { ok: false, error: 'not found' });
+}
+
+/** 放掉当前服务（换端口、或上一个半死不活时用）。 */
+function closeSrv() {
+  const s = srv;
+  srv = null;
+  boundPort = 0;
+  pendingPort = 0;
+  if (!s) return;
+  try { s.close(); } catch { /* 已经关了 */ }
+  try { if (s.closeAllConnections) s.closeAllConnections(); } catch { /* 老 Node 没这个 */ }
+}
+
+function listenOn(port) {
+  pendingPort = port;
+  const s = createServer((req, res) => { void handle(req, res); });
+  srv = s;
+  s.on('error', (e) => {
+    /* 端口被占（多半是上一次进程还没退干净）就别把宿主搞挂，面板照用；
+       清干净后下一次面板调用还能再试 —— 以前置空不干净，占过一次就永远起不来。 */
+    console.error(`[webapi] ${e && e.code === 'EADDRINUSE' ? `端口 ${port} 被占` : e}`);
+    try { s.close(); } catch { /* 已经关了 */ }
+    if (srv === s) { srv = null; boundPort = 0; pendingPort = 0; }
+  });
+  s.on('listening', () => {
+    if (srv !== s) return;
+    boundPort = port;
+    pendingPort = 0;
+    console.log(`[webapi] 陪听记忆网页接口 http://127.0.0.1:${port}/api/ping`);
+  });
+  try {
+    s.listen(port, '127.0.0.1');
+    if (s.unref) s.unref();
+  } catch (e) {
+    console.error('[webapi] 起不来：', e);
+    if (srv === s) { srv = null; boundPort = 0; pendingPort = 0; }
+    try { s.close(); } catch { /* 无所谓 */ }
+  }
+  return { ok: true, port };
+}
+
+/** 保证服务跑在 `cfg.webPort`（默认 58123）上。
+ *  · 已经在目标端口 → 什么都不做；
+ *  · 端口和当前绑的不一样 → 先关旧再起新（改配置立刻生效，不用重启宿主）；
+ *  · 上一次没起来（端口被占）→ 再试一次。 */
+function ensureServer() {
+  const want = wantPort();
+  if (srv && srv.listening) {
+    if (want === boundPort) return { ok: true, port: boundPort };
+    console.log(`[webapi] 端口 ${boundPort} → ${want}，跟着配置搬`);
+    closeSrv();
+  } else if (srv && pendingPort === want) {
+    return { ok: true, port: want };      /* 同一端口正在起，别重复 createServer */
+  } else if (srv) {
+    closeSrv();                            /* 半死不活的，放掉重来 */
+  }
+  return listenOn(want);
+}
+
+/** 起服务（重复调用无副作用）。宿主 start() 里调一次即可。 */
+export function startWebApi(cfg, ctx) {
+  applyCfg(cfg, ctx);
+  return ensureServer();
+}

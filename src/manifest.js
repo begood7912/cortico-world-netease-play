@@ -69,10 +69,12 @@ export const MANIFEST = [
      取链复用 netease 那块（neteaseUrl），这里只管下载、校验、写标签、落盘。 */
   { id: 'download', layer: 'L3', status: 'current', kind: 'mixed', endpoints: ['netease'], entry: ['download.js'], affects: ['panel'], note: '下载当前这首：直链多 CDN 重试 + 大小校验 + ID3v2.3/FLAC 标签与封面，落 data/downloads，后台 job 报进度' },
   { id: 'audioout', layer: 'L3', status: 'current', kind: 'endpoint', endpoints: ['proc'], entry: ['audioout.js'], affects: ['panel', 'chain'], note: '原生 C++/WASAPI 系统输出端点峰值探测：任意声卡有声就不算安静，输入不参与' },
-  { id: 'py', layer: 'L3', status: 'current', kind: 'endpoint', endpoints: ['proc'], entry: ['python.js', 'proc.js', 'nowplaying.js', 'progress.js'], affects: ['chain', 'account', 'voice'], note: '子进程统一外壳（proc.js 参数表）与 SMTC 读取' },
+  { id: 'py', layer: 'L3', status: 'current', kind: 'endpoint', endpoints: ['proc'], entry: ['python.js', 'proc.js', 'nowplaying.js', 'progress.js', 'detach.js', 'launchgate.js'], affects: ['chain', 'account', 'voice'], note: '子进程统一外壳（proc.js 参数表）与 SMTC 读取；detach.js 是所有外部进程的脱钩口径（cwd 与宿主目录分离、env 去 ELECTRON_*）' },
   { id: 'model', layer: 'L3', status: 'current', kind: 'endpoint', endpoints: ['model'], entry: ['ollama.js', 'embed.js', 'cloudpanel.js'], affects: ['cards', 'reco'], note: '本机与云端模型、显存模式、向量' },
   { id: 'voice', layer: 'L3', status: 'current', kind: 'endpoint', endpoints: ['voice'], entry: ['speak.js', 'winvoice.js', 'edgevoice.js'], affects: ['cards', 'voice'], note: 'TTS 合成、分段、校验、播放（0.1.02 起多一条 Windows 自带语音，0.1.09 起多一条微软在线神经语音）' },
-  { id: 'store', layer: 'L3', status: 'current', kind: 'internal', entry: ['store.js'], affects: ['panel', 'chain', 'cards', 'reco'], note: 'data 路径唯一出处：state / cache / log 三类，文件名不变，只收口路径' },
+  { id: 'covers', layer: 'L3', status: 'current', kind: 'mixed', endpoints: ['netease', 'kugou'], affects: ['panel'], entry: ['covers.js'], note: '封面唯一出处：三家各取一张缩略图（网易云 ?param=500y500、酷狗 /120/、QQ T002R150x150；QQ 那条是 y.qq.com 纯 HTTP，不占 adapter），按图片 URL sha1 落 D:\\陪听MP3\\封面，索引 data\\covers.json；读磁盘不过闸，外网请求共用 600ms 慢速时间线' },
+  { id: 'webapi', layer: 'L3', status: 'current', kind: 'internal', entry: ['webapi.js'], affects: ['panel'], note: '网页版的唯一入口：只绑 127.0.0.1:58123，`/` 返回 webui/web.html（同源、改网页不用重启宿主），`/api/invoke` 把 {panel,method,args} 原样转给 panelInvoke（能点歌、能控播放、能读实时数据）' },
+  { id: 'store', layer: 'L3', status: 'current', kind: 'internal', entry: ['store.js', 'vecstore.js'], affects: ['panel', 'chain', 'cards', 'reco'], note: 'data 路径唯一出处：state / cache / log 三类，文件名不变，只收口路径；vecstore.js 是 3.0.15 的向量持久库与控制台（songvec.jsonl + 榜单快照/历史 + 只算差额的预热），也走 cachePath' },
   { id: 'prune', layer: 'L3', status: 'current', kind: 'internal', entry: ['prune.js'], affects: ['panel', 'account'], note: '垃圾流水清理：某条听歌记录解析不到 id 累计 20 次 → 从 listening.jsonl 删掉那条，派生缓存一并清掉，不拉黑（记录没了自然不再查）' },
 
   // L4 基础层

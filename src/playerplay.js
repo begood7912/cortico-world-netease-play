@@ -10,9 +10,12 @@
  *   mpv-netease   网易云 outer/url 取直链 → mpv（VIP 歌取不到，HEAD 先验，别让 mpv 干等）；
  *   mpv-kugou     songinfo 取链（要 token，失败落匿名 128k）→ mpv。
  */
-import { spawn } from 'node:child_process';
+import { spawn, execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { neteaseUrl, neteaseResolve, kugouUrl, kugouClientUrl, altAcross, tierLadder, strictPair } from './playlink.js';
+import { dirname } from 'node:path';
+import { detachOpts } from './detach.js';
+import { launchRecent, noteLaunch } from './launchgate.js';
+import { neteaseUrl, neteaseResolve, kugouUrl, kugouClientUrl, altAcross, tierLadder, softPair, rankCandidate } from './playlink.js';
 import { qqSearch, qqVkey, qqTierOf } from './qqpanel.js';
 import { rememberAlt, rememberBad, altLabel } from './songalts.js';
 import { resolveIdentity } from './identity.js';
@@ -21,8 +24,9 @@ import * as mpvio from './mpvio.js';
 import { markIdleAnswered } from './idle.js';
 import { clearQuiet } from './quiet.js';
 import { recordPick } from './fastplay.js';
+import { schedulePlayVerify } from './playerctl.js';
 import { logPlay } from './play.js';
-import { sourceOfBackend, deriveSong, readinessOf, readinessFor } from './playspec.js';
+import { sourceOfBackend, deriveSong, readinessOf, readinessFor, stripPreviewTitle } from './playspec.js';
 import { qqPlaySongid, qqExe } from './qqclient.js';
 import { songidOf, rememberMid } from './qqid.js';
 
@@ -78,15 +82,40 @@ function resolveKugouExe(c) {
   return '';
 }
 
+/** 酷狗在不在跑（tasklist 一次 ~3ms，够快）。 */
+function kugouRunning() {
+  try {
+    const out = execFileSync('tasklist', ['/FI', 'IMAGENAME eq KuGou.exe'], {
+      encoding: 'utf8', timeout: 3000, windowsHide: true,
+    });
+    return /Kugou\.exe/i.test(String(out || ''));
+  } catch {
+    return false;
+  }
+}
+
+const sleepMs = (ms) => new Promise((r) => setTimeout(r, ms));
+
 /**
  * 酷狗点歌不能用系统协议 handler：`rundll32 url.dll,FileProtocolHandler`
  * 只会把客户端叫起来，URL 里的 `p` 到不了酷狗。
  * 必须**把 URL 当作参数直接启动 KuGou.exe**（酷狗开着时新进程把 URL 转给已有实例）。
+ *
+ * 3.0.19：酷狗没在跑、且另一条进程刚冷启过它时，先等它自己起来（最多 8.4 秒），
+ * 别抢着再起第二只 —— 一连串点歌/跑测试时，用户看到的是客户端连着弹两三次。
  */
-function openKugou(exe, url) {
+async function openKugou(exe, url) {
+  let running = kugouRunning();
+  if (!running && launchRecent('kugou', 45000)) {
+    for (let i = 0; i < 12 && !running; i += 1) {
+      await sleepMs(700);
+      running = kugouRunning();
+    }
+  }
+  if (!running) noteLaunch('kugou');
   return new Promise((resolve) => {
     try {
-      const p = spawn(exe, [url], { detached: true, stdio: 'ignore', windowsHide: true });
+      const p = spawn(exe, [url], detachOpts(dirname(exe)));
       p.on('error', (e) => resolve({ ok: false, error: `起不来酷狗客户端：${String((e && e.message) || e)}` }));
       p.on('spawn', () => { try { p.unref(); } catch { /* 已经退了 */ } resolve({ ok: true }); });
     } catch (e) {
@@ -106,6 +135,11 @@ export async function playOnce(cfg, s, by, backendId, opts = {}) {
   /* 0.2.84（用户口径）：只有面板「点时长格」传 true —— 降档降到底也不放 60 秒试听片段。
      点歌名、AI 点歌都不传，仍旧「该试听就试听」。 */
   const fullOnly = opts.fullOnly === true;
+  /* 4.0.0（用户口径 2026-12-05）：「页面上的点歌都是固定记录，有明确的 ID，
+     播放控制不该在这里生效，只按当前传入的 ID 确定」—— 前端从搜索页/记忆页/此刻页/
+     队列点歌时带 `direct: true`，这里就一条：**按 ID 放到底**，缺 ID 就直说缺，
+     绝不再拿歌名+歌手去搜一版回来（那套「版本对不上就回候选」只留给 AI 报名字）。 */
+  const direct = s.direct === true || opts.direct === true;
   const wantDur = s.needDuration === true;
   /* 0.2.20：MPV 队列保留策略随每次播放传下去，mpvio 不直接读配置。 */
   const listOpts = {
@@ -194,9 +228,29 @@ export async function playOnce(cfg, s, by, backendId, opts = {}) {
       logPlay({ ev: 'pick', backend: backendId, name: title, by: r.pick.via || '', score: r.pick.score, reasons: r.pick.reasons });
     }
     if (out.ok) {
+      const pickedId = str(r.sid) || id || hash;
+      /* 4.0.0：账本记干净歌名 —— 试听片段会带「（试听 60 秒）」后缀，那是给人看的，
+         记进账本就是一条永远对不上的名字。 */
+      const bookTitle = stripPreviewTitle(out.title) || out.title;
       if (by === 'user' || by === undefined) {
         // #30/#37/#40：记账带音源 + 各家专用 id（酷狗 MixSongID，网易云 songId）
-        try { recordPick({ songId: str(r.sid) || id || hash, name: out.title, artist: out.artist, client: backendId }); } catch { /* 记账失败不影响播放 */ }
+        try { recordPick({ songId: pickedId, name: bookTitle, artist: out.artist, client: backendId }); } catch { /* 记账失败不影响播放 */ }
+      }
+      /* 4.0.0（用户口径）：「歌曲播放之后要补查一次，放的不对就重新核对歌名，防止数据库污染」。
+         点歌那一刻账本记的是「请求的那条」，实际放出来的是不是同一首、歌名对不对，
+         只有放起来之后才知道 —— 4.0.0 起改成轮询等到目标真起播再核对（见 playerctl.js）。 */
+      if (direct) {
+        schedulePlayVerify(c, backendId, {
+          title: bookTitle,
+          artist: out.artist,
+          id: pickedId,
+          hash: hash || highHash || sqHash,
+          songmid: str(r.songmid) || str(carried.songmid),
+          mixSongId: mixSongId || str(r.mixSongId),
+          source: backendSource,
+          client: backendId,
+          preview: r.preview === true,
+        });
       }
       markIdleAnswered();
       clearQuiet('played');
@@ -207,12 +261,17 @@ export async function playOnce(cfg, s, by, backendId, opts = {}) {
   try {
     if (backendId === 'kugou-client') {
       // 客户端只要 hash（音质由它自己决定，所以这里不按 kugouTier 挑）
-      let h = hash;
+      /* direct 时三档 hash 哪个有就用哪个 —— 都没有才算这条记录缺 ID。 */
+      let h = hash || highHash || sqHash;
       let nm = title;
       let ar = artist;
       let mid = mixSongId;
       let pick = null;
       let meta = null;
+      /* direct：这条记录里没有 hash 就是没有 —— 不拿歌名去搜一版顶上。 */
+      if (!h && direct) {
+        return finish({ ok: false, error: `这一版没有酷狗 hash，放不了：${title}`, durationMs: 0, durationSource: 'kugou' });
+      }
       if (!h) {
         meta = await kugouUrl(c, song, 10000, { tier: false });
         h = meta.hash || '';
@@ -245,10 +304,14 @@ export async function playOnce(cfg, s, by, backendId, opts = {}) {
       /* 0.2.83（用户口径）：能显示出时长 = 以前在这家放整首过；现在放不了就一级一级往下试，
          试到最后（含只给试听片段）都放不成整首，才认失败并说明「VIP 到期只能试听」。 */
       const kgTiers = tierLadder(['sq', '320', '128'], str(c.kugouTier) || '320');
+      /* direct：这条记录三档 hash 一个都没有 —— 直接说缺 ID，别拿歌名去搜一版顶上。 */
+      if (direct && !hash && !highHash && !sqHash) {
+        return finish({ ok: false, error: `这一版没有酷狗 hash，放不了：${title}`, durationMs: 0, durationSource: 'kugou' });
+      }
       let meta = null;
       let trial = null;
       for (const kgTier of kgTiers) {
-        const one = await kugouUrl(c, song, 10000, { autoRefresh: true, tier: kgTier });
+        const one = await kugouUrl(c, song, 10000, { autoRefresh: true, tier: kgTier, direct });
         meta = one;
         if (one.ok && !one.vipExpired) break;
         if (one.ok && one.vipExpired) trial = one;
@@ -334,10 +397,16 @@ export async function playOnce(cfg, s, by, backendId, opts = {}) {
       let ar = artist;
       let pick = null;
       if (!/^\d{4,}$/.test(sid)) sid = await songidOf({ songid: sid, songmid: str(carried.songmid), id: str(carried.id) });
+      /* direct：记录里没有能用的 QQ songid —— 说清缺 ID，不按歌名去搜一版。 */
+      if (direct && !/^\d{4,}$/.test(sid)) {
+        return finish({ ok: false, error: `这一版没有 QQ 的 songid，放不了：${title}`, durationMs: 0, durationSource: 'qq' });
+      }
       if (!/^\d{4,}$/.test(sid)) {
         const hit = await qqSearch(`${title} ${artist}`.trim(), { pagesize: 10, uin: c.qqUin, keyst: c.qqKeyst });
-        const strict = list.filter((x) => strictPair(x.name, x.singer, title, artist));
-        const best = strict.slice().sort((a, b) => (Number(b.duration) || 0) - (Number(a.duration) || 0))[0];
+        const list = (hit && hit.list) || [];
+        // 0.3.0：底名 + 歌手对得上即可选；版本词只影响排序（Live/伴奏不再一票否决）。
+        const cands = list.filter((x) => softPair(x.name, x.singer, title, artist));
+        const best = cands.slice().sort((a, b) => rankCandidate(b, title) - rankCandidate(a, title))[0];
         if (!best) {
           const dm0 = wantDur
             ? await fillTrackDuration(c, { source: 'qq', title, artist }, 5000)
@@ -382,6 +451,10 @@ export async function playOnce(cfg, s, by, backendId, opts = {}) {
       let durMs0 = Number(s.durMs) || 0;
       // 裸传的 id 若是 songmid 形态（字母数字混排、非纯数字）也认
       if (!mid && /^[0-9A-Za-z]{10,16}$/.test(id) && !/^\d+$/.test(id)) mid = id;
+      /* direct：这一条记录没有 songmid —— 报缺 ID，不按歌名搜一版。 */
+      if (direct && !mid) {
+        return finish({ ok: false, error: `这一版没有 QQ 的 songmid，放不了：${title}`, durationMs: durMs0, durationSource: 'qq' });
+      }
       if (!mid) {
         const hit = await qqSearch(`${title} ${artist}`.trim(), { pagesize: 10, uin: c.qqUin, keyst: c.qqKeyst });
         const list = (hit && hit.list) || [];
@@ -390,8 +463,10 @@ export async function playOnce(cfg, s, by, backendId, opts = {}) {
         }
         /* 0.2.85（用户口径）：歌名、歌手都要对上 —— 以前同歌手命中就给 6 分、过 4 分线就放，
            实测点《雪霁天光》放成了同一歌手的《重写宇宙》。宁可报候选，也不许换一首歌。 */
-        const strict = list.filter((x) => strictPair(x.name, x.singer, title, artist));
-        if (!strict.length) {
+        /* 0.3.0（用户口径）：底名相同 + 歌手对得上就算这一首，版本不同只在排序上吃亏；
+           有多版时按 rankCandidate（版本吻合 > 字面一致 > 时长）取一条。 */
+        const cands = list.filter((x) => softPair(x.name, x.singer, title, artist));
+        if (!cands.length) {
           return finish({
             ok: false,
             error: `QQ 音乐没有完全对得上的版本：《${title}》${artist ? ` / ${artist}` : ''}`,
@@ -400,8 +475,7 @@ export async function playOnce(cfg, s, by, backendId, opts = {}) {
             durationSource: 'qq',
           });
         }
-        // 完全同名同歌手有多版时，取时长最长的一条（跟酷狗那套口径一致）
-        const best = strict.slice().sort((a, b) => (Number(b.duration) || 0) - (Number(a.duration) || 0))[0];
+        const best = cands.slice().sort((a, b) => rankCandidate(b, title) - rankCandidate(a, title))[0];
         mid = str(best.songmid);
         mediaMid = str(best.mediaMid) || mid;
         nm = str(best.name) || nm;
@@ -409,19 +483,50 @@ export async function playOnce(cfg, s, by, backendId, opts = {}) {
         durMs0 = Number(best.duration) ? Number(best.duration) * 1000 : durMs0;
         pick = { via: 'qq-search', name: nm, artist: ar, songid: str(best.songid) };
       }
+      /* 4.0.0：库里的 mediaMid 有可能是 songmid 顶替的脏值（`playspec` 老兜底写进去的）。
+         这种值拼出来的 filename（M800+songmid.mp3）服务端照样回 purl、照样报 320k，
+         但真去取是 **HTTP 404**，mpv 放不出、界面还说「正在放」——
+         实测 songmid 000T1Ws32MWrUj → 404；正确 mediaMid 002gKWXE1w1uv4 → 206 / 12MB。
+         所以：空的、或等于 songmid 的，都按歌名歌手再搜一次，按 songmid 对齐取真实 media_mid。 */
+      if (mid && (!mediaMid || mediaMid === mid)) {
+        try {
+          const hit = await qqSearch(`${title} ${artist}`.trim(), { pagesize: 10, uin: c.qqUin, keyst: c.qqKeyst });
+          const same = ((hit && hit.list) || []).find((x) => str(x.songmid) === mid
+            && str(x.mediaMid) && str(x.mediaMid) !== mid);
+          if (same) {
+            mediaMid = str(same.mediaMid);
+            durMs0 = durMs0 || (Number(same.duration) ? Number(same.duration) * 1000 : 0);
+            pick = { via: 'qq-media-mid', name: str(same.name) || nm, artist: str(same.singer) || ar, songid: str(same.songid) };
+          } else {
+            mediaMid = '';
+          }
+        } catch { /* 搜不到就留着空，交给下面按 songmid 兜底 */ }
+      }
       const got = await qqVkey(c, mid, { mediaMid: mediaMid || mid, tier: qqTierOf(c) });
+      /* 4.0.0（用户口径）：QQ 票据失效 / 只给试听时，不要只丢一句错误就算完 ——
+         把 needLogin 带上去，让面板出文字提示 + 语音提醒（不再主动弹浏览器）。 */
+      const qqNeedLogin = Boolean(got && got.needLogin);
       /* 0.2.83（用户口径）：qqVkey 自己就会「要的档 → 128k → 试听档」往下掉；
          掉到试听档说明会员/版权只管这 60 秒 —— 那就别真放，只回一句，让上层去跨源或提示。 */
       if (got.ok && got.preview && fullOnly) {
+        /* 0.3.x：qqVkey 落到试听档时会先核会员 —— vip.ok && expired 才是真到期；
+           否则是票据（qm_keyst）没被服务端认，文案要说对，别一律甩「VIP 到期」。 */
+        const vip = (got.recheck && got.recheck.vip) || {};
+        const expired = Boolean(vip.ok && vip.expired);
+        const txt = expired
+          ? `《${title}》QQ 音乐 VIP 已到期，只能试听 60 秒`
+          : `《${title}》QQ 音乐只给到 60 秒试听（登录票据没被认，重新登录一次再试）`;
         return finish({
           ok: false,
-          error: `《${title}》QQ 音乐 VIP 到期，只能试听 60 秒`,
-          message: `《${title}》QQ 音乐 VIP 到期，只能试听 60 秒`,
+          error: txt,
+          message: txt,
           pick,
           durationMs: durMs0,
           durationSource: 'qq',
           state: 'need-vip',
-          vipExpired: true,
+          vipExpired: expired,
+          needLogin: qqNeedLogin && !expired,
+          recheck: got.recheck || null,
         });
       }
       if (!got.ok) {
@@ -460,13 +565,16 @@ export async function playOnce(cfg, s, by, backendId, opts = {}) {
         durationSource: 'qq',
         preview: Boolean(got.preview),
         tier: got.tier,
+        needLogin: qqNeedLogin && Boolean(got.preview),
       });
     }
 
     if (backendId === 'mpv-netease') {
       // #41：ID 属于别家（带了 hash / MixSongID）就丢掉，按歌名+歌手搜；只有数字 id 才走快路径
       // 0.2.51：光看「有没有带 hash/MixSongID」不够 —— 只传了一个裸 id 时也要用曲库验一下它是谁的
-      const foreign = hash || mixSongId || !neteaseIdTrusted(id);
+      /* direct：页面上点的就是网易云那一条，id 就是答案 —— 别因为携带了别家 hash 就丢掉它去搜。
+         其余（AI 报名字）沿用老判据：带了别家 ID 或 id 不可信，就按歌名+歌手搜。 */
+      const foreign = direct ? !/^\d{4,}$/.test(str(id)) : (hash || mixSongId || !neteaseIdTrusted(id));
       // 0.2.51：脏 id 不许进曲库（否则下次 neteaseIdTrusted 反而被自己写脏的记录骗过）
       const durId = foreign ? '' : str(id);
       const got = foreign ? { ok: true, id: '', via: 'search' } : await neteaseResolve(song);
@@ -477,6 +585,10 @@ export async function playOnce(cfg, s, by, backendId, opts = {}) {
         return finish({ ok: false, error: got.error || '搜不到这首歌', candidates: got.candidates, durationMs: dm, durationSource: 'netease' });
       }
       let sid = got.id;
+      /* direct 且没有可用的网易云 id —— 说清缺 ID，别拿歌名搜一版。 */
+      if (direct && !/^\d{4,}$/.test(str(sid))) {
+        return finish({ ok: false, error: `这一版没有网易云 id，放不了：${title}`, durationMs: 0, durationSource: 'netease' });
+      }
       if (!sid) {
         const hit = await neteaseResolve({ name: title, artist }, 8000);
         if (!hit.ok) {
@@ -660,4 +772,45 @@ export async function playOnBackend(cfg, s, by, backendId, opts = {}) {
     switchedFrom: backendId,
     switchedTo: other,
   };
+}
+/* 3.0.20（用户口径）：给 MPV 的播放窗口按「队列条目」重取一条可用的直链。
+   只负责取链，不播放、不入队 —— 窗口那边（mpvio 的 ensureNext / 事件里的重试）自己验活、自己投递。 */
+export async function resolveQueueUrl(cfg, item) {
+  const src = String((item && item.source) || '');
+  const s = item || {};
+  try {
+    if (src === 'qq') {
+      const mid = str(s.songmid) || str(s.id);
+      if (!mid) return '';
+      /* 4.0.0：队列补链同样要把「songmid 顶 mediaMid」的脏值挡掉，否则补出来还是 404。 */
+      let mm = str(s.mediaMid);
+      if (!mm || mm === mid) {
+        try {
+          const kw = `${str(s.title)} ${str(s.artist)}`.trim();
+          const hit = kw ? await qqSearch(kw, { pagesize: 10, uin: cfg.qqUin, keyst: cfg.qqKeyst }) : null;
+          const same = ((hit && hit.list) || []).find((x) => str(x.songmid) === mid
+            && str(x.mediaMid) && str(x.mediaMid) !== mid);
+          mm = same ? str(same.mediaMid) : '';
+        } catch { mm = ''; }
+      }
+      const got = await qqVkey(cfg, mid, { mediaMid: mm || mid, tier: qqTierOf(cfg) });
+      return got && got.ok && got.url ? String(got.url) : '';
+    }
+    if (src === 'kugou') {
+      const song = {
+        title: str(s.title), name: str(s.title), artist: str(s.artist),
+        hash: str(s.hash), id: str(s.id), mixSongId: str(s.mixSongId) || str(s.id),
+        durationMs: Number(s.durationMs) || 0,
+      };
+      const meta = await kugouUrl(cfg, song, 10000, { tier: true, autoRefresh: true });
+      return meta && meta.ok !== false && meta.url ? String(meta.url) : '';
+    }
+    if (src === 'netease') {
+      const id = str(s.id);
+      if (!id) return '';
+      const meta = await neteaseUrl(cfg, id);
+      return meta && meta.ok && meta.url ? String(meta.url) : '';
+    }
+  } catch { /* 取不到就当没有，窗口那边会跳过这首 */ }
+  return '';
 }

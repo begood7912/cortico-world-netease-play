@@ -54,10 +54,15 @@ export async function playSong(c, a, by = 'user') {
      换源就是立刻用 MPV 放，不拉客户端、不等打开。 */
   const forceRaw = String((a && a.forceBackend) || '').trim();
   const force = ['mpv-netease', 'mpv-kugou', 'mpv-qq'].includes(forceRaw) ? forceRaw : '';
+  /* 4.0.0（用户口径 2026-12-05）：分流从这一层就要带住 ——
+     页面上点出来的歌（搜索页 / 记忆页 / 此刻页 / 队列）都是固定记录、有明确 ID，
+     前端会带 `direct: true`：后面只按这个 ID 放，缺 ID 就直说缺，绝不再拿歌名去搜一版；
+     只有 AI 报名字（没有 ID、也没有 direct）才走「搜歌 + 版本打分」那套。 */
+  const direct = Boolean(a && a.direct === true);
   const needs = playerNeeds(c);
-  if (force) return playOnBackend(c, { ...a, title, artist, id }, by, force);
+  if (force) return playOnBackend(c, { ...a, title, artist, id, direct }, by, force);
   if (needs.id !== 'netease-client') {
-    return playOnBackend(c, { ...a, title, artist, id }, by, needs.id);
+    return playOnBackend(c, { ...a, title, artist, id, direct }, by, needs.id);
   }
 
   // 0.0.1.6.34：客户端没开就别往里冲了 —— 原来会先跑 5 秒快路径超时、再起 python 抓一次 cookie，

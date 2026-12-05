@@ -70,6 +70,37 @@
   word-break: break-word;
 }
 
+/* 4.0.0（用户口径）：「此刻」页头部也带封面 —— 结构照「陪听记忆」播放条：
+   左边一张 52px 圆角封面，右边还是「谁在陪听 + 《歌名》歌手」那一列。 */
+.np-hero { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.np-covtxt { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.np-cov {
+  position: relative;
+  flex: 0 0 auto;
+  width: 52px;
+  height: 52px;
+  border-radius: 6px;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #eef1f6;
+  color: #7c8698;
+  font-size: 19px;
+  font-weight: 600;
+  user-select: none;
+}
+.np-cvi {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: 0;
+  transition: opacity 160ms ease;
+}
+.np-cvi.on { opacity: 1; }
+
 /* ---------------------------------------------------------------
  * 0.1.37（用户口径）：此刻页头部控制条 —— 就贴在「此刻在陪听 / 没在放」下面一行。
  * 最左边是「哪个播放器在控这首」的徽标，然后 上一首 / 播放·暂停 / 下一首，
@@ -94,6 +125,26 @@
   color: var(--ink-soft, #6b7280);
   white-space: nowrap;
 }
+/* 2026-12-05（用户口径）：「此刻」页头部也挂两条 —— 前一条是播放器卡的档位，
+   这一条是这首**实际**从哪家放的（`ctlState.trackSource`）。跟陪听记忆播放条一致。
+   4.0.0（检查后修）：两条规则曾各写一份、只差尺寸；现在公共部分合成一条，
+   尺寸各自保留（此刻页是胶囊、播放条是 3px 小方块，外观不变）。 */
+.np-ctl-src2,
+.npr-psrc2 {
+  flex: 0 0 auto;
+  font-size: 11px;
+  padding: 0 7px;
+  background: #fff;
+  border: 1px solid var(--line, #e5e7eb);
+  color: var(--ink-soft, #6b7280);
+  white-space: nowrap;
+}
+.np-ctl-src2 { line-height: 1; padding: 4px 7px; border-radius: 999px; }
+.npr-psrc2 { line-height: 18px; border-radius: 3px; }
+.np-ctl-src2.ne, .npr-psrc2.ne { border-color: rgba(198, 47, 47, .35); color: #a83a34; }
+.np-ctl-src2.kg, .npr-psrc2.kg { border-color: rgba(44, 162, 240, .4); color: #1e7fb8; }
+.np-ctl-src2.qq, .npr-psrc2.qq { border-color: rgba(49, 194, 124, .4); color: #1a8f5a; }
+.np-ctl-src2[hidden], .npr-psrc2[hidden] { display: none; }
 /* 识别源（0.1.37 用户口径：这首是从哪个识别源认出来的要标出来） */
 .np-ctl-via {
   font-size: 11px;
@@ -1340,3 +1391,768 @@
   color: var(--ink-dim, #6b7280);
 }
 .np-sr-tip { margin: 0; font-size: 11.5px; line-height: 1.5; color: var(--ink-dim, #9ca3af); }
+
+/* ===== 4.0.0 陪听记忆：QQ 音乐那套（左栏导航 + 十行列表 + 底部播放条） ===== */
+.npr {
+  --npr-ne: #c62f2f;
+  --npr-kg: #2ca2f0;
+  --npr-qq: #31c27c;
+  --npr-side: #f7f8fa;
+  --npr-line: #f1f2f4;
+  --npr-zebra: #fafbfc;
+  --npr-ink: #1f2329;
+  --npr-sub: #9aa0a8;
+  display: flex;
+  align-items: stretch;
+  height: 100%;
+  min-height: 0;
+  box-sizing: border-box;
+  background: #fff;
+  color: var(--npr-ink);
+  font-size: 13px;
+  font-family: inherit;
+  overflow: hidden;
+}
+.npr * { box-sizing: border-box; }
+.npr button { font: inherit; color: inherit; cursor: pointer; border: 0; background: none; padding: 0; }
+
+/* 左栏 */
+.npr-side {
+  flex: 0 0 208px;
+  width: 208px;
+  background: var(--npr-side);
+  padding: 16px 10px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  overflow-y: auto;
+}
+.npr-h1 { margin: 0 0 12px 6px; font-size: 15px; font-weight: 600; letter-spacing: .2px; }
+.npr-stats {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  margin: 0 2px 14px;
+}
+.npr-stat {
+  background: #fff;
+  border-radius: 8px;
+  padding: 8px 9px 7px;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  box-shadow: 0 1px 2px rgba(31, 35, 41, .04);
+}
+.npr-statv { font-size: 15px; font-weight: 600; line-height: 1.2; font-variant-numeric: tabular-nums; }
+.npr-statk { font-size: 11px; color: var(--npr-sub); }
+
+.npr-nav {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  height: 34px;
+  padding: 0 9px;
+  border-radius: 7px;
+  color: #4a4f57;
+  text-align: left;
+  transition: background .15s, color .15s;
+}
+.npr-nav:hover { background: #eef0f3; }
+.npr-nav.on { background: #e8ebef; color: var(--npr-ink); font-weight: 600; }
+.npr-nav svg { flex: 0 0 auto; opacity: .8; }
+.npr-navt { flex: 1 1 auto; font-size: 12.5px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.npr-nave { font-style: normal; font-size: 11px; color: var(--npr-sub); font-variant-numeric: tabular-nums; }
+.npr-dot { width: 7px; height: 7px; border-radius: 50%; margin: 0 4px 0 1px; flex: 0 0 auto; }
+.npr-sect { margin: 12px 0 4px 9px; font-size: 11px; color: var(--npr-sub); letter-spacing: .4px; }
+.npr-foot { margin-top: auto; padding: 10px 9px 2px; font-size: 10.5px; line-height: 1.5; color: #b6bbc2; }
+
+/* 右栏 */
+.npr-main { flex: 1 1 auto; min-width: 0; min-height: 0; display: flex; flex-direction: column; padding: 12px 16px 0; position: relative; overflow: hidden; }
+.npr-bar { display: flex; align-items: center; gap: 8px; min-height: 34px; padding-bottom: 8px; }
+.npr-vtitle { margin: 0; font-size: 16px; font-weight: 600; }
+.npr-vcnt { font-size: 11.5px; color: var(--npr-sub); font-variant-numeric: tabular-nums; }
+.npr-grow { flex: 1 1 auto; }
+.npr-search {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 8px 0 2px;
+  border-radius: 14px;
+  background: #f4f5f7;
+  color: var(--npr-sub);
+}
+.npr-search:focus-within { background: #eef0f3; }
+.npr-seg { display: inline-flex; background: #e9ebef; border-radius: 10px; padding: 2px; }
+.npr-segb, .npr-seg button { height: 18px; padding: 0 7px; border-radius: 8px; font-size: 10.5px; line-height: 18px; color: #5d6268; }
+.npr-segb.on { background: #fff; color: var(--npr-ink); font-weight: 600; box-shadow: 0 1px 2px rgba(0, 0, 0, .06); }
+.npr-kw {
+  width: 132px;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  font: inherit;
+  font-size: 12px;
+  color: var(--npr-ink);
+}
+.npr-kw::-webkit-search-cancel-button { display: none; }
+/* 搜索框右侧的一键清除（X）：没字的时候不占位 */
+.npr-kwx {
+  display: none;
+  flex: 0 0 16px;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: #d5d9de;
+  color: #fff;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+.npr-kwx.on { display: inline-flex; }
+.npr-kwx:hover { background: #b9bfc6; }
+.npr-kwx svg { width: 9px; height: 9px; }
+/* 全网结果的分组头（照「音乐搜索」页：一家一块，纵向排） */
+.npr-ngrp {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 30px;
+  padding: 0 12px;
+  margin-top: 2px;
+  background: #fafbfc;
+  border-bottom: 1px solid #eef1f3;
+}
+.npr-ngp-n { font-size: 12px; font-weight: 600; color: var(--npr-ink); }
+.npr-ngp-c { font-size: 11px; color: var(--npr-sub); font-variant-numeric: tabular-nums; }
+.npr-ngp-e { font-size: 11px; color: #c0503f; margin-left: auto; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+/* 全网搜索：三栏并排卡片，一栏一家，栏头一条平台色（网易云红 / 酷狗蓝 / QQ 绿） */
+.npr-netcols {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  padding: 10px 12px 12px;
+  height: 100%;
+  align-items: stretch;
+}
+.npr-netcol {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: #fff;
+  border: 1px solid #eef1f3;
+  border-radius: 8px;
+  overflow: hidden;
+}
+.npr-nethd {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+  height: 32px;
+  padding: 0 10px;
+  background: #fafbfc;
+  border-radius: 8px 8px 0 0;
+  border-bottom: 1px solid #eef1f3;
+  position: sticky;
+  top: 0;
+  z-index: 1;
+}
+.npr-nethd i { flex: 0 0 3px; width: 3px; height: 12px; border-radius: 2px; }
+.npr-netcol.ne .npr-nethd i { background: var(--npr-ne); }
+.npr-netcol.kg .npr-nethd i { background: var(--npr-kg); }
+.npr-netcol.qq .npr-nethd i { background: var(--npr-qq); }
+.npr-netcol.ne .npr-netnm { color: #a82828; }
+.npr-netcol.kg .npr-netnm { color: #1c7fbf; }
+.npr-netcol.qq .npr-netnm { color: #1f9a61; }
+.npr-netnm { font-size: 12px; font-weight: 600; }
+.npr-netcnt {
+  margin-left: auto;
+  font-style: normal;
+  font-size: 11px;
+  color: var(--npr-sub);
+  font-variant-numeric: tabular-nums;
+}
+/* 每栏自己滚：滚动条在栏内，栏高一致、栏头常驻，列表本身不滚也不出条 */
+.npr-netlist { flex: 1 1 auto; overflow-y: auto; min-height: 0; }
+.npr-netempty { padding: 22px 10px; text-align: center; font-size: 11.5px; color: #b3b8bf; }
+/* 栏底续页的占位提示 */
+.npr-netmore { padding: 12px 10px; text-align: center; font-size: 11px; color: #b3b8bf; }
+/* 封面图：铺在首字色块上（色块当占位），加载完淡入 */
+.npr-cv, .npr-ncv, .npr-qcv, .npr-acv, .npr-pcv { position: relative; overflow: hidden; }
+.npr-cvi {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  opacity: 0;
+  transition: opacity .18s ease;
+  pointer-events: none;
+}
+.npr-cvi.on { opacity: 1; }
+.npr-nrow2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 42px;
+  padding: 0 9px;
+  cursor: pointer;
+  transition: background .12s;
+}
+.npr-nrow2:hover { background: #f3f6f8; }
+.npr-nrow2.tap { background: #e3f4ea; }
+.npr-ncv {
+  flex: 0 0 28px;
+  width: 28px;
+  height: 28px;
+  border-radius: 3px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  font-weight: 500;
+}
+.npr-nt { flex: 1 1 auto; min-width: 0; }
+.npr-nt b {
+  display: block;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--npr-ink);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.npr-nt em {
+  display: block;
+  font-style: normal;
+  font-size: 10.5px;
+  color: var(--npr-sub);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.npr-nd { flex: 0 0 auto; font-size: 10.5px; color: var(--npr-sub); font-variant-numeric: tabular-nums; }
+@media (max-width: 661px) {
+  .npr-netcols { grid-template-columns: minmax(0, 1fr); }
+  .npr-netcol { max-height: none; }
+}
+/* 搜索历史行（本地 / 全网各 10 条） */
+.npr-hist {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 0 12px 8px;
+}
+.npr-histlb { font-size: 10.5px; color: #b3b8bf; margin-right: 2px; }
+.npr-hchip {
+  height: 21px;
+  padding: 0 9px;
+  border: 1px solid #e6e9ed;
+  border-radius: 11px;
+  background: #fff;
+  color: #5d6268;
+  font-size: 11px;
+  line-height: 19px;
+  cursor: pointer;
+  max-width: 140px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  transition: background .13s, border-color .13s, color .13s;
+}
+.npr-hchip:hover { background: #f2f5f7; border-color: #d9dee4; color: var(--npr-ink); }
+.npr-hchip:active { background: #e8f4ec; border-color: #cfe7d8; }
+/* 音量：喇叭按钮 + 点开的竖条（放在「下载」前面） */
+.npr-pright { position: relative; }
+.npr-volpop {
+  position: absolute;
+  right: 44px;
+  bottom: 30px;
+  display: none;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 8px 6px 6px;
+  border-radius: 10px;
+  background: #fff;
+  box-shadow: 0 6px 20px rgba(20, 26, 33, .16);
+  z-index: 30;
+}
+.npr-volpop.on { display: flex; }
+.npr-volval { font-size: 10.5px; color: var(--npr-sub); font-variant-numeric: tabular-nums; }
+.npr-volrwrap { display: flex; align-items: center; justify-content: center; width: 20px; height: 84px; }
+.npr-volr {
+  width: 84px;
+  height: 4px;
+  margin: 0;
+  transform: rotate(-90deg);
+  -webkit-appearance: none;
+  appearance: none;
+  background: transparent;
+  cursor: pointer;
+}
+.npr-volr::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: #e6e9ed; }
+.npr-volr::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 11px;
+  height: 11px;
+  margin-top: -3.5px;
+  border-radius: 50%;
+  background: #31c27c;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, .18);
+}
+.npr-volbtn.mute { color: var(--npr-sub); }
+.npr-icobtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 13px;
+  color: #5d6268;
+  transition: background .15s, color .15s;
+}
+.npr-icobtn:hover { background: #f1f3f5; color: var(--npr-ink); }
+.npr-icobtn.on { background: #e8ebef; color: var(--npr-ink); }
+
+/* 表头与列表 */
+.npr-thead {
+  display: flex;
+  align-items: center;
+  height: 26px;
+  /* 右侧不留常驻 padding：滚动条宽度由 JS（syncHeadPad）按实际量出来的补 */
+  padding: 0;
+  font-size: 11px;
+  color: var(--npr-sub);
+  border-bottom: 1px solid var(--npr-line);
+}
+.npr-th { padding: 0 8px; }
+.npr-th.r { text-align: right; font-variant-numeric: tabular-nums; }
+.npr-thead .npr-th:nth-child(1) { flex: 0 0 34px; }
+.npr-thead .npr-th:nth-child(2) { flex: 1 1 auto; }
+.npr-thead .npr-th:nth-child(3) { flex: 0 0 62px; }
+.npr-thead .npr-th:nth-child(4) { flex: 0 0 62px; }
+.npr-thead .npr-th:nth-child(5) { flex: 0 0 58px; }
+
+.npr-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
+.npr-list.isnet { overflow: hidden; }
+.npr-row {
+  display: flex;
+  align-items: center;
+  height: 54px;
+  /* 右侧不再留 8px：数值列的 padding 各自管，表头才跟行严格对齐 */
+  padding: 0;
+  cursor: default;
+  transition: background .15s;
+}
+.npr-row:nth-child(odd) { background: var(--npr-zebra); }
+.npr-row:hover { background: #f2f5f7; }
+.npr-row.playing { background: #eff8f2; }
+.npr-row .npr-rk { flex: 0 0 34px; padding-left: 12px; font-size: 12px; color: var(--npr-sub); font-variant-numeric: tabular-nums; }
+.npr-row.top .npr-rk { color: #d0553d; font-weight: 600; }
+.npr-mid { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 10px; padding: 0 8px; }
+.npr-cv {
+  flex: 0 0 38px;
+  width: 38px;
+  height: 38px;
+  border-radius: 3px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 15px;
+  font-weight: 600;
+}
+.npr-txt { display: flex; flex-direction: column; min-width: 0; gap: 2px; }
+.npr-nm { font-size: 13px; line-height: 1.35; color: var(--npr-ink); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.npr-row.playing .npr-nm { color: #1a9c5b; }
+.npr-ar { font-size: 11.5px; line-height: 1.3; color: var(--npr-sub); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.npr-tags { display: inline-flex; gap: 3px; flex: 0 0 auto; }
+.npr-tag { font-size: 10px; line-height: 15px; padding: 0 4px; border-radius: 3px; color: #fff; }
+.npr-tag.ne { background: rgba(198, 47, 47, .78); }
+.npr-tag.kg { background: rgba(44, 162, 240, .8); }
+.npr-tag.qq { background: rgba(49, 194, 124, .8); }
+.npr-n, .npr-du, .npr-dt {
+  flex: 0 0 62px;
+  /* 横向 padding 跟表头 .npr-th 的 8px 保持一致 —— 右边缘才跟表头对得上 */
+  padding: 0 8px;
+  text-align: right;
+  font-size: 11.5px;
+  color: #7d838c;
+  font-variant-numeric: tabular-nums;
+}
+.npr-dt { flex: 0 0 58px; }
+
+/* 2026-12-05（用户口径）：网页版把「时长」拆成 网易云 / 酷狗 / QQ 三列。
+   面板里只有一列（.npr-du，按当前音源取、缺就留空）；
+   网页给根节点加 .web3，歌曲页再加 .dur3 → 三列出来，点任意一个时间就用当前音源放这首。 */
+.npr-thd, .npr-duk { display: none; }
+.npr.dur3 .npr-thk { display: none; }
+.npr.dur3 .npr-row .npr-du:not(.npr-duk) { display: none; }
+.npr.dur3 .npr-thn { flex: 0 0 54px; }
+.npr.dur3 .npr-tht { flex: 0 0 58px; }   /* 表头「最近」要和行里 .npr-dt 同宽，否则整张表错位 */
+.npr.dur3 .npr-n { flex: 0 0 54px; }
+.npr.dur3 .npr-thd {
+  display: block;
+  flex: 0 0 54px;
+  padding: 0 6px;
+  color: #98a0aa;
+  font-weight: 400;
+  white-space: nowrap;
+}
+.npr.dur3 .npr-thd.on { color: #1f2329; font-weight: 600; }
+.npr.dur3 .npr-thd:hover { color: #4a5058; }
+.npr.dur3 .npr-duk {
+  display: block;
+  flex: 0 0 54px;
+  padding: 1px 6px;   /* 横向 padding 要和表头 .npr-thd 一样，右边缘才对得齐 */
+  margin: 0;
+  border-radius: 4px;
+  cursor: pointer;
+  color: #aab0b8;
+}
+.npr.dur3 .npr-duk:hover { background: #f1f3f5; color: #4a5058; }
+.npr.dur3 .npr-duk.on { color: #1f2329; font-weight: 600; }
+.npr-mini {
+  height: 20px;
+  padding: 0 8px;
+  border-radius: 10px;
+  border: 1px solid #dfe2e6;
+  font-size: 11px;
+  color: #4a4f57;
+  background: #fff;
+}
+.npr-mini:hover { border-color: #31c27c; color: #1a9c5b; }
+.npr-empty { padding: 34px 8px; text-align: center; font-size: 12px; color: #b6bbc2; }
+/* 列表分批渲染：滚到底部提示 + 自动续 */
+.npr-more { padding: 14px 8px 22px; text-align: center; font-size: 11.5px; color: #a8adb5; }
+.npr-qmore { padding: 12px 8px 16px; text-align: center; font-size: 11.5px; color: #a8adb5; }
+
+/* 歌手视图 */
+.npr-aview { display: none; flex: 1 1 auto; min-height: 0; max-height: 540px; gap: 0; }
+.npr-aview.on { display: flex; }
+.npr-alist { flex: 0 0 214px; overflow-y: auto; padding: 2px 8px 2px 0; border-right: 1px solid var(--npr-line); }
+.npr-acard {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  height: 46px;
+  padding: 0 8px;
+  border-radius: 7px;
+  cursor: default;
+}
+.npr-acard:hover { background: #f4f6f8; }
+.npr-acard.on { background: #eef1f4; }
+.npr-acv {
+  flex: 0 0 30px;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+  font-weight: 600;
+}
+.npr-at { display: flex; flex-direction: column; min-width: 0; gap: 1px; }
+.npr-anm { font-size: 12.5px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.npr-asub { font-size: 11px; color: var(--npr-sub); }
+.npr-adetail { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; padding-left: 14px; }
+.npr-adhd { display: flex; align-items: baseline; gap: 8px; padding: 4px 0 8px; border-bottom: 1px solid var(--npr-line); }
+.npr-adnm { font-size: 14px; font-weight: 600; }
+.npr-adsub { font-size: 11.5px; color: var(--npr-sub); }
+.npr-adlist { flex: 1 1 auto; overflow-y: auto; }
+.npr-arow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 40px;
+  padding: 0 8px;
+  cursor: default;
+}
+.npr-arow:nth-child(odd) { background: var(--npr-zebra); }
+.npr-arow:hover { background: #f2f5f7; }
+.npr-arow.on { background: #eff8f2; }
+.npr-ai { flex: 0 0 22px; font-size: 11.5px; color: var(--npr-sub); font-variant-numeric: tabular-nums; }
+.npr-an2 { flex: 1 1 auto; min-width: 0; font-size: 12.5px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.npr-al { flex: 0 0 auto; font-size: 11px; color: #7d838c; font-variant-numeric: tabular-nums; }
+
+/* 底部播放条（2026-12-05 用户口径：按他给的参考图放大，图标同比放大、位置重排）
+   参考图里条高约 104 CSS 像素、封面 54、播放键 48、进度条 9 —— 这里照这个量。 */
+.npr-player {
+  flex: 0 0 104px;
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  margin: 0 -16px;
+  padding: 0 16px;
+  border-top: 1px solid var(--npr-line);
+  background: #fff;
+}
+.npr-pleft { flex: 0 0 248px; display: flex; align-items: center; gap: 12px; min-width: 0; }
+.npr-pcv {
+  flex: 0 0 54px;
+  width: 54px;
+  height: 54px;
+  border-radius: 4px;
+  background: #eef1f4;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 18px;
+  font-weight: 600;
+}
+/* 首字占位（封面图铺在它上面）；单独一个节点，刷新播放状态时不会被清掉 */
+.npr-cvl { display: block; line-height: 1; }
+/* 播放条里的圆形图标按钮比别处的大一圈（图标 20，池子 34） */
+.npr-player .npr-icobtn { width: 34px; height: 34px; border-radius: 17px; }
+.npr-pmeta { display: flex; flex-direction: column; min-width: 0; gap: 3px; }
+.npr-pnm { font-size: 14.5px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+/* 歌手 + 当前播放器小标签同一行（2026-12-05 用户口径：旁边要看得出现在用的是哪个播放器） */
+.npr-psub { display: flex; align-items: center; gap: 7px; min-width: 0; }
+.npr-par { font-size: 12.5px; color: var(--npr-sub); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; min-width: 0; }
+.npr-psrc {
+  flex: 0 0 auto;
+  font-size: 11px;
+  line-height: 18px;
+  padding: 0 7px;
+  border-radius: 3px;
+  background: #f1f3f5;
+  color: #6b7280;
+  white-space: nowrap;
+}
+.npr-psrc.ne { background: rgba(198, 47, 47, .1); color: #a83a34; }
+.npr-psrc.kg { background: rgba(44, 162, 240, .12); color: #1e7fb8; }
+.npr-psrc.qq { background: rgba(49, 194, 124, .13); color: #1a8f5a; }
+.npr-psrc[hidden] { display: none; }
+/* 4.0.0：`.npr-psrc2` 的样式已与 `.np-ctl-src2` 合并到文件上部（同一组选择器），
+   这里不再重复定义 —— 原来两处各写一份，改一处忘一处就是两条标签长得不一样。 */
+.npr-pmid { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; align-items: center; gap: 10px; }
+.npr-pbtns { display: flex; align-items: center; gap: 18px; }
+.npr-pplay {
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: #f0f2f4;
+  color: #2f343a;
+  transition: background .15s;
+}
+.npr-pplay:hover { background: #e5e8ec; }
+.npr-pplay.on { background: #31c27c; color: #fff; }
+.npr-prog { width: 100%; display: flex; align-items: center; gap: 12px; }
+.npr-pt { font-size: 12.5px; color: #9aa0a8; font-variant-numeric: tabular-nums; flex: 0 0 auto; }
+.npr-pbar {
+  position: relative;
+  flex: 1 1 auto;
+  height: 9px;
+  border-radius: 5px;
+  background: #eceef1;
+  cursor: pointer;
+}
+.npr-pbar:hover { background: #dfe3e7; }
+.npr-pbar i {
+  position: absolute;
+  left: 0;
+  top: 0;
+  height: 100%;
+  width: 0;
+  border-radius: 5px;
+  background: #31c27c;
+}
+.npr-pbar b {
+  position: absolute;
+  top: 50%;
+  left: 0;
+  width: 16px;
+  height: 16px;
+  margin: -8px 0 0 -8px;
+  border-radius: 50%;
+  background: #fff;
+  border: 3px solid #31c27c;
+  opacity: 0;
+  transition: opacity .15s;
+}
+.npr-pbar:hover b { opacity: 1; }
+.npr-pright { flex: 0 0 118px; display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
+
+/* 播放队列弹窗（照 QQ 那版：白卡列表 + 浅灰底 + 抽屉式浮层） */
+.npr-qpmask {
+  position: absolute;
+  inset: 0;
+  background: rgba(23, 26, 31, .14);
+  border-radius: 8px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity .18s;
+  z-index: 20;
+}
+.npr-qpmask.on { opacity: 1; pointer-events: auto; }
+.npr-qp {
+  position: absolute;
+  top: 4px;
+  right: 6px;
+  bottom: 72px;
+  width: 368px;
+  max-width: calc(100% - 16px);
+  display: flex;
+  flex-direction: column;
+  background: #fff;
+  border-radius: 10px;
+  box-shadow: 0 14px 40px rgba(23, 26, 31, .18), 0 2px 8px rgba(23, 26, 31, .06);
+  opacity: 0;
+  transform: translateY(8px);
+  pointer-events: none;
+  transition: opacity .18s, transform .18s;
+  z-index: 21;
+  overflow: hidden;
+}
+.npr-qp.on { opacity: 1; transform: none; pointer-events: auto; }
+.npr-qphd {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 14px 14px 6px;
+}
+.npr-qptitle { font-size: 15px; font-weight: 600; letter-spacing: .2px; }
+.npr-qpgr { flex: 1 1 auto; }
+.npr-qpic { display: flex; align-items: center; gap: 2px; }
+.npr-qpsub { padding: 0 14px 10px; font-size: 11.5px; color: var(--npr-sub); }
+.npr-qplist {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 8px 10px 10px;
+  background: var(--npr-side);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.npr-qrow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 56px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: #fff;
+  cursor: default;
+  transition: background .15s;
+}
+.npr-qrow:hover { background: #fbfcfd; }
+.npr-qrow.on { background: #f1f9f4; }
+.npr-qcv {
+  flex: 0 0 40px;
+  width: 40px;
+  height: 40px;
+  border-radius: 4px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 15px;
+  font-weight: 600;
+}
+.npr-qt { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.npr-qn { display: flex; align-items: center; gap: 5px; min-width: 0; }
+.npr-qnm { font-size: 13px; color: var(--npr-ink); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.npr-qtag { flex: 0 0 auto; font-size: 9.5px; line-height: 14px; padding: 0 3px; border-radius: 2px; color: #fff; }
+.npr-qtag.ne { background: rgba(198, 47, 47, .82); }
+.npr-qtag.kg { background: rgba(44, 162, 240, .85); }
+.npr-qtag.qq { background: rgba(49, 194, 124, .85); }
+.npr-qar { font-size: 11.5px; color: var(--npr-sub); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.npr-qgo {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 42px;
+  height: 20px;
+  border-radius: 10px;
+  border: 1px solid #e2e5e9;
+  background: #fff;
+  color: #6b7078;
+  transition: border-color .15s, color .15s;
+}
+.npr-qgo:hover { border-color: #31c27c; color: #1a9c5b; }
+.npr-qempty { padding: 40px 10px; text-align: center; font-size: 12px; color: #b6bbc2; }
+
+/* 点击反馈：能点的行给手型，按下有颜色，hover 把序号换成播放三角 */
+.npr-row, .npr-arow, .npr-qrow, .npr-acard { cursor: pointer; }
+.npr-row:active, .npr-arow:active, .npr-qrow:active, .npr-acard:active { background: #e6ebef; }
+.npr-row.tap { background: #e3f4ea !important; }
+.npr-arow.tap, .npr-qrow.tap { background: #e3f4ea !important; }
+.npr-row .npr-rk { position: relative; }
+.npr-row:hover .npr-rk { color: transparent; }
+.npr-row:hover .npr-rk::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 50%;
+  margin-top: -5px;
+  border-left: 7px solid #31c27c;
+  border-top: 5px solid transparent;
+  border-bottom: 5px solid transparent;
+}
+.npr-row.playing:hover .npr-rk::after { border-left-color: #1a9c5b; }
+
+/* 队列行尾的「移除」：就是原来那个 ▶ 的位置 */
+.npr-qdel {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 12px;
+  color: #a8adb4;
+  opacity: .55;
+  transition: color .15s, background .15s, opacity .15s;
+}
+.npr-qrow:hover .npr-qdel { opacity: 1; }
+.npr-qdel:hover { background: #fdeceb; color: #d9584d; }
+
+
+
+
+
+
+
+/* ===== 4.0.0 此刻页的播放列表：照「陪听记忆」那张队列抽屉（白卡 + 封面 + 音源小标），
+   位置改成浮在右下角的弹窗，点面板别处自动收起 ===== */
+.np-qp {
+  --npr-side: #f7f8fa;
+  --npr-line: #f1f2f4;
+  --npr-ink: #1f2329;
+  --npr-sub: #9aa0a8;
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  width: 344px;
+  max-width: calc(100vw - 24px);
+  max-height: min(520px, 72vh);
+  display: flex;
+  flex-direction: column;
+  background: #fff;
+  border-radius: 10px;
+  box-shadow: 0 14px 40px rgba(23, 26, 31, .18), 0 2px 8px rgba(23, 26, 31, .06);
+  z-index: 60;
+  overflow: hidden;
+  animation: npQpIn .16s ease-out;
+  color: var(--npr-ink);
+  font-size: 13px;
+}
+.np-qp[hidden] { display: none; }
+.np-qp * { box-sizing: border-box; }
+.np-qp button { font: inherit; color: inherit; cursor: pointer; border: 0; background: none; padding: 0; }
+.np-qp .npr-qplist { background: var(--npr-side); }
+.np-qp .npr-qcv { position: relative; overflow: hidden; background: #eef0f3; }
+.np-qp .npr-qcv img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+@keyframes npQpIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }

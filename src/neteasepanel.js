@@ -24,7 +24,9 @@ import {
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { POWERSHELL } from './proc.js';
+import { detachOpts, childEnv } from './detach.js';
 import { DATA_DIR, ensureDir } from './store.js';
+import { launchRecent, noteLaunch } from './launchgate.js';
 
 const str = (v) => String(v == null ? '' : v).trim();
 
@@ -170,7 +172,8 @@ function runPowerShell(script, env, timeoutMs = 8000) {
       if (err) reject(err); else resolve(out);
     };
     const p = spawn(POWERSHELL, ['-NoProfile', '-NonInteractive', '-Command', script], {
-      env: { ...process.env, ...env },
+      env: childEnv({ ...process.env, ...env }),
+      cwd: DATA_DIR,
       windowsHide: true,
       stdio: ['ignore', 'pipe', 'pipe'],
     });
@@ -562,6 +565,9 @@ export function neteaseLogin(cfg) {
   if (!exe) {
     return { ok: false, error: '没找到网易云客户端 exe；先在「听歌设置」里填客户端路径' };
   }
+  /* 刚被任一条播放流程冷启过就别再起第二只（单实例会互相抢焦点）。 */
+  if (launchRecent('netease', 45000)) return { ok: true, path: exe, reused: true };
+  noteLaunch('netease');
   try {
     const p = spawn(exe, [], { detached: true, stdio: 'ignore', cwd: dirname(exe) });
     p.unref();
@@ -650,10 +656,10 @@ function neteasePageTarget(targets) {
 }
 
 /** 打开（或复用）登录窗口。只摆窗口，登录动作由用户在窗口里做。 */
-export async function neteaseOpenWeb() {
+export async function neteaseOpenWeb(opts = {}) {
   if (await webDebugUp()) {
     const pg = neteasePageTarget(await webTargets());
-    if (pg && pg.webSocketDebuggerUrl) {
+    if (pg && pg.webSocketDebuggerUrl && opts.nav !== false) {
       await cdpCall(pg.webSocketDebuggerUrl, 'Runtime.evaluate', {
         expression: `location.href=${JSON.stringify(WEB_HOME)}; "nav"`, returnByValue: true,
       }, 5000);
@@ -662,6 +668,15 @@ export async function neteaseOpenWeb() {
   }
   const exe = WEB_BROWSERS.find((p) => existsSync(p));
   if (!exe) return { ok: false, error: '没找到 Edge 或 Chrome，装一个再点' };
+  /* 同一个 profile 刚被别的进程开过：等它的调试口，不再起第二只。 */
+  if (launchRecent('browser-ne', 30000)) {
+    for (let i = 0; i < 25; i += 1) {
+      await sleep(400);
+      if (await webDebugUp()) return { ok: true, launched: false, reused: true, note: '另一个进程刚打开了网易云登录窗' };
+    }
+    return { ok: false, error: '另一个进程刚打开了网易云登录窗，但这个调试口没通' };
+  }
+  noteLaunch('browser-ne');
   try { ensureDir(WEB_PROFILE); } catch { /* 建不出来就用默认目录 */ }
   try {
     const child = spawn(exe, [
@@ -671,7 +686,7 @@ export async function neteaseOpenWeb() {
       '--no-default-browser-check',
       '--disable-features=Translate',
       WEB_HOME,
-    ], { detached: true, stdio: 'ignore' });
+    ], detachOpts(dirname(exe)));
     child.unref();
   } catch (e) {
     return { ok: false, error: `启动浏览器失败：${String((e && e.message) || e)}` };
@@ -879,7 +894,7 @@ function tidyKeyword(t) {
 export async function neteaseSearch(keyword, opts = {}) {
   const kw = tidyKeyword(keyword).slice(0, 60);
   if (!kw) return { ok: false, error: '先填歌名再搜' };
-  const limit = Math.min(Math.max(Number(opts.pagesize) || Number(opts.limit) || 10, 1), 20);
+  const limit = Math.min(Math.max(Number(opts.pagesize) || Number(opts.limit) || 10, 1), 60);
   const page = Math.max(1, Number(opts.page) || 1);
   const offset = (page - 1) * limit;
   const url = `https://music.163.com/api/search/get?s=${encodeURIComponent(kw)}`
@@ -910,5 +925,52 @@ export async function neteaseSearch(keyword, opts = {}) {
       vip: fee === 1 || fee === 4,
     };
   });
+  /* 顺手把封面补上（一次批量详情请求）；失败就当没有，前端退回首字色块 */
+  try {
+    const pic = await neteaseCoverUrls(list.map((x) => x.id));
+    for (const x of list) if (pic[x.id]) x.cover = pic[x.id];
+  } catch { /* 图不是必需品 */ }
   return { ok: true, keyword: kw, page, total: Number(res.songCount) || list.length, list };
 }
+
+/**
+ * 封面：搜索接口只给 album.picId（拿不到现成 URL），一次批量查详情把 picUrl 补上。
+ * 60 首一次请求，失败就算了 —— 没图照样能放，前端会退回首字色块。
+ */
+export async function neteaseCoverUrls(ids = []) {
+  const map = {};
+  const nums = ids.map((x) => Number(x)).filter((x) => Number.isFinite(x) && x > 0).slice(0, 80);
+  if (!nums.length) return map;
+  /* 2026-12-05：老的 `api/song/detail?ids=[...]` 开始回 `code 405 / songs: []`（一开始还能用，
+     调多了就变 405，用户那边表现是「列表到第 113 行以后全没图」）。
+     `api/v3/song/detail?c=[{id,v:0}]` 照样 code 200，图在 `al.picUrl` —— 改走这个，老接口留作兜底。 */
+  try {
+    const c = JSON.stringify(nums.map((id) => ({ id, v: 0 })));
+    const r = await fetch(`https://music.163.com/api/v3/song/detail?c=${encodeURIComponent(c)}`, {
+      headers: { 'User-Agent': NET_UA, Referer: 'https://music.163.com/' },
+      signal: AbortSignal.timeout(8000),
+    });
+    if (r.ok) {
+      const j = await r.json();
+      for (const s of (j && j.songs) || []) {
+        const u = str(s && s.al && s.al.picUrl) || str(s && s.album && s.album.picUrl);
+        if (u) map[str(s.id)] = u;
+      }
+    }
+  } catch { /* 落到下面的老接口 */ }
+  if (Object.keys(map).length) return map;
+  try {
+    const r = await fetch(`https://music.163.com/api/song/detail?ids=${encodeURIComponent(JSON.stringify(nums))}`, {
+      headers: { 'User-Agent': NET_UA, Referer: 'https://music.163.com/' },
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!r.ok) return map;
+    const j = await r.json();
+    for (const s of (j && j.songs) || []) {
+      const u = str(s && s.album && s.album.picUrl);
+      if (u) map[str(s.id)] = u;
+    }
+  } catch { /* 拿不到就算了 */ }
+  return map;
+}
+

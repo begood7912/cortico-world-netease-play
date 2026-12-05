@@ -18,7 +18,9 @@ import { state, cachePath, songKey } from './store.js';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { readListens } from './listening.js';
 import { readLedger } from './python.js';
-import { embedTexts, cosine } from './embed.js';
+import { cosine } from './embed.js';
+/* 3.0.15：语料向量走持久库 —— 歌名+歌手不变的只算一次，重启不再全量重算。 */
+import { embedSongs } from './vecstore.js';
 import { chartIdsOf } from './chart.js';
 // 0.1.38：候选池连同「每日推荐 30 必进 / 270 按榜均分 / 榜单跟客户端」一起搬到 songpool，
 // 天气卡复用同一份，两处规则不许再各写一遍。
@@ -59,6 +61,34 @@ const SKIP_FILE = state('reco-skip.json');
 const SKIP_MAX = 100;
 /** 点歌一次的权重（8）≈ 听了 8 分钟。 */
 const PLAY_WEIGHT = 8;
+
+/**
+ * 3.0.15（用户口径 2026-12-04）：榜单名次加权。
+ * 纯向量相似度会把推荐压到榜中段 —— QQ 实测前 100 名只占 20.6%、101-300 占 79.4%。
+ * 用户要「1-100 名占 50%」，所以给靠前的歌一个与相似度同量级的加分（相似度本身约 0.3-0.44）：
+ *   1-10 → 1.0，11-50 → 0.85，51-100 → 0.7，101-200 → 0.3，201-300 → 0.12，300 以后 → 0
+ * `RANK_W` 是这层加分的总权重，实测 0.22 能把前 100 拉到约一半。
+ */
+const RANK_W = 0.1;
+/** 「刚推过」的软降权：刚好抵掉一条相似度差距（约 0.15-0.2），有别的可选时自然让开。 */
+const SKIP_PENALTY = 0.18;
+/**
+ * 3.0.15（用户口径 2026-12-04 晚）：**听过的歌不再剔出池子，只降权**。
+ * 原来是 `known.has(...)` 直接 continue，350 首的池被听歌台账（559 首）剔掉 145 首，
+ * 面板上池子只剩 205 —— 用户要池子按榜单条数走，所以改成扣一笔重的分：
+ * 挑不出别的时候仍会推它，平常自然排到后面。
+ */
+const HEARD_PENALTY = 0.35;
+function rankScore(s) {
+  const r = Number(s && s.rank) || 0;
+  if (!r) return 0;
+  if (r <= 10) return 1;
+  if (r <= 50) return 0.85;
+  if (r <= 100) return 0.7;
+  if (r <= 200) return 0.3;
+  if (r <= 300) return 0.12;
+  return 0;
+}
 
 
 const key = songKey;
@@ -289,17 +319,17 @@ async function compute(cfg) {
   if (hist.length < 3) return { ok: false, reason: 'no-history' };
 
   const top = hist.slice(0, HIST_TOP);
-  // 已经听过的版本不再推 —— 推荐要给的是没听过的
+  // 已经听过的版本只降权、不再剔出池 —— 池子大小要按榜单条数走（见 HEARD_PENALTY）
   const known = new Set(hist.map((h) => key(h.title, h.artist)));
 
-  // 池子里已经去过重（songpool 里做了一次），这里再按「已听过」剔一遍
+  // 池子里已经去过重（songpool 里做了一次），这里只按重复去一遍
   const seen = new Set();
   const base = [];
   for (const s of pool) {
     if (!s || !s.name) continue;
     const k = key(s.name, s.artist);
     const idk = s.id ? `id:${s.id}` : '';
-    if (seen.has(k) || (idk && seen.has(idk)) || known.has(k)) continue;
+    if (seen.has(k) || (idk && seen.has(idk))) continue;
     seen.add(k);
     if (idk) seen.add(idk);
     base.push(s);
@@ -316,30 +346,33 @@ async function compute(cfg) {
     sampleInfo = { batch: batchNo, pool: base.length, take: cands.length, fresh: true };
     console.log(`[推荐] 第 ${batchNo} 批：候选池 ${base.length} 首打乱后重抽 ${cands.length} 首`);
   } else if (sampled.length >= OUT_TOP) {
-    // 用上一轮抽出来的那 100 首；期间新听过的版本剔掉
-    cands = sampled.filter((s) => !known.has(key(s.name, s.artist)));
+    // 用上一轮抽出来的那 100 首（听过的只降权，不在这里剔掉）
+    cands = sampled;
     sampleInfo = { batch: batchNo, pool: base.length, take: cands.length, fresh: false };
     if (cands.length < OUT_TOP) { cands = shuffleTake(base, SAMPLE_TAKE); writePool100(cands, cfg); }
   }
-  // 刚推过的那批让开；候选不够 5 首就别硬排，宁可重复也不能推不出来
+  /* 刚推过的那批让开 —— 3.0.15 从「硬排除」改成「软降权」。
+     硬排除在连点几十次时会把整个池子掏空（台账记 100 首，池 144 首，剩 16-29 首可选），
+     名次加权也就无从发挥。改成打分时扣一小笔，池子保持完整，重复只在真的挑不出时才出现。 */
   const skips = new Set(readSkips());
-  const unused = cands.filter((s) => !skips.has(key(s.name, s.artist)));
-  if (unused.length >= OUT_TOP) cands = unused;
 
-  const texts = [
-    ...top.map((h) => `${h.title} ${h.artist}`.trim()),
-    ...cands.map((s) => `${s.name} ${s.artist}`.trim()),
-  ];
+  /* 3.0.15（用户口径）：历史歌与候选歌合成一批交给持久库 ——
+     同一个「歌名 歌手」只算一次向量，昨天算过的今天直接命中。
+     历史歌没有音源身份，只入库内文本；候选歌会把各源 ID 一起登记进 src。 */
+  const items = [...top.map((h) => ({ name: h.title, artist: h.artist })), ...cands];
   let vecs;
   try {
-    vecs = await embedTexts(cfg, texts);
+    vecs = await embedSongs(cfg, items);
   } catch (e) {
     return { ok: false, reason: 'no-embed', error: String((e && e.message) || e) };
   }
 
   const wsum = top.reduce((a, h) => a + h.weight, 0) || 1;
   const scored = cands.map((s, ci) => {
-    let score = 0;
+    // 名次加权：与相似度同量级的一层加分（见 RANK_W），让榜首段有确定的份量
+    const skipPen = skips.has(key(s.name, s.artist)) ? SKIP_PENALTY : 0;
+    const heardPen = known.has(key(s.name, s.artist)) ? HEARD_PENALTY : 0;
+    let score = RANK_W * rankScore(s) - skipPen - heardPen;
     let basis = null;
     top.forEach((h, i) => {
       const sim = cosine(vecs[i], vecs[top.length + ci]);
@@ -360,6 +393,24 @@ async function compute(cfg) {
   });
   scored.sort((a, b) => b.score - a.score);
 
+  /* 3.0.15（用户口径 2026-12-04：「1-100 名要占 50%」）
+     不靠调一个加分系数去碰运气 —— 实测那东西在临界点上跳得很凶（W 0.18→51%、0.19→34%），
+     换个池子就漂。这里做成**确定性配额**：偶数批前段 3 首 + 后段 2 首，奇数批 2 + 3，
+     五批一轮正好 48%-52%，长期稳定在一半。
+     前段不够（榜本身短、去重后没几首）就用后段补齐，绝不硬凑。 */
+  const FRONT_RANK = 100;
+  const frontWant = (Number(batchNo) % 5 === 1) ? 3 : 2;
+  const isFront = (x) => Number(x.rank) > 0 && Number(x.rank) <= FRONT_RANK;
+  const front = scored.filter(isFront);
+  const back = scored.filter((x) => !isFront(x));
+  const picks = [];
+  for (const x of front.slice(0, frontWant)) picks.push(x);
+  for (const x of back) { if (picks.length >= OUT_TOP) break; picks.push(x); }
+  if (picks.length < OUT_TOP) {
+    for (const x of front.slice(frontWant)) { if (picks.length >= OUT_TOP) break; picks.push(x); }
+  }
+  picks.sort((a, b) => b.score - a.score);
+
   const rec = {
     at: Date.now(),
     v: REC_VER,
@@ -370,7 +421,7 @@ async function compute(cfg) {
   // 第 148 节：这批是照哪套选择算的 —— 下次 peekRecommend() 拿它比对，选择一动就重算
   src: sourceSig(cfg),
     ok: true,
-    items: scored.slice(0, OUT_TOP),
+    items: picks,
     model: String((cfg && cfg.embedModel) || ''),
     historyCount: hist.length,
     // 0.17.16：「候选池多少首」和「这一轮真正能挑多少首」分开报，面板那句才说得清

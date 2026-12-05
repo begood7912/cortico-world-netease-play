@@ -30,6 +30,16 @@
 
 const str = (v) => String(v == null ? '' : v).trim();
 
+/* 4.0.0（2026-12-05 检查后修）：玩家标进队列/账本的标题会带「（试听 60 秒）」后缀
+   （0.2.78 为解决 MPV 标题乱码加的，显示层要留着），但这个后缀**不能进曲库和账本** ——
+   实测 trackdb 里已经攒了 4 条 `xxx（试听 60 秒）` 且 durationMs 被写成 60000，
+   之后补查拿它当 official 就判「时长不符」，越查越错。写库/记账前统一剥掉。 */
+const PREVIEW_SUFFIX = /\s*[（(]\s*试听\s*\d*\s*秒?\s*[)）]\s*$/;
+/** 剥掉「（试听 60 秒）」后缀；没有后缀原样返回。 */
+export const stripPreviewTitle = (t) => String(t == null ? '' : t).replace(PREVIEW_SUFFIX, '').trim();
+/** 这个标题是不是试听片段（带后缀）。 */
+export const isPreviewTitle = (t) => PREVIEW_SUFFIX.test(String(t == null ? '' : t));
+
 /** 32 位十六进制 = 酷狗某个音质文件的钥匙。 */
 const HASH32 = /^[0-9A-Fa-f]{32}$/;
 /** 纯数字 = 网易云 songId / QQ songid（酷狗 MixSongID 也是纯数字，所以得看音源）。 */
@@ -158,7 +168,11 @@ export function deriveSong(s = {}, source = '') {
     if (!o.songmid && isMid(str(o.id))) o.songmid = str(o.id);
     /* 0.2.79：数字 id 且确认是 QQ 的 → 就是 songid（客户端点歌要它）。 */
     if (!o.songid && NUM.test(str(o.id)) && (idSource === 'qq' || !idSrcKnown)) o.songid = str(o.id);
-    if (!o.mediaMid && o.songmid) o.mediaMid = str(o.songmid);
+    /* 4.0.0：以前这里是 `if (!o.mediaMid && o.songmid) o.mediaMid = o.songmid` ——
+       **不能再这么填了**。QQ 的 filename 是 `M800 + mediaMid`，拿 songmid 顶上去拼出来的
+       地址服务端照样回 purl、照样 320k，但真去取是 HTTP 404（响应体 `{"error":...}`），
+       mpv 放不出、界面上却显示「正在放」。实测：songmid 000T1Ws32MWrUj 取链 404，
+       正确 mediaMid 002gKWXE1w1uv4 取链 206 / 12MB。缺就让它缺，由取链那层去补。 */
   }
   // 字符串型字段一律给成 ''，调用方不用再判 undefined
   for (const k of ID_FIELDS) o[k] = str(o[k]);

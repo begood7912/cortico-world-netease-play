@@ -14,7 +14,7 @@
  */
 import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, dirname } from 'node:path';
 import { PKG_ROOT, runProc, parseLastJson, logParseFail, msgOf } from './proc.js';
 import { external } from './log.js';
 
@@ -54,7 +54,7 @@ function runExe() {
     execFile(
       EXE,
       [],
-      { timeout: 5000, windowsHide: true, encoding: 'utf8', maxBuffer: 256 * 1024 },
+      { timeout: 5000, windowsHide: true, encoding: 'utf8', maxBuffer: 256 * 1024, cwd: dirname(EXE) },
       (err, stdout) => {
         if (err) return resolve(empty(`audioout.exe 起不来/超时：${err.message}`));
         const j = parseLastJson(stdout);

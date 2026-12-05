@@ -56,12 +56,12 @@ export async function fastPlay({
  * 故意不 await、也不报错——记账慢一点不能让播放等它，
  * 失败顶多是这条没记上，下次点还会补。
  */
-export function recordPick({ songId, name, artist, client } = {}) {
-  if (!name) return;
+function runRecord(payload) {
+  if (!payload || !payload.name) return;
   try {
     const child = spawn(
       PYTHON,
-      [RECORD_SCRIPT, JSON.stringify({ songId: songId || '', name, artist: artist || '', client: client || '' })],
+      [RECORD_SCRIPT, JSON.stringify(payload)],
       {
         cwd: PY_DIR,
         windowsHide: true,
@@ -79,4 +79,20 @@ export function recordPick({ songId, name, artist, client } = {}) {
     child.on('error', () => { /* 静默 */ });
     child.unref();
   } catch { /* 静默：记不上不影响播放 */ }
+}
+
+export function recordPick({ songId, name, artist, client } = {}) {
+  runRecord({ songId: songId || '', name, artist: artist || '', client: client || '' });
+}
+
+/**
+ * 4.0.0（用户口径）：播放后补查发现「这条记录的歌名记错了」——
+ * 只改账本里已有那条的 name/artist，不加次数、不新建。
+ * ids 是候选键（MixSongID / hash / songmid 都塞进来，python 侧逐个找）。
+ * 找不到就不动，落一行 external.log，宁可少改也不造新错。
+ */
+export function fixPick({ ids, name, artist, client } = {}) {
+  const list = (Array.isArray(ids) ? ids : [ids]).map((v) => String(v == null ? '' : v).trim()).filter(Boolean);
+  if (!name || !list.length) return;
+  runRecord({ mode: 'fix', ids: list, songId: list[0], name, artist: artist || '', client: client || '' });
 }

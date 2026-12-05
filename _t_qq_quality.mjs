@@ -46,12 +46,33 @@ async function sizeOf(url) {
   } catch (e) { return { bytes: 0, type: '', error: e.message }; }
 }
 
+/* 2026-12-05：老接口 client_search_cp 整条返 500（换 IP 也一样，5.1s 空 body），
+   改用生产同款 search_for_qq_cp。新接口是扁结构：songmid/songname/interval +
+   顶层 size128/size320/sizeflac/sizeape/sizeogg，没有 media_mid（拿 songmid 顶）。 */
+const SEARCH_API = 'https://c.y.qq.com/soso/fcgi-bin/search_for_qq_cp';
+
 async function searchOne(kw) {
-  const r = await fetch(`https://c.y.qq.com/soso/fcgi-bin/client_search_cp?p=1&n=1&w=${encodeURIComponent(kw)}&format=json&cr=1&new_json=1&platform=yqq.json`, {
+  const r = await fetch(`${SEARCH_API}?p=1&n=1&w=${encodeURIComponent(kw)}&format=json&cr=1&new_json=1&platform=yqq.json`, {
     headers: { 'User-Agent': UA, Referer: 'https://y.qq.com/' },
+    signal: AbortSignal.timeout(9000),
   });
-  const j = await r.json();
-  return (((j.data || {}).song || {}).list || [])[0] || null;
+  if (!r.ok) throw new Error(`搜索接口 HTTP ${r.status}`);
+  const s = ((((await r.json()).data || {}).song || {}).list || [])[0];
+  if (!s) return null;
+  return {
+    mid: s.songmid,
+    media: s.songmid,          /* 新接口没有 media_mid，生产也是拿 songmid 顶 */
+    name: s.songname,
+    singer: (s.singer || []).map((x) => (x && x.name) || '').filter(Boolean).join('/'),
+    interval: Number(s.interval) || 0,
+    sz: {
+      '128k': Number(s.size128) || 0,
+      '320k': Number(s.size320) || 0,
+      flac: Number(s.sizeflac) || 0,
+      ape: Number(s.sizeape) || 0,
+      ogg: Number(s.sizeogg) || 0,
+    },
+  };
 }
 
 const PREFIXES = [
@@ -70,13 +91,11 @@ const PREFIXES = [
 async function report(kw) {
   const s = await searchOne(kw);
   if (!s) { console.log(kw, '没搜到'); return; }
-  const media = (s.file && s.file.media_mid) || s.mid;
-  const file = s.file || {};
-  console.log(`\n===== ${s.name} / ${(s.singer || []).map((x) => x.name).join('/')} · ${s.interval}s =====`);
-  console.log('  mid=' + s.mid + '  media_mid=' + media);
-  console.log('  接口给的体积: 128k=' + (file.size_128 || 0) + '  320k=' + (file.size_320 || 0)
-    + '  flac=' + (file.size_flac || 0) + '  ape=' + (file.size_ape || 0)
-    + '  aac96=' + (file.size_96aac || 0) + '  aac192=' + (file.size_192aac || 0));
+  const media = s.media || s.mid;
+  console.log(`\n===== ${s.name} / ${s.singer} · ${s.interval}s =====`);
+  console.log('  mid=' + s.mid + '  media_mid=' + media + '（新接口无 media_mid，用 songmid 顶）');
+  console.log('  接口给的体积: 128k=' + s.sz['128k'] + '  320k=' + s.sz['320k']
+    + '  flac=' + s.sz.flac + '  ape=' + s.sz.ape + '  ogg=' + s.sz.ogg);
 
   const rows = [];
   for (const [p, ext, name] of PREFIXES) {
@@ -86,12 +105,12 @@ async function report(kw) {
     const info = await sizeOf(v.url);
     // 跟接口体积比，认出这到底是哪一档
     let guess = '';
-    const cmp = [['128k', file.size_128], ['320k', file.size_320], ['flac', file.size_flac], ['ape', file.size_ape], ['aac96', file.size_96aac], ['aac192', file.size_192aac]];
+    const cmp = [['128k', s.sz['128k']], ['320k', s.sz['320k']], ['flac', s.sz.flac], ['ape', s.sz.ape], ['ogg', s.sz.ogg]];
     for (const [n, sz] of cmp) {
       if (sz && Math.abs(info.bytes - sz) <= Math.max(2048, sz * 0.02)) { guess = '= ' + n + ' 整首'; break; }
     }
     if (!guess && info.bytes) {
-      const secs = Math.round((info.bytes / (file.size_128 || 1)) * s.interval);
+      const secs = Math.round((info.bytes / (s.sz['128k'] || 1)) * s.interval);
       guess = `片段 ${info.bytes} 字节 ≈ ${secs}s`;
     }
     rows.push([name, fn, '✔', info.type, guess, v.url]);
@@ -109,8 +128,24 @@ const free = await report('巷口 梓渝');
 const vip = await report('晴天 周杰伦');
 
 /* ---------- mpv 实播 ---------- */
+/* 2026-12-05：mpv 0.42 起日志里不再打 `Duration: 00:03:51` 这行（实测 166 行日志无一处），
+   进度改为 `A: 00:00:01 / 00:05:20 (0%)`；音轨行也从 `Audio: ...` 变成 `● Audio  --aid=1  (mp3 2ch 44100 Hz 320 kbps)`。
+   两个正则都留了新写法 + 旧写法兜底，老版本 mpv 照样能读。 */
+const durOf = (txt) => {
+  const st = /A:\s*[0-9:.]+\s*\/\s*([0-9:.]+)/.exec(txt);   /* 新：进度行右边的总时长 */
+  if (st) return st[1];
+  const d = /Duration:\s*([0-9:.]+)/.exec(txt);             /* 旧：ffmpeg demuxer 那行 */
+  return d ? d[1] : '?';
+};
+const fmtOf = (txt) => {
+  const a = /● Audio\s+.*?\(([^)]+)\)/.exec(txt);            /* 新 */
+  if (a) return a[1].trim();
+  const b = /Audio:\s*([^\n]+)/.exec(txt);                   /* 旧 */
+  return b ? b[1].trim() : '?';
+};
+
 async function mpvPlay(url, label) {
-  if (!existsSync(MPV)) { console.log('没 mpv'); return; }
+  if (!existsSync(MPV)) { console.log('没 mpv'); return null; }
   return await new Promise((resolve) => {
     const p = spawn(MPV, ['--no-video', '--ao=null', `--audio-file-auto=no`, '--length=2', '--msg-level=all=v', url], { stdio: ['ignore', 'pipe', 'pipe'] });
     let out = '';
@@ -119,17 +154,39 @@ async function mpvPlay(url, label) {
     const t = setTimeout(() => { try { p.kill(); } catch {} }, 25000);
     p.on('exit', (code) => {
       clearTimeout(t);
-      const dur = /Duration:\s*([0-9:.]+)/.exec(out);
-      const fmt = /Audio:\s*([^,\n]+),?\s*([0-9]+ Hz)?/.exec(out);
-      console.log(`  ${label}: 退出码 ${code} · Duration=${dur ? dur[1] : '?'} · ${fmt ? fmt[0].slice(0, 60) : ''}`);
-      resolve(code);
+      const dur = durOf(out);
+      console.log(`  ${label}: 退出码 ${code} · Duration=${dur} · ${fmtOf(out).slice(0, 60)}`);
+      resolve({ code, dur });
     });
-    p.on('error', (e) => { clearTimeout(t); console.log('  mpv 起不来', e.message); resolve(-1); });
+    p.on('error', (e) => { clearTimeout(t); console.log('  mpv 起不来', e.message); resolve(null); });
   });
 }
+
+/** "00:05:20" / "05:20" / "1:02:03" → 秒 */
+const secsOf = (s) => {
+  const p = String(s).split(':').map(Number);
+  if (!p.length || p.some((x) => Number.isNaN(x))) return 0;
+  return p.reduce((n, x) => n * 60 + x, 0);
+};
 
 console.log('\n===== mpv 实播 =====');
 const freeFull = free.find((r) => r[2] === '✔' && /M500|M800/.test(r[1]));
 const vipPrev = vip.find((r) => r[1].startsWith('RS02'));
-if (freeFull) await mpvPlay(freeFull[5], '免费歌(巷口) 整首');
-if (vipPrev && vipPrev[5]) await mpvPlay(vipPrev[5], '会员歌(晴天) 60 秒片段');
+const r1 = freeFull ? await mpvPlay(freeFull[5], '免费歌(巷口) 整首') : null;
+const r2 = vipPrev && vipPrev[5] ? await mpvPlay(vipPrev[5], '会员歌(晴天) 60 秒片段') : null;
+
+/* 断言：整首该有一两百秒；试听段该是 60 秒上下 */
+let bad = 0;
+if (r1) {
+  const s = secsOf(r1.dur);
+  const ok = r1.code === 0 && s > 60;
+  console.log(`  ${ok ? '✔' : '✗'} 整首时长 ${s}s（应 > 60s）`);
+  if (!ok) bad++;
+}
+if (r2) {
+  const s = secsOf(r2.dur);
+  const ok = r2.code === 0 && Math.abs(s - 60) <= 3;
+  console.log(`  ${ok ? '✔' : '✗'} 试听段时长 ${s}s（应 ≈ 60s）`);
+  if (!ok) bad++;
+}
+process.exit(bad ? 1 : 0);

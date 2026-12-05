@@ -89,6 +89,11 @@ export const SETTING_SCHEMA = Object.fromEntries([
      默认 clear，保持 0.2.18 之前的行为。 */
   def('mpvListMode', 'str', 'clear', { group: 'chain', affects: ['chain', 'cards'] }),
   def('mpvListLimit', 'int', 20, { group: 'chain', range: [1, 500], affects: ['chain', 'cards'] }),
+  /* 3.0.20（用户口径）：MPV 要不要「随宿主动作」。
+     勾上（默认）= 第一次点歌拉起后就常驻，宿主退出/插件停用都不带走它，重启宿主不打断音乐；
+     去掉 = 回到 3.0.17 的口径，宿主一停就把 MPV 一起收掉。
+     MPV 早就跟宿主目录脱钩（detach.js 给独立 cwd + 干净 env），常驻也不会锁 resources。 */
+  def('mpvKeepAlive', 'bool', true, { group: 'chain', affects: ['chain', 'panel'] }),
 
   // 听歌（music）
   def('playlist', 'str', '', { group: 'music', affects: ['account', 'chain'] }),

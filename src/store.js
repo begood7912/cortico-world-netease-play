@@ -17,7 +17,9 @@ import { fileURLToPath } from 'node:url';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 
-export const DATA_DIR = join(HERE, '..', 'data');
+/* 3.0.20：自测时要能把状态文件指到临时目录，避免测试写坏真实队列。
+   不设环境变量时行为与以前完全一致。 */
+export const DATA_DIR = process.env.NETEASE_DATA_DIR || join(HERE, '..', 'data');
 export const STATE_DIR = DATA_DIR;
 export const CACHE_DIR = DATA_DIR;
 export const LOG_DIR = join(DATA_DIR, 'log');

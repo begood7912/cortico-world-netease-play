@@ -24,9 +24,11 @@
  */
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, dirname } from 'node:path';
 import { DATA_DIR, ensureDir } from './store.js';
 import { mpvExe } from './kugoupanel.js';
+import { detachOpts } from './detach.js';
+import { launchRecent, noteLaunch } from './launchgate.js';
 
 const NET_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36';
 /* 2026-12-01：老的 `soso/fcgi-bin/client_search_cp` 已经整条挂掉（每次空等 5 秒后 500），
@@ -64,6 +66,12 @@ function persist(ctx, cfg, patch) {
   if (p) { p(patch); return true; }
   Object.assign(cfg || {}, patch);
   return false;
+}
+
+/* 续票发生在 qqVkey 深处（播放链路里没有 ctx），所以由 world 构造时注入一个写回口。 */
+let qqPersistHook = null;
+export function setQqPersist(fn) {
+  qqPersistHook = typeof fn === 'function' ? fn : null;
 }
 
 /* ------------------------------------------------------------------ */
@@ -176,7 +184,7 @@ function spawnSyncPowerShell(script, timeoutMs = 4000) {
     const p = spawnSync(
       'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe',
       ['-NoProfile', '-NonInteractive', '-Command', `[Console]::OutputEncoding=[System.Text.Encoding]::UTF8; ${script}`],
-      { encoding: 'utf8', timeout: timeoutMs, windowsHide: true },
+      { encoding: 'utf8', timeout: timeoutMs, windowsHide: true, cwd: DATA_DIR },
     );
     return str(p.stdout);
   } catch { return ''; }
@@ -270,7 +278,9 @@ function evalInPage(wsUrl, expression, timeoutMs = 6000) {
 /** 打开（或复用）带调试口的浏览器窗口。 */
 export async function qqOpenBrowser(url = QQ_HOME, opts = {}) {
   if (await debugUp(QQ_DEBUG_PORT)) {
-    if (url) {
+    /* opts.nav === false：窗口已经开着时只复用、不导航。
+       续票只读 cookie，导航会把页面刷一遍 —— 用户看到的就是「网页登录自己刷新了两三次」。 */
+    if (url && opts.nav !== false) {
       const t = await listTargets(QQ_DEBUG_PORT);
       const pg = t.find((x) => x.type === 'page' && /qq\.com/.test(String(x.url || ''))) || t.find((x) => x.type === 'page');
       if (pg && pg.webSocketDebuggerUrl) {
@@ -281,6 +291,15 @@ export async function qqOpenBrowser(url = QQ_HOME, opts = {}) {
   }
   const exe = BROWSERS.find((p) => existsSync(p));
   if (!exe) return { ok: false, error: '没找到 Edge 或 Chrome' };
+  /* 同一个 profile 刚被别的进程开过：等它的调试口通，别再起第二只（会抢焦点、甚至起不来）。 */
+  if (launchRecent('browser-qq', 30000)) {
+    for (let i = 0; i < 20; i += 1) {
+      await sleep(400);
+      if (await debugUp(QQ_DEBUG_PORT)) return { ok: true, launched: false, reused: true };
+    }
+    return { ok: false, error: '另一个进程刚打开了 QQ 登录窗，但这个调试口没通' };
+  }
+  noteLaunch('browser-qq');
   ensureDir(QQ_PROFILE);
   let pid = 0;
   try {
@@ -291,7 +310,7 @@ export async function qqOpenBrowser(url = QQ_HOME, opts = {}) {
       '--no-default-browser-check',
       '--disable-features=Translate',
       url || QQ_HOME,
-    ], { detached: true, stdio: 'ignore' });
+    ], detachOpts(dirname(exe)));
     pid = Number(child.pid) || 0;
     child.unref();
   } catch (e) {
@@ -325,6 +344,46 @@ async function readCookies() {
   return { ok: true, cookies: map, count: qq.length };
 }
 
+/**
+ * 续票：从 QQ 登录窗口的 profile 里重读一遍 cookie，把可能已经滚新的 qm_keyst 换掉。
+ *
+ * 为什么要这一步：qm_keyst 是会话票据，腾讯会滚动刷新，配置里存的那份过一阵就废了。
+ * 废了之后服务端按「未登录」处理 —— 会员歌只给 RS02 试听，但免费歌 128k 照样能取，
+ * 于是「验活」看不出来（见 qqPreviewRecheck）。
+ *
+ * opts.allowOpen=false 时只在窗口已经开着的情况下顺手读一次，不主动弹窗。
+ */
+export async function qqRefreshLogin(cfg, opts = {}) {
+  const c = cfg || {};
+  const oldUin = qqUin(c);
+  const oldKeyst = qqKeyst(c);
+  let r = await readCookies();
+  if (!r.ok && opts.allowOpen !== false) {
+    /* 只读票据，不导航：窗口本来就开着时不要刷页面。 */
+    const open = await qqOpenBrowser(QQ_HOME, { nav: false });
+    if (open.ok) {
+      await sleep(1200);
+      r = await readCookies();
+    }
+  }
+  if (!r.ok) return { ok: false, error: r.error };
+  const m = r.cookies || {};
+  const keyst = str(m.qm_keyst || m.qqmusic_key);
+  const uin = str(m.uin);
+  if (!uin || !keyst) return { ok: false, error: '窗口里没有登录态（可能已经退出登录）' };
+  const patch = {
+    qqUin: uin,
+    qqKeyst: keyst,
+    qqEuIn: str(m.euin || qqEuIn(c)),
+    qqGuid: qqGuid(c) || newGuid(),
+    qqLoginAt: Date.now(),
+  };
+  const changed = keyst !== oldKeyst || uin !== oldUin;
+  Object.assign(c, patch);
+  const saved = qqPersistHook ? Boolean(qqPersistHook(patch)) : false;
+  return { ok: true, changed, saved, uin, keystLen: keyst.length, count: r.count };
+}
+
 /* ------------------------------------------------------------------ */
 /* 关键字段：songmid → vkey → 直链                                      */
 /* ------------------------------------------------------------------ */
@@ -343,17 +402,20 @@ export async function qqVkey(cfg, mid, opts = {}) {
   const tier = str(opts.tier || (cfg && cfg.qqTier)) || '320';
   /* 关键：filename 用的是 media_mid（搜索结果 file.media_mid），不是 songmid。
      很多歌两者不同（晴天 songmid=0039MnYb0qxYhV、media_mid=003Qui1q2u1Zho），
-     拿 songmid 去拼只会得到一句 fnameHitCache_200 —— 这就是之前 purl 一直空的原因。 */
-  const media = str(opts.mediaMid) || m;
+     拿 songmid 去拼只会得到一句 fnameHitCache_200 —— 这就是之前 purl 一直空的原因。
+     `let`：老搜索接口回退时 mediaMid 是空的，落到试听档后还会按 songmid 补查一次。 */
+  let media = str(opts.mediaMid) || m;
 
   /** 打一次 vkey，返回原始字段。 */
   async function call(filename) {
+    /* 续票会就地改 cfg，所以 uin 每次现取 —— 别用闭包里那份旧的。 */
+    const u = qqUin(cfg) || uin;
     const body = {
-      comm: { uin, format: 'json', ct: 24, cv: 0, platform: 'yqq.json' },
+      comm: { uin: u, format: 'json', ct: 24, cv: 0, platform: 'yqq.json' },
       req_0: {
         module: 'vkey.GetVkeyServer',
         method: 'CgiGetVkey',
-        param: { filename: [filename], guid, songmid: [m], songtype: [0], uin, loginflag: 1, platform: '20' },
+        param: { filename: [filename], guid, songmid: [m], songtype: [0], uin: u, loginflag: 1, platform: '20' },
       },
     };
     let j = null;
@@ -396,38 +458,84 @@ export async function qqVkey(cfg, mid, opts = {}) {
   /* 顺序：要的档 → 128k → 试听档。
      实测：免费歌 128k 就是整首（巷口 3712919 字节 = size_128 的 100%）；
      会员歌只有 RS02 这一档给链接，且是 60 秒片段（960887 字节）。 */
-  const attempts = [];
-  const want = QQ_TIERS.find((t) => t.value === tier) || QQ_TIERS[0];
-  attempts.push({ value: want.value, label: want.label, filename: qqFilename(media, want.value) });
-  if (want.value !== '128') attempts.push({ value: '128', label: '128k', filename: qqFilename(media, '128') });
-  attempts.push({ value: 'preview', label: '试听 60 秒', filename: `${QQ_PREVIEW.prefix}${media}${QQ_PREVIEW.ext}` });
+  const buildAttempts = () => {
+    const list = [];
+    const want = QQ_TIERS.find((t) => t.value === tier) || QQ_TIERS[0];
+    list.push({ value: want.value, label: want.label, filename: qqFilename(media, want.value) });
+    if (want.value !== '128') list.push({ value: '128', label: '128k', filename: qqFilename(media, '128') });
+    list.push({ value: 'preview', label: '试听 60 秒', filename: `${QQ_PREVIEW.prefix}${media}${QQ_PREVIEW.ext}` });
+    return list;
+  };
+  let attempts = buildAttempts();
 
+  /* 一轮 = 要的档 → 128k → 试听档。续票之后要能再跑一轮，所以抽成函数。 */
   let first = null;
-  for (const a of attempts) {
-    const r = await call(a.filename);
-    if (r.net) return { ok: false, state: QQ_STATE.net, error: r.error, guid, songmid: m, mediaMid: media };
-    if (!first) first = r;
-    if (r.url) {
-      return {
-        ok: true,
-        state: QQ_STATE.ok,
-        songmid: m,
-        mediaMid: media,
-        guid,
-        tier: a.value,
-        tierLabel: a.label,
-        preview: a.value === 'preview',
-        filename: r.filename,
-        sip: r.sip,
-        purl: r.purl,
-        vkey: r.vkey,
-        expiration: r.expiration,
-        url: r.url,
-        code: r.code,
-        msg: r.msg,
-        tried: attempts.map((x) => x.filename),
-      };
+  let hit = null;
+  let netErr = null;
+  async function runAll() {
+    hit = null;
+    netErr = null;
+    for (const a of attempts) {
+      const r = await call(a.filename);
+      if (r.net) { netErr = r; return; }
+      if (!first) first = r;
+      if (r.url) { hit = { a, r }; return; }
     }
+  }
+
+  const pack = (h, extra = {}) => ({
+    ok: true,
+    state: QQ_STATE.ok,
+    songmid: m,
+    mediaMid: media,
+    guid,
+    tier: h.a.value,
+    tierLabel: h.a.label,
+    preview: h.a.value === 'preview',
+    filename: h.r.filename,
+    sip: h.r.sip,
+    purl: h.r.purl,
+    vkey: h.r.vkey,
+    expiration: h.r.expiration,
+    url: h.r.url,
+    code: h.r.code,
+    msg: h.r.msg,
+    tried: attempts.map((x) => x.filename),
+    ...extra,
+  });
+
+  await runAll();
+  if (netErr) return { ok: false, state: QQ_STATE.net, error: netErr.error, guid, songmid: m, mediaMid: media };
+
+  /* 要到档就交差；只有落到试听档才往下自治。 */
+  if (hit && hit.a.value !== 'preview') return pack(hit);
+
+  if (hit) {
+    /* 第一层：media_mid 缺口。老搜索接口（search_for_qq_cp）不带 media_mid，
+       调用方只能拿 songmid 拼 filename，服务端命中不了就只回 RS02。
+       这里按 songmid 查一次详情把 media_mid 补上，能补出别的值就重取一轮。 */
+    let mediaFix = '';
+    if (media === m) {
+      mediaFix = await qqSongMediaMid(m);
+      if (mediaFix && mediaFix !== media) {
+        media = mediaFix;
+        attempts = buildAttempts();
+        await runAll();
+        if (netErr) {
+          return { ok: false, state: QQ_STATE.net, error: netErr.error, guid, songmid: m, mediaMid: media };
+        }
+        if (hit && hit.a.value !== 'preview') return pack(hit, { mediaFix });
+      }
+    }
+    /* 第二层：还是只有试听 → 核会员。到期就不折腾；没到期（或票据废到查不出来）→ 续票重试。 */
+    const recheck = await qqPreviewRecheck(cfg);
+    if (recheck.retried) {
+      await runAll();
+      if (netErr) {
+        return { ok: false, state: QQ_STATE.net, error: netErr.error, guid, songmid: m, mediaMid: media, recheck };
+      }
+    }
+    return pack(hit, { recheck, mediaFix, needLogin: recheck.needLogin === true });
   }
 
   /* 一条都没换出来：把原因说清楚。
@@ -452,6 +560,70 @@ export async function qqVkey(cfg, mid, opts = {}) {
     return { ...base, state: QQ_STATE.expired, error: qqStateText(QQ_STATE.expired) };
   }
   return { ...base, state: QQ_STATE.ok, error: '这首没给直链（没版权、地区限制或要单独购买）' };
+}
+
+/**
+ * 按 songmid 查详情，只为拿 media_mid。
+ * 老搜索接口（search_for_qq_cp）回退时列表里没有这个字段，缺了就只能拿 songmid 拼 filename，
+ * 服务端命中不了 → 会员歌只回 60 秒试听。这个详情接口匿名可用。
+ */
+async function qqSongMediaMid(mid) {
+  const m = str(mid);
+  if (!m) return '';
+  try {
+    const body = {
+      comm: { ct: 24, cv: 0, format: 'json' },
+      req_1: { module: 'music.pf_song_detail_svr', method: 'get_song_detail_yqq', param: { song_mid: m, song_type: 0 } },
+    };
+    const r = await fetch(MUSICU, {
+      method: 'POST',
+      headers: { 'User-Agent': NET_UA, Referer: 'https://y.qq.com/', Origin: 'https://y.qq.com', 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(8000),
+    });
+    const j = await r.json();
+    const ti = ((((j.req_1 || {}).data) || {}).track_info) || {};
+    return str((ti.file && (ti.file.media_mid || ti.file.mediaMid)) || ti.strMediaMid);
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * 落到试听档时的自救：先核一次会员有效期。
+ *
+ * · 会员明确到期（vip.ok && vip.expired）→ 账号本来就只有 60 秒，不做任何多余动作。
+ * · 其余（会员还有效，或者票据已经废到连会员都查不出来）→ 认定是 qm_keyst 失效，
+ *   从 QQ 登录窗口重读 cookie 续票；票据真换了才重试取链，没换就不折腾。
+ *
+ * 实测背景：票据失效时会员接口返回 code=1000，而免费歌 128k 匿名也能取到，
+ * 所以「验活通过」不能证明票据有效 —— 只能靠这里按会员接口的结果反向判。
+ */
+let qqRefreshCoolAt = 0;
+const QQ_REFRESH_COOL_MS = 60 * 1000;
+
+async function qqPreviewRecheck(cfg) {
+  const out = { vip: null, relogin: null, retried: false, needLogin: false };
+  try {
+    out.vip = await qqVipInfo(cfg, { force: true });
+  } catch (e) {
+    out.vip = { ok: false, error: String((e && e.message) || e) };
+  }
+  const vip = out.vip || {};
+  if (vip.ok && vip.expired) return out;
+  /* 冷却：连点几次歌都掉到试听时，别再反复开窗口。 */
+  const now = Date.now();
+  if (now < qqRefreshCoolAt) return out;
+  qqRefreshCoolAt = now + QQ_REFRESH_COOL_MS;
+  /* 用户口径（2026-12-05）：**不许主动弹浏览器**。原来这里 allowOpen:true，
+     票据一失效就拉起一个可见的 y.qq.com 窗口——放一次歌弹一次，非常吵。
+     现在只在登录窗本来就开着时顺手读 cookie；没开就标记 needLogin，
+     由面板给一句文字 + 语音提示，要重新登录由用户自己点。 */
+  out.relogin = await qqRefreshLogin(cfg, { allowOpen: false });
+  const ok = Boolean(out.relogin && out.relogin.ok && out.relogin.changed);
+  out.retried = ok;
+  out.needLogin = !ok;
+  return out;
 }
 
 /** 用「巷口」验一次：免费歌能拿到整首，才说明登录态和取链都通。 */
@@ -693,6 +865,8 @@ function mapMusicu(s) {
     duration: Number(s.interval) || 0,
     needPay: Number(pay.pay_play != null ? pay.pay_play : pay.payplay) === 1,
     payplay: Number(pay.pay_play != null ? pay.pay_play : pay.payplay) || 0,
+    /* 封面靠专辑 mid 拼：https://y.qq.com/music/photo_new/T002R300x300M000<albumMid>.jpg */
+    albumMid: str((s.album && (s.album.mid || s.album.albumMid)) || s.albummid || ''),
   };
 }
 
@@ -740,6 +914,7 @@ async function searchPublic(kw, page, n) {
       duration: Number(s.interval) || 0,
       needPay: Number(pay.payplay != null ? pay.payplay : pay.pay_play) === 1,
       payplay: Number(pay.payplay != null ? pay.payplay : pay.pay_play) || 0,
+      albumMid: str((s.album && (s.album.mid || s.album.albumMid)) || s.albummid || ''),
     };
   }).filter((x) => x.songmid);
   return { total: Number((d.song && d.song.totalnum) || list.length), list };
@@ -749,7 +924,7 @@ export async function qqSearch(keyword, opts = {}) {
   const kw = str(keyword).slice(0, 60);
   if (!kw) return { ok: false, error: '先填歌名再搜' };
   const page = Math.max(1, Number(opts.page) || 1);
-  const n = Math.min(Math.max(Number(opts.pagesize) || 10, 1), 20);
+  const n = Math.min(Math.max(Number(opts.pagesize) || 10, 1), 60);
   const uin = str(opts.uin || opts.qqUin);
   const authst = str(opts.keyst || opts.qqKeyst);
 
@@ -783,7 +958,7 @@ export function qqPlay(songid) {
   const arg = qqPlayArgs(songid);
   if (!arg) return { ok: false, error: 'songid 不对' };
   try {
-    const child = spawn(exe, ['/playbysongid', arg], { detached: true, stdio: 'ignore', windowsHide: true });
+    const child = spawn(exe, ['/playbysongid', arg], detachOpts(dirname(exe)));
     child.unref();
   } catch (e) {
     return { ok: false, error: String((e && e.message) || e) };
@@ -798,10 +973,11 @@ export function qqControl(action) {
   const args = map[str(action).toLowerCase()];
   if (!args) return { ok: false, error: `不认识的动作：${action}` };
   try {
-    const child = spawn(exe, args, { detached: true, stdio: 'ignore', windowsHide: true });
+    const child = spawn(exe, args, detachOpts(dirname(exe)));
     child.unref();
   } catch (e) {
     return { ok: false, error: String((e && e.message) || e) };
   }
   return { ok: true, action: str(action).toLowerCase() };
 }
+

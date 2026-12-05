@@ -144,7 +144,7 @@ export function pythonReady() {
   if (pyOk !== null) return Promise.resolve(pyOk);
   return new Promise((resolve) => {
     let done = false;
-    const ch = spawn(PY, ['-m', 'edge_tts', '--version'], { windowsHide: true });
+    const ch = spawn(PY, ['-m', 'edge_tts', '--version'], { windowsHide: true, cwd: DATA_DIR });
     const fin = (ok) => { if (!done) { done = true; pyOk = ok; resolve(ok); } };
     ch.on('error', () => fin(false));
     ch.on('close', (code) => fin(code === 0));
@@ -177,7 +177,7 @@ export async function synth(text, { voice, rate, timeoutMs = 30000 } = {}) {
   const t0 = Date.now();
   const res = await new Promise((resolve) => {
     let done = false;
-    const ch = spawn(PY, args, { windowsHide: true });
+    const ch = spawn(PY, args, { windowsHide: true, cwd: DATA_DIR });
     let err = '';
     ch.stderr.on('data', (d) => { err += String(d); });
     ch.on('error', (e) => { if (!done) { done = true; resolve({ ok: false, kind: 'spawn', error: String(e.message || e) }); } });

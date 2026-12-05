@@ -11,11 +11,11 @@
  * QQ songmid+mediaMid），点击时按 ID 指定后端播，完全不经过模糊匹配 —— 不会串歌。
  */
 
-import { neteaseSearch } from './neteasepanel.js';
+import { neteaseSearch, neteaseCoverUrls } from './neteasepanel.js';
 import { kugouSearch } from './kugoupanel.js';
 import { qqSearch } from './qqpanel.js';
 
-const PAGE = 20;
+const PAGE = 60;  // 三栏各自内部滚动（4.0.0），一屏放不下就往下滚，所以一次多取一些
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
   + '(KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36';
 
@@ -104,15 +104,26 @@ async function neteaseArtistSongs(keyword, page) {
       artistId: str(hit.id),
     };
   });
+  /* 歌手页的封面：同样一次批量详情把 picUrl 补上（不补的话「搜歌手」整栏没图） */
+  try {
+    const pic = await neteaseCoverUrls(list.map((x) => x.id));
+    for (const x of list) if (pic[x.id]) x.cover = pic[x.id];
+  } catch { /* 图不是必需品 */ }
   return { ok: true, total: Number(j.total) || list.length, list, artistName: str(hit.name), artistId: str(hit.id) };
 }
 
-const NET_FIELDS = (it) => ({ id: str(it.id) });
+const NET_FIELDS = (it) => ({ id: str(it.id), cover: str(it.cover) });
 const KG_FIELDS = (it) => ({
   hash: str(it.hash), sqHash: str(it.sqHash), highHash: str(it.highHash),
   albumId: str(it.albumId), mixSongId: str(it.mixSongId),
+  cover: str(it.cover),
 });
-const QQ_FIELDS = (it) => ({ songmid: str(it.songmid), mediaMid: str(it.mediaMid), songid: str(it.songid) });
+const QQ_FIELDS = (it) => ({
+  songmid: str(it.songmid), mediaMid: str(it.mediaMid), songid: str(it.songid),
+  albumMid: str(it.albumMid),
+  /* QQ 没有现成封面地址，按专辑 mid 拼（实测 300×300 直接回 jpg，14~45KB） */
+  cover: str(it.cover) || (it.albumMid ? `https://y.qq.com/music/photo_new/T002R300x300M000${it.albumMid}.jpg` : ''),
+});
 
 function tidy(list, key, mode, fields, vipOf) {
   return sortByRelevance(list, key, mode).map((it) => ({
@@ -305,3 +316,4 @@ export function clearHistory(cfg, persist) {
   if (cfg && typeof cfg === 'object') cfg.searchHistory = [];
   return [];
 }
+

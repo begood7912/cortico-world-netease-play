@@ -184,6 +184,8 @@ async function playAltFromToast(r, invoke, zh) {
       songmid: alt.songmid || '',
       mediaMid: alt.mediaMid || '',
       source: alt.kind || '',
+      /* 换源按钮给的就是另一端能放的那一条（有明确 ID）—— 同样只按 ID 放，别再搜。 */
+      direct: Boolean(alt.id || alt.hash || alt.songmid),
       forceBackend: alt.backend
         || (alt.kind === 'netease' ? 'mpv-netease' : (alt.kind === 'qq' ? 'mpv-qq' : 'mpv-kugou')),
     }]);
@@ -202,14 +204,29 @@ function friendlyErr(msg, zh) {
     return zh ? '这次请求被中断了（可能是刚切页/重连），再点一次' : 'Request interrupted — try again';
   }
   if (/ETIMEDOUT|timeout/i.test(s)) return zh ? '等太久超时了，再点一次' : 'Timed out — try again';
+  /* 后端「搜不到完全对得上的版本，请按候选定准歌名/歌手」是留给 AI 的话（让它拿候选重调），
+     不该念给用户听。页面上点歌本来就带 ID，真会走到这里只剩「这条没资源」。 */
+  if (/请按候选定准歌名|没有完全对得上的版本/.test(s)) {
+    return zh ? '这一版没有可播的资源，换一个音源试试' : 'No playable source for this version';
+  }
   return s;
 }
 
-/** 点歌结果统一出口：失败且另一源能放 → 提示框上挂「换源放」按钮。 */
-function showPlayResult(r, invoke, zh) {
+/** 点歌结果统一出口：失败且另一源能放 → 提示框上挂「换源放」按钮。
+ *  `via`（4.0.0 用户口径）：这一首是用什么放起来的，如 `MPV · 酷狗`。
+ *  给了就用它当成功文案 —— 点歌后弹一条「正在用 MPV · 酷狗 播放」，3 秒即走。 */
+function showPlayResult(r, invoke, zh, via) {
   const ok = !!(r && r.ok);
-  const msg = (r && (r.message || r.error))
-    || (ok ? (zh ? '已开始播放' : 'Playing') : (zh ? '播放失败' : 'Failed'));
+  const viaName = String(via == null ? '' : via).trim();
+  const msg = (ok && viaName)
+    ? (zh ? `正在用 ${viaName} 播放` : `Playing via ${viaName}`)
+    : ((r && (r.message || r.error))
+      || (ok ? (zh ? '已开始播放' : 'Playing') : (zh ? '播放失败' : 'Failed')));
+  /* 后端附带的一条提醒（如「QQ 登录态过期，只能试听 60 秒」）：
+     单独再弹一次，别被上面那条「已开始播放」盖掉；语音由后端自己念。 */
+  if (r && r.notice && r.notice.text) {
+    setTimeout(() => toast(String(r.notice.text), 'bad'), 80);
+  }
   if (!ok && r && r.alt) {
     toast(friendlyErr(msg, zh), 'bad', {
       label: r.altLabel || (zh ? `换${SOURCE_NAME[String(r.alt.kind || '')] || '源'}放` : 'Switch source'),
@@ -223,7 +240,1567 @@ function showPlayResult(r, invoke, zh) {
 export default {
   panels: {
     rank: {
+      /**
+       * 4.0.0（用户口径）：「陪听记忆」整页换成 QQ 音乐那套 ——
+       *   左栏导航（四格统计 + 点击 / 最近播放 / 本地和下载 + 按音源三组）
+       *   + 固定十行列表（54px 通栏、隔行浅灰、封面色块）
+       *   + 歌手视图（右上角那个人形图标切）
+       *   + 搜索「本地 / 全网」二选一（全网借用音乐搜索后端）
+       *   + 右下角仿 QQ 播放条（接 ctl）
+       * 样式表在 webui/panel.css 的 .npr-* 段。
+       */
       mount(ctx) {
+        const zh = String(ctx.language ?? 'zh').toLowerCase().startsWith('zh');
+        const root = ctx.root;
+        const NS = 'http://www.w3.org/2000/svg';
+
+        const el = (tag, cls, txt) => {
+          const n = document.createElement(tag);
+          if (cls) n.className = cls;
+          if (txt != null) n.textContent = String(txt);
+          return n;
+        };
+        const ic = (paths, size = 15, filled = false) => {
+          const s = document.createElementNS(NS, 'svg');
+          s.setAttribute('viewBox', '0 0 24 24');
+          s.setAttribute('width', String(size));
+          s.setAttribute('height', String(size));
+          s.setAttribute('fill', filled ? 'currentColor' : 'none');
+          s.setAttribute('stroke', filled ? 'none' : 'currentColor');
+          s.setAttribute('stroke-width', '1.8');
+          s.setAttribute('stroke-linecap', 'round');
+          s.setAttribute('stroke-linejoin', 'round');
+          for (const d of paths) {
+            const p = document.createElementNS(NS, 'path');
+            p.setAttribute('d', d);
+            s.appendChild(p);
+          }
+          return s;
+        };
+        const fmtClock = (sec) => {
+          const s = Math.max(0, Math.round(Number(sec) || 0));
+          return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+        };
+        const md = (v) => { const s = String(v || ''); return s.length >= 10 ? s.slice(5, 10) : ''; };
+
+        /* ---------------- 封面（4.0.0 收尾第二步） ----------------
+         * 图由后端 'cover' 方法落到 下载目录/封面（同 URL 只存一份），这里拿 data URL 塞进 <img>。
+         * 每张只取一次（coverTried），取到就进 coverCache，重画列表时不重复请求；
+         * 取不到的保持首字色块，不重试。
+         */
+        const coverCache = new Map();   // url -> dataUrl
+        const coverTried = new Set();   // 已经问过后端（含失败）
+        const coverKeyCache = new Map();// '歌名|歌手' -> dataUrl（按歌名现搜出来的）
+        const coverKeyTried = new Set();
+        let coverBusy = false;
+        const keyOfBox = (n) => `${(n.dataset && n.dataset.ct) || ''}|${(n.dataset && n.dataset.ca) || ''}`;
+        /* 缓存封顶（条数）：页面滚到底会不停加行，不封顶内存能顶到几百 MB。
+           超了就丢最早的，同时把 tried 标记清掉 —— 再滚回来会重新问一次后端，
+           后端命中磁盘文件，很快，也不会重复联网。 */
+        const COVER_MEM_MAX = 240;
+        let coverMemBytes = 0;
+        /* 列表分批渲染：先 30 行，滚到底再加 30；滚远了的行把图片摘掉（首字占位还在），
+           滚回来按需再挂 —— 这样几千首的库也不会一次把图和 DOM 全塞进内存。 */
+        const LIST_PAGE = 30;
+        let listShown = LIST_PAGE;
+        let listKey = '';
+        let listRowsAll = [];
+        const noteCover = (map, tried, key, val) => {
+          if (!key || !val) return;
+          if (map.has(key)) { coverMemBytes -= String(map.get(key) || '').length || 0; map.delete(key); }
+          map.set(key, val);
+          coverMemBytes += String(val).length;
+          while (map.size > COVER_MEM_MAX) {
+            const k = map.keys().next().value;
+            const v = map.get(k);
+            map.delete(k);
+            coverMemBytes -= String(v || '').length || 0;
+            if (tried) tried.delete(k);
+          }
+        };
+
+        const setCoverImg = (box, dataUrl) => {
+          if (!box || !dataUrl) return;
+          let img = box.querySelector ? box.querySelector('img.npr-cvi') : null;
+          if (!img) {
+            img = document.createElement('img');
+            img.className = 'npr-cvi';
+            img.alt = '';
+            img.addEventListener('load', () => img.classList.add('on'), { once: true });
+            box.append(img);
+          }
+          if (img.getAttribute('src') === dataUrl) { img.classList.add('on'); return; }
+          img.src = dataUrl;
+        };
+
+        /* 画封面格子：有色底和首字当占位；有图地址就挂 data-cover 等批量回填，
+           没有地址也挂上 data-ct/data-ca + data-cs（音源）—— 后端按「歌名+歌手」去**这一家**现搜一张存到本地。
+           4.0.0（用户口径 2026-12-05）：哪家的歌就去哪家取图，不跨家兜底。 */
+        const coverBox = (cls, title, url, artist, local, src) => {
+          const box = el('span', cls);
+          const [bg, fg] = colorOf(title || '?');
+          box.style.background = bg;
+          box.style.color = fg;
+          box.textContent = String(title || '?').slice(0, 1);
+          const u = String(url || '');
+          if (u && box.dataset) {
+            box.dataset.cover = u;
+            /* 后端已确认这张图在本地磁盘上 → 走「立即读」通道，不排那屏的慢队列 */
+            if (local) box.dataset.cl = '1';
+          } else if (box.dataset) {
+            box.dataset.ct = String(title || '');
+            box.dataset.ca = String(artist || '');
+            const s0 = String(src || '').toLowerCase();
+            if (s0 === 'netease' || s0 === 'kugou' || s0 === 'qq') box.dataset.cs = s0;
+          }
+          return box;
+        };
+
+        /* 只给「视野附近」的格子取图；滚出两屏的把 img 摘掉（首字占位还在），省内存。
+           三栏搜索页每栏自己滚、行数少，不做这层过滤。 */
+        const COVER_PAD = 600;
+        const nearView = (n) => {
+          if (!n || !n.getBoundingClientRect) return true;
+          const box = listBox;
+          if (!box) return true;
+          /* 不在列表里的（底部播放条、三栏、队列抽屉）不受列表滚动影响，照常取图 */
+          if (typeof box.contains === 'function' && !box.contains(n)) return true;
+          if (box.classList && box.classList.contains('isnet')) return true;
+          const b = box.getBoundingClientRect ? box.getBoundingClientRect() : null;
+          if (!b || !b.height) return true;
+          const r = n.getBoundingClientRect();
+          return r.bottom > b.top - COVER_PAD && r.top < b.bottom + COVER_PAD;
+        };
+        const pruneFarCovers = () => {
+          const box = listBox;
+          if (!box || !box.querySelectorAll || !box.getBoundingClientRect) return;
+          if (box.classList && box.classList.contains('isnet')) return;
+          const b = box.getBoundingClientRect();
+          if (!b || !b.height) return;
+          for (const img of box.querySelectorAll('img.npr-cvi')) {
+            const host = img.parentElement;
+            if (!host || !host.getBoundingClientRect) continue;
+            const r = host.getBoundingClientRect();
+            if (r.bottom < b.top - COVER_PAD * 2 || r.top > b.bottom + COVER_PAD * 2) {
+              img.remove();
+              if (host.dataset) host.dataset.unloaded = '1';
+            }
+          }
+        };
+
+        /* 一次把当前文档里所有带 data-cover 的格子补齐（没缓存的按批请求，每批 60） */
+        const flushCovers = async () => {
+          /* 上一批还在路上：等它回来再来一趟，别把这一屏的格子漏掉 */
+          if (coverBusy) { setTimeout(() => { void flushCovers(); }, 120); return; }
+          const rootEl = ctx.root;
+          const nodes = rootEl && rootEl.querySelectorAll
+            ? [...rootEl.querySelectorAll('[data-cover],[data-ct]')] : [];
+          if (!nodes.length) return;
+          const needFast = [];  // 本地磁盘上已有 → 一次并行读，几十毫秒全画上
+          const needNet = [];   // 本地没有、得联网取（慢，小批）
+          const needKeys = [];  // 连地址都没有 → 按歌名现搜（最慢，1 次一批）
+          for (const n of nodes) {
+            /* 滚远了、图被摘掉的先不管，等它回到视野再取 */
+            if (n.dataset && n.dataset.unloaded === '1') continue;
+            if (!nearView(n)) continue;
+            const u = n.dataset && n.dataset.cover;
+            if (u) {
+              if (coverCache.has(u)) { setCoverImg(n, coverCache.get(u)); continue; }
+              if (coverTried.has(u)) continue;
+              /* 用户口径：本地有的立即显示 —— 这批不做降速，也不跟联网的抢队 */
+              const fast = n.dataset && n.dataset.cl === '1';
+              const arr = fast ? needFast : needNet;
+              if (arr.length >= (fast ? 48 : 10)) continue;
+              coverTried.add(u);
+              arr.push(u);
+              continue;
+            }
+            const t = n.dataset && n.dataset.ct;
+            if (!t) continue;
+            const k = keyOfBox(n);
+            if (coverKeyCache.has(k)) { setCoverImg(n, coverKeyCache.get(k)); continue; }
+            if (!coverKeyTried.has(k) && needKeys.length < 6) {
+              coverKeyTried.add(k);
+              needKeys.push({
+                title: t,
+                artist: (n.dataset && n.dataset.ca) || '',
+                source: (n.dataset && n.dataset.cs) || '',
+              });
+            }
+          }
+          const paint = () => {
+            for (const n of nodes) {
+              const u = n.dataset && n.dataset.cover;
+              if (u) { if (coverCache.has(u)) setCoverImg(n, coverCache.get(u)); continue; }
+              const t = n.dataset && n.dataset.ct;
+              if (!t) continue;
+              const k = keyOfBox(n);
+              if (coverKeyCache.has(k)) setCoverImg(n, coverKeyCache.get(k));
+            }
+          };
+          if (!needFast.length && !needNet.length && !needKeys.length) return;
+          coverBusy = true;
+          try {
+            /* ① 本地已有：走 coverLocal，只读磁盘，不联网不限速 */
+            if (needFast.length) {
+              const r = await ctx.invoke('coverLocal', [{ urls: needFast }]);
+              for (const [u, d] of Object.entries((r && r.map) || {})) noteCover(coverCache, coverTried, u, d);
+              paint();
+            }
+            /* ② 本地没有的地址：小批联网取 */
+            if (needNet.length) {
+              const r = await ctx.invoke('cover', [{ urls: needNet }]);
+              for (const [u, d] of Object.entries((r && r.map) || {})) noteCover(coverCache, coverTried, u, d);
+              paint();
+            }
+            /* ③ 连地址都没有的：按歌名+歌手现搜，一次一批（后端按家限速、三家并行查） */
+            if (needKeys.length) {
+              const r = await ctx.invoke('cover', [{ urls: [], items: needKeys }]);
+              const bk = (r && r.byKey) || {};
+              for (const [k, d] of Object.entries(bk)) noteCover(coverKeyCache, coverKeyTried, k, d);
+              paint();
+            }
+          } catch { /* 图不是必需品，失败就首字 */ }
+          coverBusy = false;
+          /* 一屏太多（三栏 180 行）就接着把剩下的取完 */
+          const more = (wantFast) => nodes.some((n) => {
+            if (n.dataset && n.dataset.unloaded === '1') return false;
+            if (!nearView(n)) return false;
+            const u = n.dataset && n.dataset.cover;
+            const fast = Boolean(n.dataset && n.dataset.cl === '1');
+            if (wantFast !== fast) return false;
+            if (u) return !coverCache.has(u) && !coverTried.has(u);
+            if (fast || wantFast) return false;
+            const t = n.dataset && n.dataset.ct;
+            if (!t) return false;
+            const k = keyOfBox(n);
+            return !coverKeyCache.has(k) && !coverKeyTried.has(k);
+          });
+          /* 本地还有剩下的：30ms 就接着来（磁盘读，没压力）；
+             只剩联网的就慢一点 —— 每批隔 400ms，网易云对高频请求会直接回 405。 */
+          if (more(true)) setTimeout(flushCovers, 30);
+          else if (more(false)) setTimeout(flushCovers, 400);
+        };
+        const PALETTE = [
+          ['#e9eef8', '#45628f'], ['#fbeae4', '#a9573c'], ['#e6f1e8', '#3f7a52'], ['#f1e9f7', '#71508a'],
+          ['#fbf1dd', '#8a6a33'], ['#e6f0f2', '#3d7280'], ['#f7e9ef', '#9c4867'], ['#eceef1', '#5b6270'],
+        ];
+        const hashOf = (s) => { let h = 0; for (let i = 0; i < s.length; i += 1) h = (h * 31 + s.charCodeAt(i)) >>> 0; return h; };
+        const colorOf = (s) => PALETTE[hashOf(String(s || '?')) % PALETTE.length];
+
+        /* ---------- 状态 ---------- */
+        let snap = null;
+        let localList = null;
+        let netRows = null;
+        let netWhy = '';
+        /* 全网结果按音源分组存（照「音乐搜索」页的样子，三家各成一块，纵向排下来）。
+           netRows 仍是合并后的一维表，只用来算「本地」过滤的计数。 */
+        let netCols = null;
+        /* 每栏的翻页状态：滚到栏底就按 page+1 再要一批，直到够 total 或取空。
+           done / loading 都在这一栏自己的小表里，互不影响。 */
+        let netMore = {};
+        let nav = 'listen';   // count | listen | local | ne | kg | qq
+        let view = 'list';    // list | artist
+        let scope = 'local';  // local | net
+        let kwText = '';
+        let curArtist = '';
+        let busyPlay = false;
+        let cur = null;       // ctl 状态
+        let seen = '';        // 当前曲 key，用来判断列表高亮
+
+        const SRC_TAG = { ne: zh ? '网易云' : 'NE', kg: zh ? '酷狗' : 'KG', qq: 'QQ' };
+        /* 同一份代码也跑在「网页版」里（见 _build_web.mjs 的假 ctx）：
+           网页比宿主面板宽，能摆三列时长，所以这里留一个开关分开画。 */
+        const isWeb = !!(ctx && ctx.web);
+
+        /* ---------- 数据归一 ---------- */
+        const srcsOf = (x) => {
+          const out = new Set();
+          const map = { netease: 'ne', kugou: 'kg', qq: 'qq' };
+          for (const c of (x && x.clients) || []) {
+            const t = String(c);
+            if (t.includes('qq')) out.add('qq');
+            else if (t.includes('kugou')) out.add('kg');
+            else out.add('ne');
+          }
+          for (const k of Object.keys((x && x.durByClient) || {})) if (map[k]) out.add(map[k]);
+          return [...out];
+        };
+        /* 三端时长：同一首歌在 网易云 / 酷狗 / QQ 各记一份（data\track-dur.json）。
+           2026-12-05 用户口径：
+             · 记忆页（宿主面板）时长列 → 只显示「当前播放器音源」那一份，缺的就留空；
+             · 网页版 → 三列全摆出来，点任意一个时间 → 用当前音源直接把这首放起来。 */
+        const DUR_SRC = ['netease', 'kugou', 'qq'];
+        const DUR_TAG = { netease: zh ? '网易云' : 'NE', kugou: zh ? '酷狗' : 'KG', qq: 'QQ' };
+        /* 播放条上那颗小标签的文案（`ctlState.label`，如「MPV · 酷狗」），点歌弹提示也用它 */
+        let curPlayerLabel = '';
+        /** 点某一首时「用什么放」的人话：跟当前播放器同源就照抄标签，否则按 MPV·源 推一个 */
+        const viaLabelOf = (srcW) => {
+          const s = String(srcW || '');
+          if (!s) return '';
+          if (s === nowDurSrc() && curPlayerLabel) return curPlayerLabel;
+          return `MPV · ${DUR_TAG[s] || s}`;
+        };
+        const durSec = (x, k) => Number((x && x.durByClient && x.durByClient[k] && x.durByClient[k].sec) || 0);
+        const nowDurSrc = () => {
+          const s = String((snap && snap.playerSource) || '');
+          return DUR_SRC.includes(s) ? s : 'netease';
+        };
+        /* 记忆页口径：按当前音源取，没记到这首的时长就留空 */
+        const durOf = (x) => {
+          const s = durSec(x, nowDurSrc());
+          return s ? fmtClock(s) : '';
+        };
+        const sourceOf = (t) => {
+          if (t && t.source) return String(t.source);
+          const cs = srcsOf(t);
+          if (!cs.length) return '';
+          if (cs.includes('ne')) return 'netease';
+          if (cs.includes('kg')) return 'kugou';
+          return 'qq';
+        };
+        const songs = () => (snap && snap.tracksByListen) || [];
+        const reqs = () => (snap && snap.tracks) || [];
+        const artists = () => (snap && snap.artistsByListen) || [];
+
+        /* ---------- 骨架 ---------- */
+        const wrap = el('div', isWeb ? 'npr web3' : 'npr');
+        const side = el('aside', 'npr-side');
+        const mainEl = el('div', 'npr-main');
+
+        const head = el('div', 'npr-hd');
+        head.append(el('h1', 'npr-h1', zh ? '陪听记忆' : 'Listening memory'));
+        const stats = el('div', 'npr-stats');
+        const stat = (label) => {
+          const box = el('div', 'npr-stat');
+          const b = el('b', 'npr-statv', '0');
+          box.append(b, el('span', 'npr-statk', label));
+          stats.append(box);
+          return b;
+        };
+        const sReq = stat(zh ? '总点歌' : 'Requests');
+        const sLis = stat(zh ? '总听歌' : 'Listens');
+        const sArt = stat(zh ? '歌手' : 'Artists');
+        const sDur = stat(zh ? '累计时长' : 'Hours');
+        head.append(stats);
+        side.append(head);
+
+        const navBtns = {};
+        const navItem = (key, label, icon, dot) => {
+          const b = el('button', 'npr-nav');
+          b.type = 'button';
+          if (dot) { const d = el('i', 'npr-dot'); d.style.background = dot; b.append(d); }
+          else if (icon) b.append(icon);
+          b.append(el('span', 'npr-navt', label));
+          const em = el('em', 'npr-nave', '');
+          b.append(em);
+          b.addEventListener('click', () => {
+            nav = key;
+            view = 'list';
+            /* 点左栏顺手把搜索框清空：留着上一个关键词会把列表过滤成空的，像点了没反应。
+               输入框不需要 focus 也能清，X 的显隐跟着走。 */
+            kw.value = '';
+            kwText = '';
+            netRows = null;
+            netCols = null;
+            netMore = {};
+            netWhy = '';
+            histOpen = false;
+            paintKwX();
+            renderHist();
+            /* 点左栏就回本地列表：在全网搜索态下点这些按钮，以前页面被全网结果盖着不动，
+               像点了没反应。切回 local 连分段按钮的高亮和输入框提示一起复位。 */
+            if (scope !== 'local') setScope('local');
+            paintNav();
+            render();
+          });
+          navBtns[key] = { b, em };
+          side.append(b);
+          return b;
+        };
+        const paintNav = () => {
+          for (const k of Object.keys(navBtns)) navBtns[k].b.classList.toggle('on', k === nav && view === 'list');
+        };
+
+        const navCount = navItem('count', zh ? '点击' : 'Requests',
+          ic(['M12 4v10', 'M8 10l4 4 4-4', 'M5 20h14']));
+        const navListen = navItem('listen', zh ? '最近播放' : 'Recent',
+          ic(['M12 3.8a8.2 8.2 0 110 16.4 8.2 8.2 0 010-16.4', 'M12 7.6V12l3 2']));
+        const navLocal = navItem('local', zh ? '本地和下载' : 'Local',
+          ic(['M12 4v10', 'M8 10.5l4 4 4-4', 'M5 19.5h14']));
+
+        side.append(el('div', 'npr-sect', zh ? '按音源' : 'By source'));
+        navItem('ne', zh ? '网易云' : 'NetEase', null, 'var(--npr-ne)');
+        navItem('kg', zh ? '酷狗' : 'Kugou', null, 'var(--npr-kg)');
+        navItem('qq', 'QQ音乐', null, 'var(--npr-qq)');
+
+        const foot = el('div', 'npr-foot', '');
+        side.append(foot);
+
+        /* ---------- 顶栏 ---------- */
+        const bar = el('div', 'npr-bar');
+        const vTitle = el('h2', 'npr-vtitle', '');
+        const vCnt = el('span', 'npr-vcnt', '');
+        const grow = el('span', 'npr-grow');
+        const searchBox = el('div', 'npr-search');
+        const seg = el('span', 'npr-seg');
+        const segLocal = el('button', 'npr-segb on', zh ? '本地' : 'Local');
+        const segNet = el('button', 'npr-segb', zh ? '全网' : 'Web');
+        segLocal.type = 'button';
+        segNet.type = 'button';
+        seg.append(segLocal, segNet);
+        const kw = document.createElement('input');
+        kw.className = 'npr-kw';
+        kw.type = 'search';
+        kw.placeholder = zh ? '搜索歌名或歌手' : 'Search title or artist';
+        searchBox.append(seg, ic(['M11 4.5a6.5 6.5 0 100 13 6.5 6.5 0 000-13', 'M20 20l-3.6-3.6'], 13), kw);
+        /* 搜索框右侧那个 X：一键清空关键词，顺便把全网结果收回初始态 */
+        const kwX = el('button', 'npr-kwx');
+        kwX.type = 'button';
+        kwX.title = zh ? '清除搜索' : 'Clear search';
+        kwX.append(ic(['M6 6l12 12', 'M18 6l-12 12'], 11));
+        searchBox.append(kwX);
+        const btnList = el('button', 'npr-icobtn on');
+        btnList.type = 'button';
+        btnList.title = zh ? '歌曲视图' : 'Song view';
+        btnList.append(ic(['M4 6h16', 'M4 12h16', 'M4 18h10']));
+        const btnArtist = el('button', 'npr-icobtn');
+        btnArtist.type = 'button';
+        btnArtist.title = zh ? '歌手视图' : 'Artist view';
+        btnArtist.append(ic([
+          'M5.8 5a3.4 3.4 0 106.8 0 3.4 3.4 0 10-6.8 0',
+          'M3.4 19.2c.6-3.3 2.9-5.2 5.8-5.2s5.2 1.9 5.8 5.2',
+          'M16.2 6.2a3 3 0 010 5.6',
+          'M18.4 19.2c-.3-2.6-1.3-4.4-2.8-5.4',
+        ]));
+        bar.append(vTitle, vCnt, grow, searchBox, btnList, btnArtist);
+        /* 搜索历史行：本地 / 全网各存 10 条，点一条直接复搜（没历史时整行不占位） */
+        const histWrap = el('div', 'npr-hist');
+
+        /* ---------- 列表 ---------- */
+        const thead = el('div', 'npr-thead');
+        const thNum = el('span', 'npr-th', '#');
+        const thMid = el('span', 'npr-th', zh ? '歌名 / 歌手' : 'Title / Artist');
+        const thN = el('span', 'npr-th r npr-thn', '');
+        const thD = el('span', 'npr-th r npr-thk', '');
+        const thT = el('span', 'npr-th r npr-tht', '');
+        /* 网页版才有这三列（网易云 / 酷狗 / QQ），点列头就按那一端看时长。
+           面板那边这三颗一直藏着，只留中间那一个「时长」。 */
+        const thD3 = DUR_SRC.map((k) => {
+          const s = el('span', 'npr-th r npr-thd', DUR_TAG[k]);
+          s.dataset.k = k;
+          s.title = zh ? `这一列是 ${DUR_TAG[k]} 记到的时长` : `${DUR_TAG[k]} durations`;
+          return s;
+        });
+        if (isWeb) thead.append(thNum, thMid, thN, thD, ...thD3, thT);
+        else thead.append(thNum, thMid, thN, thD, thT);
+        const listBox = el('div', 'npr-list');
+        /* 列表出竖向滚动条时，行内容的可用宽度会比表头窄一条滚动条 ——
+           不把这个差补到表头右侧，越靠右的列歪得越多（用户 2026-12-05 提的「标签没对齐」）。 */
+        const syncHeadPad = () => {
+          const w = Math.max(0, (listBox.offsetWidth || 0) - (listBox.clientWidth || 0));
+          thead.style.paddingRight = w ? `${w}px` : '';
+          /* 表头与列表左右起点也要一致：# 列表头这颗用左 padding 顶一下 */
+          const numTh = thead.firstElementChild;
+          if (numTh) numTh.style.paddingLeft = '12px';
+        };
+        try {
+          const win = (root.ownerDocument && root.ownerDocument.defaultView) || globalThis;
+          win.addEventListener('resize', syncHeadPad);
+        } catch { /* 拿不到窗口就算了，单帧对齐也够 */ }
+
+        /* ---------- 歌手视图 ---------- */
+        const aview = el('div', 'npr-aview');
+        const alist = el('div', 'npr-alist');
+        const adetail = el('div', 'npr-adetail');
+        const adHead = el('div', 'npr-adhd');
+        const adName = el('span', 'npr-adnm', '');
+        const adSub = el('span', 'npr-adsub', '');
+        adHead.append(adName, adSub);
+        const adList = el('div', 'npr-adlist');
+        adetail.append(adHead, adList);
+        aview.append(alist, adetail);
+
+        /* ---------- 播放条 ---------- */
+        const player = el('div', 'npr-player');
+        const pLeft = el('div', 'npr-pleft');
+        /* 首字单独放一个 span：以前直接写 pCv.textContent，每 3 秒刷新一次播放状态
+           就会把已经挂上去的封面 <img> 一起清掉再重挂（dataURL 重新解码），
+           看起来就是封面在不停闪。现在只改这个 span，图不动。 */
+        const pCv = el('div', 'npr-pcv');
+        const pCvLetter = el('span', 'npr-cvl', '♪');
+        pCv.append(pCvLetter);
+        const pMeta = el('div', 'npr-pmeta');
+        const pNm = el('div', 'npr-pnm', zh ? '没在放歌' : 'Nothing playing');
+        const pAr = el('div', 'npr-par', '');
+        /* 2026-12-05（用户口径）：歌手旁边挂一颗小标签，写明现在用的是哪个播放器
+           （`ctlState` 已经有 label / source，直接照抄，不再自己拼一份文案）。 */
+        const pSrcTag = el('span', 'npr-psrc', '');
+        /* 2026-12-05（用户口径）：第二条 —— 这首**实际**是从哪家放的。
+           前一条是播放器卡里选的档位（可能和实际不一致），这一条只认 ctlState.trackSource。 */
+        const pSrcTag2 = el('span', 'npr-psrc2', '');
+        const pSub = el('div', 'npr-psub');
+        pSub.append(pAr, pSrcTag, pSrcTag2);
+        pMeta.append(pNm, pSub);
+        pLeft.append(pCv, pMeta);
+
+        const pMid = el('div', 'npr-pmid');
+        const pBtns = el('div', 'npr-pbtns');
+        const pMode = el('button', 'npr-icobtn');
+        pMode.type = 'button';
+        pMode.title = zh ? '播放模式' : 'Mode';
+        pMode.append(ic(['M16 4l3 3-3 3', 'M4 7h4c4 0 5 10 9 10h2', 'M16 20l3-3-3-3', 'M4 17h4'], 20));
+        const pPrev = el('button', 'npr-icobtn');
+        pPrev.type = 'button';
+        pPrev.title = zh ? '上一首' : 'Previous';
+        pPrev.append(ic(['M18 6v12L8 12z', 'M6 6v12'], 20));
+        const pPlay = el('button', 'npr-pplay');
+        pPlay.type = 'button';
+        pPlay.title = zh ? '播放 / 暂停' : 'Play / Pause';
+        const pIconPlay = ic(['M8 5.5v13l11-6.5z'], 20, true);
+        const pIconPause = ic(['M8 5.5h3.2v13H8z', 'M13.2 5.5h3.2v13h-3.2z'], 20, true);
+        pPlay.append(pIconPlay, pIconPause);
+        pIconPause.style.display = 'none';
+        const pNext = el('button', 'npr-icobtn');
+        pNext.type = 'button';
+        pNext.title = zh ? '下一首' : 'Next';
+        pNext.append(ic(['M6 6v12l10-6z', 'M18 6v12'], 20));
+        pBtns.append(pMode, pPrev, pPlay, pNext);
+
+        const pProg = el('div', 'npr-prog');
+        const pCur = el('span', 'npr-pt', '0:00');
+        const pBarEl = el('div', 'npr-pbar');
+        const pFill = el('i', '');
+        const pDot = el('b', '');
+        pBarEl.append(pFill, pDot);
+        const pDur = el('span', 'npr-pt', '0:00');
+        pProg.append(pCur, pBarEl, pDur);
+        pMid.append(pBtns, pProg);
+
+        const pRight = el('div', 'npr-pright');
+        /* 音量：喇叭按钮 + 点开的竖条（照用户口径，放在「下载」前面） */
+        const pVol = el('button', 'npr-icobtn npr-volbtn');
+        pVol.type = 'button';
+        pVol.title = zh ? '音量' : 'Volume';
+        const icVolOn = ic([
+          'M4 9.5h3l4-3.2v11.4l-4-3.2H4z',
+          'M15.2 9.2a4 4 0 010 5.6',
+          'M17.8 6.8a7.4 7.4 0 010 10.4',
+        ], 19);
+        const icVolOff = ic([
+          'M4 9.5h3l4-3.2v11.4l-4-3.2H4z',
+          'M15 9.6l4.4 4.4',
+          'M19.4 9.6L15 14',
+        ], 14);
+        pVol.append(icVolOn, icVolOff);
+        icVolOff.style.display = 'none';
+        const pVolPop = el('div', 'npr-volpop');
+        const pVolVal = el('span', 'npr-volval', '60');
+        const pVolWrap = el('span', 'npr-volrwrap');
+        const pVolRange = document.createElement('input');
+        pVolRange.type = 'range';
+        pVolRange.min = '0';
+        pVolRange.max = '100';
+        pVolRange.step = '1';
+        pVolRange.value = '60';
+        pVolRange.className = 'npr-volr';
+        pVolWrap.append(pVolRange);
+        pVolPop.append(pVolVal, pVolWrap);
+        const pDl = el('button', 'npr-icobtn');
+        pDl.type = 'button';
+        pDl.title = zh ? '下载当前这首' : 'Download';
+        pDl.append(ic(['M12 4v10', 'M8 10.5l4 4 4-4', 'M5 19.5h14'], 20));
+        const pOpen = el('button', 'npr-icobtn');
+        pOpen.type = 'button';
+        pOpen.title = zh ? '播放队列' : 'Queue';
+        pOpen.append(ic(['M4 6h11', 'M4 12h11', 'M4 18h7', 'M17.5 10.5v8l5-4z'], 20));
+        pRight.append(pVol, pVolPop, pDl, pOpen);
+
+        player.append(pLeft, pMid, pRight);
+
+        /* ---------- 播放队列弹窗（照 QQ 那个「播放队列」抽屉） ---------- */
+        const qpMask = el('div', 'npr-qpmask');
+        const qp = el('div', 'npr-qp');
+        const qpHd = el('div', 'npr-qphd');
+        const qpTitle = el('div', 'npr-qptitle', zh ? '播放队列' : 'Queue');
+        const qpGr = el('span', 'npr-qpgr');
+        const qpIcons = el('div', 'npr-qpic');
+        const qpViewBtn = el('button', 'npr-icobtn on');
+        qpViewBtn.type = 'button';
+        qpViewBtn.title = zh ? '列表' : 'List';
+        qpViewBtn.append(ic(['M4 6h16', 'M4 12h16', 'M4 18h10'], 14));
+        qpIcons.append(qpViewBtn);
+        qpHd.append(qpTitle, qpGr, qpIcons);
+        const qpSub = el('div', 'npr-qpsub', '');
+        const qpList = el('div', 'npr-qplist');
+        let qpShown = 30;   // 队列抽屉也分批：先 30 首，滚到底再续
+        qp.append(qpHd, qpSub, qpList);
+
+        mainEl.append(bar, histWrap, thead, listBox, aview, player, qpMask, qp);
+        wrap.append(side, mainEl);
+        root.replaceChildren(wrap);
+
+        /* ---------- 列表滚动：到底续 30 行；滚远的把图摘掉 ---------- */
+        let moreBusy = false;
+        let coverTimer = 0;
+        const refreshVisibleCovers = () => {
+          if (coverTimer) return;
+          coverTimer = setTimeout(() => {
+            coverTimer = 0;
+            if (listBox && listBox.querySelectorAll) {
+              for (const n of listBox.querySelectorAll('[data-unloaded]')) {
+                if (nearView(n)) { delete n.dataset.unloaded; }
+              }
+            }
+            void flushCovers();
+          }, 180);
+        };
+        const onListScroll = () => {
+          if (moreBusy) return;
+          if (listBox.classList && listBox.classList.contains('isnet')) return;
+          const near = listBox.scrollHeight - listBox.scrollTop - (listBox.clientHeight || 0);
+          if (near < 300 && listShown < listRowsAll.length) {
+            moreBusy = true;
+            const top = listBox.scrollTop;
+            listShown = Math.min(listShown + LIST_PAGE, listRowsAll.length);
+            render();
+            listBox.scrollTop = top;
+            setTimeout(() => { moreBusy = false; }, 120);
+            return;
+          }
+          pruneFarCovers();
+          refreshVisibleCovers();
+        };
+        if (listBox.addEventListener) listBox.addEventListener('scroll', onListScroll, { passive: true });
+
+        /* ---------- 播放条绘制 ---------- */
+        let pct = 0;
+        const setPct = (v) => {
+          pct = Math.max(0, Math.min(1, Number(v) || 0));
+          pFill.style.width = `${pct * 100}%`;
+          pDot.style.left = `${pct * 100}%`;
+        };
+        const paintCtl = (n) => {
+          cur = n || null;
+          const title = String((n && n.title) || '');
+          const artist = String((n && (n.artist || n.via)) || '');
+          const playing = !!(n && n.playing);
+          const [bg, fg] = colorOf(title || '♪');
+          pCv.style.background = bg;
+          pCv.style.color = fg;
+          pCvLetter.textContent = title ? title.slice(0, 1) : '♪';
+          /* 正在放的这首有封面地址就挂上（后端落本地 + 缓存）；没地址就按 歌名+歌手 让后端现搜一张 */
+          const curCover = String((n && n.cover) || '');
+          if (curCover) {
+            if (pCv.dataset) { delete pCv.dataset.ct; delete pCv.dataset.ca; }
+            pCv.dataset.cover = curCover;
+            if (coverCache.has(curCover)) setCoverImg(pCv, coverCache.get(curCover));
+            void flushCovers();
+          } else if (pCv.dataset) {
+            delete pCv.dataset.cover;
+            if (title) {
+              pCv.dataset.ct = title;
+              pCv.dataset.ca = String((n && n.artist) || '');
+              /* 4.0.0：补图只去这首自己那一家的搜索里找 */
+              const s1 = String((n && (n.trackSource || n.source)) || '').toLowerCase();
+              if (s1 === 'netease' || s1 === 'kugou' || s1 === 'qq') pCv.dataset.cs = s1;
+              else if (pCv.dataset.cs) delete pCv.dataset.cs;
+              const kk = keyOfBox(pCv);
+              if (coverKeyCache.has(kk)) setCoverImg(pCv, coverKeyCache.get(kk));
+              void flushCovers();
+            }
+          }
+          pNm.textContent = title || (zh ? '没在放歌' : 'Nothing playing');
+          pAr.textContent = artist;
+          /* 播放器小标签：MPV · 酷狗 / 网易云客户端 …（`ctlState.label`，按 source 上色） */
+          const pkSrc = String((n && n.source) || '');
+          const pkAlias = { netease: 'ne', kugou: 'kg', qq: 'qq' }[pkSrc] || '';
+          const pkLabel = String((n && (zh ? (n.label || n.backend) : (n.labelEn || n.label || n.backend))) || '');
+          pSrcTag.textContent = pkLabel;
+          curPlayerLabel = pkLabel;
+          pSrcTag.hidden = !pkLabel;
+          pSrcTag.classList.remove('ne', 'kg', 'qq');
+          if (pkAlias) pSrcTag.classList.add(pkAlias);
+          pSrcTag.title = pkLabel
+            ? (zh ? `当前播放器：${pkLabel}` : `Player: ${pkLabel}`)
+            : '';
+          /* 第二条：实际音源（`ctlState.trackSource` 是这首真正从哪家取的链）。
+             取不到就藏起来，绝不用档位去冒充。 */
+          const trSrc = String((n && (n.trackSource || '')) || '');
+          const trAlias = { netease: 'ne', kugou: 'kg', qq: 'qq' }[trSrc] || '';
+          const trName = zh
+            ? ({ netease: '网易云', kugou: '酷狗', qq: 'QQ音乐' }[trSrc] || '')
+            : ({ netease: 'NetEase', kugou: 'Kugou', qq: 'QQ' }[trSrc] || '');
+          const isMpvNow = String((n && n.backend) || '').startsWith('mpv');
+          const trLabel = trName ? `${isMpvNow ? 'MPV · ' : ''}${trName}` : '';
+          pSrcTag2.textContent = trLabel;
+          pSrcTag2.hidden = !trLabel;
+          pSrcTag2.classList.remove('ne', 'kg', 'qq');
+          if (trAlias) pSrcTag2.classList.add(trAlias);
+          pSrcTag2.title = trLabel
+            ? (zh ? `这首实际在放的音源：${trLabel}` : `Actual source: ${trLabel}`)
+            : '';
+          pIconPlay.style.display = playing ? 'none' : '';
+          pIconPause.style.display = playing ? '' : 'none';
+          pPlay.classList.toggle('on', playing);
+          const dur = Number((n && (n.durSec || n.dur)) || 0);
+          const pos = Number((n && (n.posSec != null ? n.posSec : n.pos)) || 0);
+          pDur.textContent = dur ? fmtClock(dur) : '0:00';
+          pCur.textContent = dur ? fmtClock(pos) : '0:00';
+          setPct(dur ? pos / dur : 0);
+          /* 音量：读回 ctlState 的 volume（0~100）；静音/0 换成带叉的喇叭 */
+          const vol = Number(n && n.volume);
+          const muted = !!(n && n.muted) || (Number.isFinite(vol) && vol <= 0);
+          if (Number.isFinite(vol)) {
+            pVolRange.value = String(Math.max(0, Math.min(100, Math.round(vol))));
+            pVolVal.textContent = String(Math.round(vol));
+          }
+          icVolOn.style.display = muted ? 'none' : '';
+          icVolOff.style.display = muted ? '' : 'none';
+          pVol.classList.toggle('mute', muted);
+          const key = `${title}|${String((n && n.artist) || '')}`;
+          if (key !== seen) { seen = key; if (view === 'list') render(); }
+          if (qp.classList.contains('on')) renderQueue();
+        };
+
+        /* ---------- 行渲染 ---------- */
+        const rowOf = (item, i, opts = {}) => {
+          const row = el('div', 'npr-row');
+          const isCur = !!item.title && item.title === String((cur && cur.title) || '');
+          if (isCur) row.classList.add('playing');
+          if (i < 3 && !isCur) row.classList.add('top');
+          row.append(el('span', 'npr-rk', String(i + 1)));
+          const mid = el('span', 'npr-mid');
+          const cv = coverBox('npr-cv', item.title, item.cover, item.artist, item.coverLocal, item.source || item.client || '');
+          /* 内存里已经有这张图（切歌/重画）就当场画上，不等下一轮 flush */
+          if (item.cover && coverCache.has(item.cover)) setCoverImg(cv, coverCache.get(item.cover));
+          else if (!item.cover) {
+            const kk0 = keyOfBox(cv);
+            if (coverKeyCache.has(kk0)) setCoverImg(cv, coverKeyCache.get(kk0));
+          }
+          const txt = el('span', 'npr-txt');
+          txt.append(el('span', 'npr-nm', item.title || (zh ? '未知' : 'Unknown')));
+          txt.append(el('span', 'npr-ar', item.artist || ''));
+          mid.append(cv, txt);
+          if (opts.tags && opts.tags.length) {
+            const tg = el('span', 'npr-tags');
+            for (const s of opts.tags.slice(0, 2)) {
+              tg.append(el('span', `npr-tag ${s}`, SRC_TAG[s] || s));
+            }
+            mid.append(tg);
+          }
+          row.append(mid);
+          row.append(el('span', 'npr-n', opts.n == null ? '' : String(opts.n)));
+          row.append(el('span', 'npr-du', opts.d || ''));
+          /* 网页版：同一行再挂三端时长（面板那边不建这几颗，样式上也不显示）。
+             点任意一个时间 → 用当前音源把这首放起来（用户 2026-12-05 口径）。 */
+          if (Array.isArray(opts.dur3)) {
+            const on = nowDurSrc();
+            for (let j = 0; j < DUR_SRC.length; j += 1) {
+              const k = DUR_SRC[j];
+              const cell = el('span', `npr-du npr-duk${k === on ? ' on' : ''}`, opts.dur3[j] || '');
+              cell.dataset.k = k;
+              cell.title = zh ? `点一下：用当前音源（${DUR_TAG[on]}）放这首` : 'Click to play with the current source';
+              cell.addEventListener('click', (ev) => {
+                ev.stopPropagation();
+                row.classList.add('tap');
+                setTimeout(() => row.classList.remove('tap'), 320);
+                void play(item, on);
+              });
+              row.append(cell);
+            }
+          }
+          const last = el('span', 'npr-dt', '');
+          if (opts.action) {
+            const b = el('button', 'npr-mini', opts.action);
+            b.type = 'button';
+            last.append(b);
+          } else {
+            last.textContent = opts.at || '';
+          }
+          row.append(last);
+          row.addEventListener('click', (ev) => {
+            if (ev && ev.target && ev.target.classList && ev.target.classList.contains('npr-mini')) return;
+            /* 点击反馈：按下先给一下浅绿，再发请求 —— 用户口径「点了要有感觉」。 */
+            row.classList.add('tap');
+            setTimeout(() => row.classList.remove('tap'), 320);
+            if (opts.onClick) opts.onClick();
+            else void play(item);
+          });
+          return row;
+        };
+
+        const play = async (item, srcWant) => {
+          if (busyPlay) return;
+          if (!item || !item.title) return;
+          busyPlay = true;
+          try {
+            const srcNow = String(srcWant || sourceOf(item) || '');
+            /* 2026-12-05（用户口径）：点的是哪一栏，就用那一家的 MPV 后端放 ——
+               只把 source 传下去是不够的（后端只认 forceBackend），
+               否则点网易云的记录会拿网易云 id 去当前那档（酷狗）找，直接报「没有这个源」。 */
+            const FB = { netease: 'mpv-netease', kugou: 'mpv-kugou', qq: 'mpv-qq' };
+            const fb = (srcWant && FB[srcWant]) ? FB[srcWant] : '';
+            const r = await ctx.invoke('play', [playArgsOf(item, {
+              source: srcNow,
+              ...(fb ? { forceBackend: fb } : {}),
+              /* 4.0.0（用户口径 2026-12-05）：页面上的点歌都是固定记录、有明确 ID ——
+                 标成 direct，后端就只按这个 ID 放，不再拿歌名去搜一版、更不会回「请按候选定准歌名」。 */
+              direct: true,
+              ...(item.qmid ? { songmid: item.qmid } : {}),
+              /* 带上封面地址：后端会记进 data/covers.json，之后队列/播放条/历史都靠它出图 */
+              ...(item.cover ? { cover: item.cover } : {}),
+            })]);
+            showPlayResult(r, (m, args) => ctx.invoke(m, args), zh, r && r.ok ? viaLabelOf(srcNow) : '');
+            if (r && r.ok) {
+              /* 点了就把播放条先切到这首（歌名 / 歌手 / 封面），不等 1.6 秒后那次核对。
+                 封面地址先挂上，命中本地文件秒出，没命中后端会现下到本地再回。 */
+              try {
+                paintCtl({
+                  ...(cur || {}),
+                  title: item.title,
+                  artist: item.artist || '',
+                  /* 点了就先按这一栏的音源显示第二条标签，等 ctlState 回来再以实际为准。 */
+                  trackSource: srcNow || (cur && cur.trackSource) || '',
+                  cover: item.cover || '',
+                  playing: true,
+                  posSec: 0,
+                });
+              } catch { /* 画不上就等 tick */ }
+              /* 后端这次点歌顺手把封面找好了（本地命中就秒回）—— 直接画到播放条，
+                 不用等那一屏慢慢补图。 */
+              if (r.cover) {
+                try {
+                  setCoverImg(pCv, r.cover);
+                  if (pCv.dataset) delete pCv.dataset.unloaded;
+                  const kk = `${String(item.title || '')}|${String(item.artist || '')}`;
+                  noteCover(coverKeyCache, coverKeyTried, kk, r.cover);
+                  if (item.cover) noteCover(coverCache, coverTried, item.cover, r.cover);
+                } catch { /* 图挂不上不影响播放 */ }
+              }
+              setTimeout(() => void tickCtl(), 260);
+              /* 后端说 ok 只代表「命令被收了」——VIP / 版权受限的直链 mpv 根本解不开。
+                 1.6 秒后回头看一眼播放条到底是谁，不是这一首就明说，别让人以为在放。 */
+              const want = String(item.title || '').trim();
+              setTimeout(async () => {
+                try {
+                  const st = await ctx.invoke('ctlState', []);
+                  paintCtl(st);
+                  const got = String((st && st.title) || '').trim();
+                  if (want && got && !got.includes(want.slice(0, 4)) && !want.includes(got.slice(0, 4))) {
+                    toast(zh ? `这首没放成：《${want}》——多半是 VIP / 版权受限，换别的源试试`
+                      : `Did not start: ${want}`, 'bad');
+                  }
+                } catch { /* 读不到就不打扰 */ }
+              }, 1600);
+            }
+          } catch (e) {
+            toast(e instanceof Error ? e.message : String(e), 'bad');
+          } finally {
+            busyPlay = false;
+          }
+        };
+
+        /* ---------- 列表内容 ---------- */
+        /** 本地文件：交给 MPV 直接放（后端会先确认当前就是 MPV 档）。 */
+        const playLocalFile = async (x) => {
+          if (!x || !x.file) return;
+          try {
+            const r = await ctx.invoke('playLocal', [{ file: x.file, title: x.title, artist: x.artist }]);
+            if (r && r.ok) {
+              toast(zh ? `本地播放：${x.title}` : `Playing ${x.title}`, 'ok');
+              setTimeout(() => void tickCtl(), 400);
+            } else {
+              toast(String((r && r.error) || (zh ? '这个文件放不了' : 'Cannot play')), 'bad');
+            }
+          } catch (e) {
+            toast(e instanceof Error ? e.message : String(e), 'bad');
+          }
+        };
+        const rowsOf = () => {
+          if (nav === 'local') {
+            const list = (localList && localList.list) || [];
+            return list.map((f) => ({
+              title: f.title,
+              artist: f.artist,
+              /* 只用于显示：歌手 + 格式；传给播放器的那份不能带「 · MP3」 */
+              showArtist: (f.artist ? `${f.artist} · ` : '') + f.ext,
+              mb: f.mb, at: f.at, file: f.file, sec: f.sec,
+            }));
+          }
+          if (nav === 'count') return reqs();
+          let list = songs();
+          if (nav === 'ne' || nav === 'kg' || nav === 'qq') list = list.filter((x) => srcsOf(x).includes(nav));
+          return list;
+        };
+
+        const TITLES = {
+          count: zh ? '点击' : 'Requests',
+          listen: zh ? '最近播放' : 'Recently played',
+          local: zh ? '本地和下载' : 'Local & downloads',
+          ne: zh ? '网易云' : 'NetEase',
+          kg: zh ? '酷狗' : 'Kugou',
+          qq: 'QQ音乐',
+        };
+
+        const renderArtists = () => {
+          const q = kwText.trim().toLowerCase();
+          let arr = artists();
+          if (q) arr = arr.filter((a) => String(a.name || '').toLowerCase().includes(q));
+          if (!curArtist && arr.length) curArtist = arr[0].name;
+          if (curArtist && !arr.some((a) => a.name === curArtist) && arr.length) curArtist = arr[0].name;
+          alist.replaceChildren();
+          for (const a of arr) {
+            const card = el('div', 'npr-acard');
+            if (a.name === curArtist) card.classList.add('on');
+            const [bg, fg] = colorOf(a.name || '?');
+            /* 4.0.0：第 4 参是 artist（补图键「歌名|歌手」里那半），歌手卡没有歌名 ——
+               以前传的是歌手名，键永远对不上；传空串就走 a.cover 自带地址/首字色块。 */
+            const cv = coverBox('npr-acv', a.name, a.cover, '');
+            const box = el('span', 'npr-at');
+            box.append(el('span', 'npr-anm', a.name || ''));
+            box.append(el('span', 'npr-asub', `${a.tracks || 0} ${zh ? '首' : 'songs'} · ${a.listens || 0} ${zh ? '次' : 'x'}`));
+            card.append(cv, box);
+            card.addEventListener('click', () => { curArtist = a.name; renderArtists(); });
+            alist.append(card);
+          }
+          if (!arr.length) alist.append(el('div', 'npr-empty', zh ? '没有匹配的歌手' : 'No artist'));
+          renderArtistTracks();
+        };
+
+        const renderArtistTracks = () => {
+          const a = artists().find((x) => x.name === curArtist) || { listens: 0, tracks: 0, count: 0 };
+          adName.textContent = curArtist || '—';
+          adSub.textContent = `${a.tracks || 0} ${zh ? '首' : 'songs'} · ${zh ? '听' : 'listened'} ${a.listens || 0} · ${zh ? '点' : 'req'} ${a.count || 0}`;
+          const list = songs().filter((x) => curArtist && String(x.artist || '').includes(curArtist));
+          adList.replaceChildren();
+          if (!list.length) { adList.append(el('div', 'npr-empty', zh ? '这个歌手还没有可列的歌' : 'No tracks')); return; }
+          list.forEach((x, i) => {
+            const row = el('div', 'npr-arow');
+            if (String((cur && cur.title) || '') === String(x.title || '')) row.classList.add('on');
+            row.append(el('span', 'npr-ai', String(i + 1)), el('span', 'npr-an2', x.title || ''));
+            row.append(el('span', 'npr-al', `${x.listens || 0} ${zh ? '次' : 'x'}`), el('span', 'npr-al', durOf(x)));
+            row.addEventListener('click', () => {
+              row.classList.add('tap');
+              setTimeout(() => row.classList.remove('tap'), 320);
+              void play(x);
+            });
+            adList.append(row);
+          });
+        };
+
+        /* 全网三栏：一栏一家，栏头平台色条 + 名字 + 条数。
+           用户口径：「一眼看到搜索的歌曲在不同平台的信息，用颜色区分平台」。
+           栏内向下滚到底自动接着要下一批（每源 60 条一页），直到够 total。 */
+        const SRC_NAME = {
+          netease: zh ? '网易云音乐' : 'NetEase',
+          kugou: zh ? '酷狗音乐' : 'Kugou',
+          qq: zh ? 'QQ 音乐' : 'QQ Music',
+        };
+        const netRowOf = (k, x) => {
+          const item = {
+            title: String(x.name || x.title || ''),
+            artist: String(x.artist || ''),
+            ...x,
+          };
+          const [bg, fg] = colorOf(item.title || '?');
+          const row = el('div', 'npr-nrow2');
+          const cv = coverBox('npr-ncv', item.title, item.cover, item.artist, false, k);
+          const tt = el('span', 'npr-nt');
+          tt.append(el('b', '', item.title || '—'), el('em', '', item.artist || ''));
+          const secs = Number(x.duration) || Number(x.durSec) || Number(x.sec) || 0;
+          row.append(cv, tt, el('span', 'npr-nd', secs ? fmtClock(secs) : ''));
+          row.title = zh ? `点这一条用 ${SRC_NAME[k]} 播` : `Play on ${SRC_NAME[k]}`;
+          row.addEventListener('click', () => {
+            row.classList.add('tap');
+            setTimeout(() => row.classList.remove('tap'), 320);
+            /* 2026-12-05（用户口径）：「点哪一栏就用哪一家的源直接放」——
+               以前这里只传 item，播放走的是「播放器」卡里选的档位（当时是 MPV·酷狗），
+               于是点网易云的歌会拿网易云 id 去酷狗找，弹「酷狗没有这个源」。 */
+            void play(item, k);
+          });
+          return row;
+        };
+        const netCntText = (st) => (st.total > st.loaded ? `${st.loaded}/${st.total}` : String(st.loaded));
+        /* 一栏滚到底再要一页：只往这一栏里追加行，不重画整页，滚动位置保住 */
+        const netLoadMore = async (k, sec) => {
+          const st = netMore[k];
+          if (!st || st.loading || st.done) return;
+          const colEl = st.colEl;
+          const cntEl = st.cntEl;
+          if (!colEl) return;
+          st.loading = true;
+          const tip = el('div', 'npr-netmore', zh ? '正在取后面…' : 'Loading…');
+          colEl.append(tip);
+          try {
+            const r = await ctx.invoke('netQuery', [{ kw: kwText.trim(), src: k, page: st.page + 1 }]);
+            const c = (r && r.col) || (r && r.cols && r.cols[k]) || null;
+            const list = Array.isArray(c && c.list) ? c.list : [];
+            const total = Number(c && c.total) || st.total;
+            let added = 0;
+            for (const x of list) {
+              const key = `${String(x.name || x.title || '')}|${String(x.artist || '')}`;
+              if (st.seen.has(key)) continue;
+              st.seen.add(key);
+              colEl.insertBefore(netRowOf(k, x), tip);
+              added += 1;
+            }
+            st.page += 1;
+            st.total = total;
+            st.loaded += added;
+            if (!list.length || !added || st.loaded >= st.total) st.done = true;
+            cntEl.textContent = netCntText(st);
+            cntEl.title = st.total > st.loaded
+              ? (zh ? `已载 ${st.loaded} 条，平台共 ${st.total} 条` : `${st.loaded} of ${st.total}`)
+              : '';
+          } catch (e) {
+            toast(e instanceof Error ? e.message : String(e), 'bad');
+          } finally {
+            tip.remove();
+            st.loading = false;
+          }
+          /* 补进来的一屏还是没顶满（比如一页回得很少），就再要一次，别让用户卡在半屏 */
+          if (!st.done && st.loading === false) {
+            const gap = (colEl.scrollHeight || 0) - (colEl.scrollTop || 0) - (colEl.clientHeight || 0);
+            if (gap < 120) void netLoadMore(k, sec);
+          }
+        };
+
+        /* 2026-12-05（用户口径「搜索页面还是会出现 图片出现又消失」）：
+           面板里 tick 每 20 秒刷一次 snapshot，然后 render() → renderNet() 无条件
+           listBox.replaceChildren() 重建三栏。三栏每一行都是 coverBox（先放首字色块，
+           取到图才挂 <img>），一重建图就没了、等 flushCovers 再挂回来 ——
+           看着就是「图片出现又消失」。翻页追加的行也跟着丢。
+           这里先算签名（关键词 + 三栏各自的条数/错误/总数 + 结果总条数），
+           跟上次一样就直接返回，DOM 一个字节都不碰。
+           注意不能把 netMore[k].loaded 放进签名：翻页是往栏里 insertBefore 追加的，
+           那部分行不在 netCols[k].list 里，签名一变就会被整栏重画覆盖掉。 */
+        let netSig = '';
+        /* 2026-12-05（用户口径）：「谁取到谁显示，取到就显示，后面不再刷新」。
+           runNet 现在自己建骨架、逐栏填，填完就定稿；这里认领一下，
+           只要这片网栏还是那次搜索建的，就不再整片重建（tick 每 20 秒一次 render 也不会重画）。 */
+        let netHand = '';
+        const renderNet = () => {
+          const rows = netRows || [];
+          vTitle.textContent = zh ? '全网搜索' : 'Web search';
+          thN.textContent = '';
+          thD.textContent = zh ? '时长' : 'Time';
+          thT.textContent = '';
+          if (!kwText.trim()) {
+            netHand = '';
+            if (netSig !== '#empty') { netSig = '#empty'; listBox.replaceChildren(); }
+            if (!listBox.querySelector('.npr-empty')) {
+              listBox.append(el('div', 'npr-empty', zh ? '输入关键词后回车，从网易云 / 酷狗 / QQ 一起搜' : 'Type and press Enter to search all sources'));
+            }
+            return;
+          }
+          /* 逐栏填过的那一次：DOM 已经是对的（每栏过图、翻页追加的行都在），一个字节都不碰 */
+          if (netHand && netHand === kwText.trim() && listBox.querySelector('.npr-netcols')) return;
+          const cols = netCols || {};
+          const sig = [
+            kwText.trim(),
+            String(rows.length),
+            String(netWhy || ''),
+            ...['netease', 'kugou', 'qq'].map((k) => {
+              const c = cols[k] || { list: [] };
+              return `${(c.list || []).length}|${String(c.error || '')}`;
+            }),
+          ].join('§');
+          /* 数据没变、三栏还在文档里 → 保持现状（图、滚动位置、翻页追加的行都留着） */
+          if (sig === netSig && listBox.querySelector('.npr-netcols')) return;
+          netSig = sig;
+          listBox.replaceChildren();
+          if (!rows.length) {
+            listBox.append(el('div', 'npr-empty', netWhy
+              ? (zh ? `三家都没搜到：${netWhy}` : `Nothing found: ${netWhy}`)
+              : (zh ? `全网没搜到「${kwText.trim()}」` : 'Nothing found')));
+            return;
+          }
+          const wrap = el('div', 'npr-netcols');
+          for (const k of ['netease', 'kugou', 'qq']) {
+            const c = cols[k] || { list: [], error: '' };
+            const sec = el('section', `npr-netcol ${k === 'netease' ? 'ne' : k === 'kugou' ? 'kg' : 'qq'}`);
+            const st = netMore[k] || { page: 1, loading: false, done: false, loaded: 0, total: 0, seen: new Set() };
+            const hd = el('div', 'npr-nethd');
+            const cnt = el('em', 'npr-netcnt', netCntText(st));
+            hd.append(el('i', ''), el('span', 'npr-netnm', SRC_NAME[k]), cnt);
+            hd.title = st.total > st.loaded
+              ? (zh ? `这次取了 ${st.loaded} 条，平台一共 ${st.total} 条；往下滚自动接着取` : `${st.loaded} of ${st.total}`)
+              : '';
+            sec.append(hd);
+            const col = el('div', 'npr-netlist');
+            if (!c.list.length) {
+              col.append(el('div', 'npr-netempty', c.error || (zh ? '没搜到' : 'none')));
+            }
+            c.list.forEach((x) => { col.append(netRowOf(k, x)); });
+            sec.append(col);
+            wrap.append(sec);
+            /* 把这一栏的活口交给翻页用，滚动到底就续 */
+            st.colEl = col;
+            st.cntEl = cnt;
+            netMore[k] = st;
+            col.addEventListener('scroll', () => {
+              if (st.loading || st.done) return;
+              const gap = (col.scrollHeight || 0) - (col.scrollTop || 0) - (col.clientHeight || 0);
+              if (gap < 120) void netLoadMore(k, sec);
+            });
+          }
+          listBox.append(wrap);
+        };
+
+        const render = () => {
+          /* 不管走哪个分支，画完后都让封面补齐一趟（DOM 更新完再取图） */
+          setTimeout(() => { void flushCovers(); }, 0);
+          const isA = view === 'artist';
+          const isNet = scope === 'net';
+          aview.classList.toggle('on', isA);
+          /* 全网搜索是三栏卡片，不是表格，表头要收掉 */
+          thead.style.display = (isA || isNet) ? 'none' : '';
+          listBox.style.display = isA ? 'none' : '';
+          /* 全网三栏：每栏自己滚，列表本身不出滚动条、也不滚动 */
+          listBox.classList.toggle('isnet', isNet);
+          player.classList.toggle('dim', isA ? false : false);
+          btnList.classList.toggle('on', !isA);
+          btnArtist.classList.toggle('on', isA);
+          paintNav();
+          if (snap) {
+            sReq.textContent = String(snap.totalRequests || 0);
+            sLis.textContent = String(snap.totalListens || 0);
+            sArt.textContent = String(snap.storedArtists || (snap.artistsByListen || []).length || 0);
+            sDur.textContent = `${((Number(snap.totalListenSec) || 0) / 3600).toFixed(1)}h`;
+            foot.textContent = zh
+              ? `数据来自本机听歌流水 · ${new Date(snap.at || Date.now()).toLocaleDateString()}`
+              : 'From local listening log';
+          }
+          if (nav === 'count') navBtns.count.em.textContent = String(reqs().length);
+          if (nav === 'listen') navBtns.listen.em.textContent = String(songs().length);
+          navBtns.local.em.textContent = String((localList && localList.list && localList.list.length) || 0);
+          for (const k of ['ne', 'kg', 'qq']) {
+            navBtns[k].em.textContent = String(songs().filter((x) => srcsOf(x).includes(k)).length);
+          }
+
+          if (isA) { vTitle.textContent = zh ? '歌手' : 'Artists'; vCnt.textContent = `${artists().length} ${zh ? '位' : ''}`; renderArtists(); return; }
+
+          if (scope === 'net') { renderNet(); vCnt.textContent = kwText.trim() ? `${(netRows || []).length} ${zh ? '条' : ''}` : ''; return; }
+
+          vTitle.textContent = TITLES[nav] || '';
+          thN.textContent = nav === 'count' ? (zh ? '点歌' : 'Req') : (nav === 'local' ? (zh ? '大小' : 'Size') : (zh ? '听歌' : 'Plays'));
+          thD.textContent = nav === 'local' ? (zh ? '格式' : 'Type') : (zh ? '时长' : 'Time');
+          thT.textContent = zh ? '最近' : 'Last';
+          /* 网页版：歌曲页摆三端时长三列；「本地和下载」那页是文件大小/格式，退回单列 */
+          wrap.classList.toggle('dur3', isWeb && nav !== 'local');
+
+          const all = rowsOf();
+          const q = kwText.trim().toLowerCase();
+          const rows = q ? all.filter((x) => `${x.title || ''} ${x.artist || ''}`.toLowerCase().includes(q)) : all;
+          vCnt.textContent = q ? `${rows.length} / ${all.length} ${zh ? '首' : ''}` : `${all.length} ${zh ? '首' : ''}`;
+          /* 换了导航 / 视图 / 搜索词 → 回到第一批；否则保留当前滚动位置（切歌重绘不跳回顶部） */
+          listRowsAll = rows;
+          const lk = `${nav}|${view}|${q}|${rows.length}`;
+          const changed = lk !== listKey;
+          if (changed) { listKey = lk; listShown = LIST_PAGE; }
+          const keepTop = changed ? 0 : (listBox.scrollTop || 0);
+          listBox.replaceChildren();
+          if (!rows.length) {
+            listBox.append(el('div', 'npr-empty', nav === 'local' && localList && localList.ok === false
+              ? (zh ? `读不到下载目录：${localList.error || localList.dir}` : 'Cannot read download folder')
+              : (zh ? '这里还是空的' : 'Nothing here')));
+            return;
+          }
+          const shown = rows.slice(0, listShown);
+          shown.forEach((x, i) => {
+            if (nav === 'local') {
+              listBox.append(rowOf({ title: x.title, artist: x.showArtist || x.artist }, i, {
+                /* 时长多数借不到（曲库里没这首），用户口径：那就直接看文件大小 */
+                n: x.mb ? `${Number(x.mb).toFixed(1)} MB` : '',
+                d: x.ext || '',
+                at: x.at ? md(new Date(x.at).toISOString()) : '',
+                onClick: () => void playLocalFile(x),
+              }));
+              return;
+            }
+            listBox.append(rowOf(x, i, {
+              n: nav === 'count' ? (x.count || 0) : (x.listens || 0),
+              d: durOf(x),
+              dur3: isWeb && nav !== 'local'
+                ? DUR_SRC.map((k) => { const s = durSec(x, k); return s ? fmtClock(s) : ''; })
+                : null,
+              at: md(x.lastListenAt || x.lastAt),
+            }));
+          });
+          if (rows.length > shown.length) {
+            listBox.append(el('div', 'npr-more',
+              zh ? `已显示 ${shown.length} / ${rows.length} 首 · 继续往下滚加载` : `${shown.length} of ${rows.length} · scroll for more`));
+          }
+          if (!changed && keepTop) listBox.scrollTop = keepTop;
+          syncHeadPad();
+        };
+
+        /* ---------- 搜索历史：本地 / 全网各存 10 条，点一条直接复搜 ---------- */
+        const HIST_MAX = 10;
+        const histOf = (k) => {
+          try {
+            const arr = JSON.parse(localStorage.getItem(`npr-hist-${k}`) || '[]');
+            return Array.isArray(arr) ? arr.filter((x) => typeof x === 'string' && x.trim()).slice(0, HIST_MAX) : [];
+          } catch { return []; }
+        };
+        const hist = { local: histOf('local'), net: histOf('net') };
+        /* 点输入框才出历史，移开就收（点 chip 又搜完再收也一样） */
+        let histOpen = false;
+        const renderHist = () => {
+          histWrap.replaceChildren();
+          const list = hist[scope] || [];
+          if (!histOpen || !list.length) { histWrap.style.display = 'none'; return; }
+          histWrap.style.display = '';
+          histWrap.append(el('span', 'npr-histlb', zh ? (scope === 'net' ? '全网最近' : '本地最近') : 'Recent'));
+          list.forEach((w) => {
+            const chip = el('button', 'npr-hchip', w);
+            chip.type = 'button';
+            chip.title = zh ? `再搜一次「${w}」` : `Search "${w}" again`;
+            /* 先按住别让输入框失焦，否则 blur 会把历史收掉、点击落空 */
+            chip.addEventListener('mousedown', (ev) => ev.preventDefault());
+            chip.addEventListener('click', () => {
+              kw.value = w;
+              kwText = w;
+              paintKwX();
+              if (scope === 'net') { void runNet(w); } else { render(); }
+            });
+            histWrap.append(chip);
+          });
+        };
+        const pushHist = (k, w) => {
+          const v = String(w || '').trim();
+          if (!v) return;
+          hist[k] = [v, ...(hist[k] || []).filter((x) => x !== v)].slice(0, HIST_MAX);
+          try { localStorage.setItem(`npr-hist-${k}`, JSON.stringify(hist[k])); } catch { /* 存不上就只在内存 */ }
+          renderHist();
+        };
+
+        /* ---------- 交互 ---------- */
+        const setScope = (next) => {
+          scope = next;
+          segLocal.classList.toggle('on', scope === 'local');
+          segNet.classList.toggle('on', scope === 'net');
+          kw.placeholder = scope === 'net' ? (zh ? '回车搜全网' : 'Enter to search web') : (zh ? '搜索歌名或歌手' : 'Search');
+          if (scope === 'net') { view = 'list'; netRows = null; }
+          renderHist();
+          render();
+        };
+        segLocal.addEventListener('click', () => setScope('local'));
+        segNet.addEventListener('click', () => setScope('net'));
+        kw.addEventListener('input', () => {
+          kwText = kw.value;
+          paintKwX();
+          if (scope === 'local') render();
+        });
+        const paintKwX = () => { kwX.classList.toggle('on', String(kw.value || '').length > 0); };
+        /* 历史只在点输入框时露出来；离开就收（延迟一点点，好让点 chip 的动作先落地） */
+        kw.addEventListener('focus', () => { histOpen = true; renderHist(); });
+        kw.addEventListener('blur', () => {
+          setTimeout(() => { histOpen = false; renderHist(); }, 160);
+        });
+        kwX.addEventListener('click', () => {
+          kw.value = '';
+          kwText = '';
+          netRows = null;
+          netCols = null;
+          netWhy = '';
+          netHand = '';
+          netToken += 1;
+          paintKwX();
+          render();
+          try { kw.focus(); } catch { /* 拿不到焦点不影响清空 */ }
+        });
+        kw.addEventListener('keydown', (ev) => {
+          if (ev.key !== 'Enter') return;
+          ev.preventDefault();
+          kwText = kw.value;
+          pushHist(scope, kwText);
+          if (scope === 'net') void runNet();
+          else render();
+        });
+        btnList.addEventListener('click', () => { view = 'list'; render(); });
+        btnArtist.addEventListener('click', () => { view = 'artist'; render(); });
+
+        /* 2026-12-05（用户口径）：「这个做三端 谁取到谁显示 取到就显示 后面不再刷新」。
+           以前是一次 netQuery 等三家齐 —— 最慢的那家拖住整页；现在三栏各发一次
+           （netQuery 带 src 走 searchOne），谁先回来先填自己那一栏，其余两栏继续显示"正在搜…"；
+           每栏填完就定稿，靠 netHand 让 render 不再整片重画。 */
+        let netToken = 0;
+        const runNet = async (word) => {
+          const q = String(word != null ? word : kwText).trim();
+          if (!q) return;
+          const my = ++netToken;
+          vTitle.textContent = zh ? '全网搜索' : 'Web search';
+          listBox.classList.add('isnet');
+          netRows = [];
+          netCols = { netease: { list: [], total: 0, error: '' }, kugou: { list: [], total: 0, error: '' }, qq: { list: [], total: 0, error: '' } };
+          netWhy = '';
+          netMore = {};
+          netHand = q;
+          /* 骨架一次建好：三栏位置固定，谁的货到了只往自己那一栏里填，页面不跳、不重建 */
+          const wrap = el('div', 'npr-netcols');
+          const box = {};
+          for (const k of ['netease', 'kugou', 'qq']) {
+            const sec = el('section', `npr-netcol ${k === 'netease' ? 'ne' : k === 'kugou' ? 'kg' : 'qq'}`);
+            const cnt = el('em', 'npr-netcnt', '…');
+            const hd = el('div', 'npr-nethd');
+            hd.append(el('i', ''), el('span', 'npr-netnm', SRC_NAME[k]), cnt);
+            const col = el('div', 'npr-netlist');
+            col.append(el('div', 'npr-netempty', zh ? '正在搜…' : 'Searching…'));
+            sec.append(hd, col);
+            wrap.append(sec);
+            box[k] = { sec, col, cnt, hd };
+            netMore[k] = { page: 1, loading: true, done: false, loaded: 0, total: 0, seen: new Set(), colEl: col, cntEl: cnt };
+          }
+          listBox.replaceChildren(wrap);
+          /* 三家各发一次，互不等待：谁先回来谁先画自己那一栏 */
+          const fired = ['netease', 'kugou', 'qq'].map(async (k) => {
+            try {
+              const r = await ctx.invoke('netQuery', [{ kw: q, page: 1, src: k }]);
+              if (my !== netToken) return;
+              const c = (r && r.col) || (r && r.cols && r.cols[k]) || null;
+              const list = Array.isArray(c && c.list) ? c.list : [];
+              const total = Number(c && c.total) || list.length;
+              const rowsK = list.map((x) => ({ ...x, src: x.src || k }));
+              netCols[k] = { list: rowsK, total, error: String((c && c.error) || '') };
+              netRows.push(...rowsK);
+              const b = box[k] || {};
+              const st = netMore[k] || { page: 1, loading: false, done: false, loaded: 0, total: 0, seen: new Set() };
+              st.page = 1;
+              st.loading = false;
+              st.loaded = rowsK.length;
+              st.total = total;
+              st.seen = new Set(rowsK.map((x) => `${String(x.name || x.title || '')}|${String(x.artist || '')}`));
+              st.done = !rowsK.length || rowsK.length >= total;
+              st.colEl = b.col;
+              st.cntEl = b.cnt;
+              netMore[k] = st;
+              if (b.col) {
+                b.col.replaceChildren();
+                if (!rowsK.length) {
+                  b.col.append(el('div', 'npr-netempty', String((c && c.error) || (c && c.ok === false ? (zh ? '搜索失败' : 'failed') : (zh ? '没搜到' : 'none')))));
+                } else {
+                  rowsK.forEach((x) => b.col.append(netRowOf(k, x)));
+                }
+                b.col.addEventListener('scroll', () => {
+                  if (st.loading || st.done) return;
+                  const gap = (b.col.scrollHeight || 0) - (b.col.scrollTop || 0) - (b.col.clientHeight || 0);
+                  if (gap < 120) void netLoadMore(k, b.sec);
+                });
+              }
+              if (b.cnt) b.cnt.textContent = netCntText(st);
+              if (b.hd) {
+                b.hd.title = st.total > st.loaded
+                  ? (zh ? `这次取了 ${st.loaded} 条，平台一共 ${st.total} 条；往下滚自动接着取` : `${st.loaded} of ${st.total}`)
+                  : '';
+              }
+              /* 只补这一栏还没出图的封面，不重画 */
+              setTimeout(() => { void flushCovers(); }, 0);
+            } catch (e) {
+              if (my !== netToken) return;
+              const msg = e instanceof Error ? e.message : String(e);
+              const b = box[k] || {};
+              if (b.col) { b.col.replaceChildren(); b.col.append(el('div', 'npr-netempty', msg)); }
+              if (b.cnt) b.cnt.textContent = '0';
+              const st = netMore[k] || {}; st.loading = false; st.done = true; netMore[k] = st;
+              netCols[k] = { list: [], total: 0, error: msg };
+              toast(msg, 'bad');
+            }
+          });
+          await Promise.allSettled(fired);
+          if (my === netToken && vCnt) vCnt.textContent = (netRows || []).length ? `${(netRows || []).length} ${zh ? '条' : ''}` : '';
+        };
+
+        /* 播放条动作 */
+        const ctlSend = async (action, extra) => {
+          try {
+            const r = await ctx.invoke('ctl', [{ action, ...(extra || {}) }]);
+            if (r && r.ctl) paintCtl(r.ctl);
+            if (r && r.ok === false && r.error) toast(String(r.error), 'bad');
+          } catch (e) {
+            toast(e instanceof Error ? e.message : String(e), 'bad');
+          }
+        };
+        pPrev.addEventListener('click', () => void ctlSend('prev'));
+        pNext.addEventListener('click', () => void ctlSend('next'));
+        pPlay.addEventListener('click', () => void ctlSend('toggle'));
+        pMode.addEventListener('click', () => {
+          const now = String((cur && cur.mode) || 'off');
+          const next = { off: 'loop', loop: 'shuffle', shuffle: 'single', single: 'off' }[now] || 'loop';
+          void ctlSend('mode', { mode: next });
+        });
+        pDl.addEventListener('click', async () => {
+          try {
+            const r = await ctx.invoke('dlStart', [{}]);
+            if (r && r.ok === false) toast(String(r.error || ''), 'bad');
+            else toast(zh ? '开始下载这首' : 'Downloading', 'ok');
+          } catch (e) {
+            toast(e instanceof Error ? e.message : String(e), 'bad');
+          }
+        });
+        pOpen.addEventListener('click', () => { void openQueue(); });
+
+        /* 音量：点喇叭弹竖条；拖动时先看数字，停手 160ms 再真发一条命令，避免拖一次发几十条 */
+        let volTimer = 0;
+        const pushVol = () => {
+          const v = Number(pVolRange.value) || 0;
+          pVolVal.textContent = String(v);
+          icVolOn.style.display = v > 0 ? '' : 'none';
+          icVolOff.style.display = v > 0 ? 'none' : '';
+          clearTimeout(volTimer);
+          volTimer = setTimeout(() => { void ctlSend('volume', { volume: v }); }, 160);
+        };
+        pVol.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          pVolPop.classList.toggle('on');
+        });
+        pVolRange.addEventListener('input', pushVol);
+        pVolPop.addEventListener('click', (ev) => ev.stopPropagation());
+        /* 点面板别处就把竖条收起来（和 QQ 一样，不用再点一次喇叭） */
+        root.addEventListener('click', () => pVolPop.classList.remove('on'));
+
+        /* 播放队列弹窗：照 QQ 那个「播放队列」抽屉 ——
+           标题 + 共 N 首 + 白卡列表（封面 / 歌名 + 音源小标 / 歌手 / ▶），点行跳播。 */
+        async function openQueue() {
+          if (!cur) { try { paintCtl(await ctx.invoke('ctlState', [])); } catch { /* 读不到就先空着 */ } }
+          /* 队列也一样分批：先 30 首；当前播放的那首在更后面就一次放到位，保证一开就能看到它 */
+          const n = (cur && Array.isArray(cur.queue) && cur.queue.length) || 0;
+          const idx = Number(cur && cur.queueIndex);
+          qpShown = Math.min(n || 30, Math.max(30, Number.isFinite(idx) ? idx + 10 : 30));
+          renderQueue();
+          qpMask.classList.add('on');
+          qp.classList.add('on');
+        }
+        function closeQueue() {
+          qpMask.classList.remove('on');
+          qp.classList.remove('on');
+        }
+        async function qpJump(i) {
+          await ctlSend('jump', { index: i });
+          renderQueue();
+        }
+        async function qpRemove(i) {
+          await ctlSend('remove', { index: i });
+          renderQueue();
+        }
+        /* 2026-12-05（用户口径「图片有了以后就不要刷新了」）：
+           抽屉开着时 tick 每 3 秒会调一次 renderQueue，以前这里无条件 replaceChildren，
+           于是整列队列的封面每 3 秒被重建、dataURL 重新解码一次 —— 看着就是一排在闪。
+           现在先算签名（歌名/歌手/音源/有没有图/当前第几首/已展开到第几首），
+           跟上次一样就直接返回，不碰 DOM。 */
+        let qpSig = '';
+        function renderQueue() {
+          const q = (cur && Array.isArray(cur.queue) && cur.queue) || [];
+          const idx = Number(cur && cur.queueIndex);
+          if (qpShown < 30) qpShown = 30;
+          const sig = `${q.map((x) => `${x.title}|${x.artist || ''}|${x.source || ''}|${x.cover ? 1 : 0}`).join('§')}#${idx}#${qpShown}`;
+          if (sig === qpSig) return;
+          qpSig = sig;
+          setTimeout(() => { void flushCovers(); }, 0);
+          qpSub.textContent = zh ? `共 ${q.length} 首歌曲` : `${q.length} songs`;
+          const keepTop = qpList.scrollTop || 0;
+          qpList.replaceChildren();
+          if (!q.length) {
+            qpList.append(el('div', 'npr-qempty', zh ? '队列还是空的，点歌就会排进来' : 'Queue is empty'));
+            return;
+          }
+          const shown = q.slice(0, qpShown);
+          shown.forEach((x, i) => {
+            const row = el('div', 'npr-qrow');
+            if (i === idx) row.classList.add('on');
+            const [bg, fg] = colorOf(x.title || '?');
+            const cv = coverBox('npr-qcv', x.title, x.cover, x.artist, false, x.source || '');
+            const box = el('span', 'npr-qt');
+            const line1 = el('span', 'npr-qn');
+            line1.append(el('span', 'npr-qnm', x.title || ''));
+            const src = String(x.source || '').replace('netease', 'ne').replace('kugou', 'kg');
+            if (SRC_TAG[src]) line1.append(el('span', `npr-qtag ${src}`, SRC_TAG[src]));
+            const del = el('button', 'npr-qdel');
+            del.type = 'button';
+            del.title = zh ? '从队列移除' : 'Remove';
+            del.append(ic(['M6.5 6.5l11 11', 'M17.5 6.5l-11 11'], 12));
+            del.addEventListener('click', (ev) => { ev.stopPropagation(); void qpRemove(i); });
+            box.append(line1, el('span', 'npr-qar', x.artist || ''));
+            row.append(cv, box, del);
+            row.addEventListener('click', () => {
+              row.classList.add('tap');
+              setTimeout(() => row.classList.remove('tap'), 320);
+              void qpJump(i);
+            });
+            qpList.append(row);
+          });
+          if (q.length > shown.length) {
+            qpList.append(el('div', 'npr-qmore',
+              zh ? `已显示 ${shown.length} / ${q.length} 首 · 继续往下滚加载` : `${shown.length} of ${q.length} · scroll for more`));
+          }
+          if (keepTop) qpList.scrollTop = Math.min(keepTop, Math.max(0, qpList.scrollHeight - qpList.clientHeight));
+        }
+        /* 队列抽屉滚动到底再续 30 首（只重画列表，抽屉不动） */
+        if (qpList.addEventListener) {
+          qpList.addEventListener('scroll', () => {
+            const q = (cur && Array.isArray(cur.queue) && cur.queue) || [];
+            if (qpShown >= q.length) return;
+            if (qpList.scrollHeight - qpList.scrollTop - qpList.clientHeight > 260) return;
+            const t = qpList.scrollTop;
+            qpShown += 30;
+            qpList.scrollTop = t;
+            renderQueue();
+          }, { passive: true });
+        }
+        qpMask.addEventListener('click', closeQueue);
+        qpViewBtn.addEventListener('click', closeQueue);
+        pBarEl.addEventListener('click', (ev) => {
+          const rect = pBarEl.getBoundingClientRect();
+          if (!rect.width) return;
+          const ratio = Math.max(0, Math.min(1, (ev.clientX - rect.left) / rect.width));
+          const dur = Number((cur && (cur.durSec || cur.dur)) || 0);
+          if (!dur) return;
+          setPct(ratio);
+          pCur.textContent = fmtClock(dur * ratio);
+          void ctlSend('seek', { sec: Math.round(dur * ratio) });
+        });
+
+        /* ---------- 取数 ---------- */
+        const visible = () => {
+          try {
+            if (!root || root.isConnected === false) return false;
+            return !(root.getClientRects && root.getClientRects().length === 0);
+          } catch { return true; }
+        };
+        async function tick() {
+          try {
+            snap = await ctx.invoke('snapshot', [{ rankTracks: 300, rankArtists: 60 }]);
+          } catch (e) {
+            if (!snap) snap = { status: 'error', error: String(e) };
+          }
+          render();
+        }
+        async function tickCtl() {
+          try { paintCtl(await ctx.invoke('ctlState', [])); } catch { /* 读不到就保持上一帧 */ }
+        }
+        async function tickLocal() {
+          try { localList = await ctx.invoke('local', [{}]); } catch (e) { localList = { ok: false, list: [], error: String(e) }; }
+          render();
+        }
+
+        renderHist();
+        render();
+        void tick();
+        void tickLocal();
+        void tickCtl();
+        let wasVisible = visible();
+        ctx.interval(() => {
+          const nowVisible = visible();
+          if (nowVisible && !wasVisible) { void tick(); void tickCtl(); }
+          wasVisible = nowVisible;
+        }, 2000);
+        ctx.interval(() => { if (visible()) void tickCtl(); }, 3000);
+        ctx.interval(() => { if (visible()) void tick(); }, 20000);
+      },
+
+      /** 3.x 的表格版：不再注册，留一份对着改（排错时很有用）。 */
+      mountLegacy(ctx) {
                 const ui = ctx.ui;
         const zh = String(ctx.language ?? 'zh').toLowerCase().startsWith('zh');
         const prefs = loadPrefs();
@@ -482,6 +2059,8 @@ export default {
             // 0.2.73：字段统一由 playArgsOf 给（榜单行/记录行的键名跟快照不一样，这里只补差异）
             const r = await ctx.invoke('play', [playArgsOf(item, {
               source: sourceOf(item),
+              /* 4.0.0（用户口径 2026-12-05）：列表/歌手页这一行是记录里读出来的，ID 就是答案。 */
+              direct: true,
               // 0.2.71：QQ 的直链会过期，重播要凭 songmid 重新取链（记录行里这个字段叫 qmid）
               ...(item.qmid ? { songmid: item.qmid } : {}),
               needDuration,
@@ -686,6 +2265,8 @@ export default {
           try {
             const r = await ctx.invoke('play', [playArgsOf(t, {
               source: backend,
+              /* 4.0.0（用户口径 2026-12-05）：点时长格 = 点这一行那条记录，只按它的 ID 放。 */
+              direct: true,
               /* 0.2.84（用户口径）：只有点时长这一下要严格 —— 降档降到只剩 60 秒试听就不放，只报一句。
                  点歌名、AI 点歌那些地方不传这个，仍旧「该试听就试听」。 */
               fullOnly: true,
@@ -1179,8 +2760,14 @@ export default {
                  单传 source 只是记个来源，播放器还是「播放器」卡里当前选的那档。 */
               source: BACKEND[c],
               forceBackend: BACKEND[c],
-              /* 只记播放、不记点歌；VIP 照旧放 60 秒试听，不设 fullOnly。 */
-              noCount: true,
+              /* 4.0.0（用户口径 2026-12-05）：搜索结果里点的这一条就是「定好的那一版」，
+                 标成 direct —— 后端只按这一条的 ID 放，不再按歌名重搜、不再弹「请按候选定准歌名」。 */
+              direct: true,
+              /* 4.0.0（用户口径，2026-12-05）：搜索页点的歌**两边都记** ——
+                 既进听歌流水（本来就记），也进点歌账本。
+                 以前这里带 `noCount: true`（只记播放、不记点歌），现在去掉了。
+                 注意：AI「搜一下」在对话里替你挑的那两路（pickSearchPlay / …All）
+                 仍带 noCount，那是程序挑的，不算你点的。 */
             });
             const r = await ctx.invoke('play', [payload]);
             showPlayResult(r, (m, args) => ctx.invoke(m, args), zh);
@@ -1259,7 +2846,9 @@ export default {
             const hr = await ctx.invoke('histPush', [{ kw }]).catch(() => null);
             if (hr && Array.isArray(hr.list)) paintHistory(hr.list);
           } catch { /* 历史存不下不影响搜索 */ }
-          /* 三家各发一次，互不等待：先回来的先画。 */
+          /* 2026-12-05（用户口径）：「谁取到谁显示，取到就显示，后面不再刷新」——
+             三家各发一次，谁先回来先画自己那一栏，另外两栏继续转圈；
+             每栏回来只画自己那一栏（不整页重建），画完就定稿。 */
           const fired = COLS.map(async (c) => {
             try {
               const r = await ctx.invoke('query', [{ kw, page: 1, src: c }]);
@@ -1528,6 +3117,13 @@ export default {
         const sub = el('span', 'np-sub', '');
         const line = el('div', 'np-line');
         line.append(title, sub);
+        /* 4.0.0（用户口径）：「此刻」页头部也要显示封面，样式跟陪听记忆那条播放条一样——
+           左边一张封面、右边还是原来的「谁在陪听 + 《歌名》歌手」。 */
+        const cov = el('span', 'np-cov', '');
+        const covTxt = el('div', 'np-covtxt');
+        covTxt.append(eyebrow, line);
+        const hero = el('div', 'np-hero');
+        hero.append(cov, covTxt);
 
         /* ---------------- 头部控制条（0.1.37，用户口径） ----------------
            位置：就贴在「此刻在陪听 / 没在放」这一块下面，不塞进任何卡片、不浮在底部。
@@ -1536,6 +3132,10 @@ export default {
                 能画进度条的只有 MPV（客户端两档拿不到进度，硬画就是假的）。 */
         const ctl = el('div', 'np-ctl');
         const ctlSrc = el('span', 'np-ctl-src', '');
+        /* 2026-12-05（用户口径）：跟陪听记忆播放条一样挂两条 ——
+           前一条是播放器卡的档位，这一条是这首实际从哪家放的（ctlState.trackSource）。 */
+        const ctlSrc2 = el('span', 'np-ctl-src2', '');
+        ctlSrc2.hidden = true;
         /* 用户口径：「这首歌是从哪个识别源识别出来的，要标识出来」——
            徽标只写播放器名，识别源单独一行小字跟在后面（MPV 管道 / SMTC / CDP 9229）。 */
         const ctlVia = el('span', 'np-ctl-via', '');
@@ -1548,8 +3148,22 @@ export default {
         const btnMode = el('button', 'np-ctl-btn np-ctl-mode', zh ? '关闭' : 'Off');
         btnMode.type = 'button';
         btnMode.title = zh ? '点一下切换：关闭 → 循环 → 随机 → 单曲' : 'Click to cycle: Off → Loop → Shuffle → Single';
-        const queueBox = el('div', 'np-queue');
+        /* 4.0.0（用户口径）：此刻页的播放列表**照「陪听记忆」那张队列抽屉**做
+           （白卡 + 封面 + 歌名/音源小标 + 歌手 + 行尾移除），但位置改成浮在右下角的弹窗；
+           点面板别处就自动收起来。 */
+        const queueBox = el('div', 'np-qp');
         queueBox.hidden = true;
+        const qpHeadEl = el('div', 'npr-qphd');
+        const qpTitleEl = el('div', 'npr-qptitle', zh ? '播放队列' : 'Queue');
+        const qpGrow = el('div', 'npr-qpgr');
+        const qpCloseEl = el('button', 'npr-qdel');
+        qpCloseEl.type = 'button';
+        qpCloseEl.title = zh ? '收起播放列表' : 'Hide queue';
+        qpCloseEl.textContent = '×';
+        qpHeadEl.append(qpTitleEl, qpGrow, qpCloseEl);
+        const qpSubEl = el('div', 'npr-qpsub', '');
+        const qpListEl = el('div', 'npr-qplist');
+        queueBox.append(qpHeadEl, qpSubEl, qpListEl);
         const volWrap = el('div', 'np-ctl-vol');
         const volLabel = el('span', 'np-ctl-k', zh ? '音量' : 'Vol');
         const vol = doc.createElement('input');
@@ -1572,9 +3186,9 @@ export default {
         btnDl.title = zh
           ? '把这首存到本机（MP3 / FLAC，带标题歌手专辑与封面）'
           : 'Save this track to this PC (MP3 / FLAC with tags and cover)';
-        ctl.append(ctlSrc, ctlVia, btnPrev, btnToggle, btnNext, btnList, btnMode, volWrap, progWrap, btnDl);
+        ctl.append(ctlSrc, ctlSrc2, ctlVia, btnPrev, btnToggle, btnNext, btnList, btnMode, volWrap, progWrap, btnDl);
 
-        head.append(eyebrow, line, ctl, queueBox);
+        head.append(hero, ctl, queueBox);
 
         /* ---------------- 三块卡 ---------------- */
         const hearCard = el('section', 'np-card');
@@ -1635,6 +3249,8 @@ export default {
               // 0.17.33：这次点的是哪张卡（'reco' 卡① / 'wx' 卡片5）—— 后端只拿它记这一轮
               // 的播报口径，自动接力挑哪一路仍按设置里的二选一开关。
               source: source || '',
+              /* 4.0.0（用户口径 2026-12-05）：卡片里这一首来自榜单/歌单记录，自带 ID —— 只按 ID 放。 */
+              direct: true,
             })]);
             // 0.2.62：统一出口 —— 这首放不了但另一源能放时，提示框上挂「换源放」按钮
             showPlayResult(r, (m, args) => ctx.invoke(m, args), zh);
@@ -1804,38 +3420,42 @@ export default {
           prog.style.setProperty('--np-pct', `${Math.round(ratio * 100)}%`);
           progVal.textContent = `${fmtClock(pos)} / ${fmtClock(d)}`;
         };
-        /* 控制条动作回包时还要用「实际在出声」那一行；st 是 draw() 里的局部变量，
-           这里必须自己留一份最近快照，否则会抛 st is not defined。 */
-        let lastActual = [];
+        /* 4.0.0：`lastActual`（「实际在出声」）已删 —— 后端 `playerActual` 恒为空数组，
+           这条线从来没有数据，现在头部第二条 `ctlSrc2`（`trackSource`）才是真音源。
+           留着 `lastCtl` 给控制条动作回包用（st 是 draw() 的局部变量）。 */
         let lastCtl = null;
         let queueOpen = false;
         let queueSig = '';
-        let queueScrollPending = false;
-        let queueScrollTop = 0;
-        let queueFocusKey = '';
         let ctlMode = 'off';
         const MODE_TEXT = zh
           ? { off: '关闭', loop: '循环', shuffle: '随机', single: '单曲' }
           : { off: 'Off', loop: 'Loop', shuffle: 'Shuffle', single: 'Single' };
         const MODE_NEXT = { off: 'loop', loop: 'shuffle', shuffle: 'single', single: 'off' };
-        const ctlPaint = (pcIn, actualIn) => {
+        const ctlPaint = (pcIn) => {
           const pc = pcIn || {};
           lastCtl = pc;
           const caps = pc.caps || {};
           const label = String(pc.label || '');
           const playing = pc.playing === true;
           const idle = !pc.ok || (!playing && !String(pc.title || '').trim());
-          const actual = Array.isArray(actualIn) ? actualIn : [];
-          const others = actual.filter((a) => a && a.label && a.label !== label);
           ctlSrc.textContent = label || (zh ? '播放器' : 'Player');
           const viaText = String((zh ? pc.via : pc.viaEn) || pc.via || '');
-          let line = viaText ? `${zh ? '识别' : 'via'} · ${viaText}` : '';
-          if (others.length) {
-            line += `${line ? ' · ' : ''}${zh ? '实际在出声' : 'actually playing'} · ${others.map((a) => a.label).join(' / ')}`;
-          }
-          ctlVia.textContent = line;
+          ctlVia.textContent = viaText ? `${zh ? '识别' : 'via'} · ${viaText}` : '';
           ctlVia.title = pc.detected ? `detected: ${pc.detected}` : '';
           ctlSrc.title = pc.detected ? `识别：${pc.detected}` : '';
+          /* 第二条：这首实际从哪家放的。取不到 trackSource 就藏起来，绝不用档位冒充。 */
+          const trSrc = String(pc.trackSource || '');
+          const trAlias = { netease: 'ne', kugou: 'kg', qq: 'qq' }[trSrc] || '';
+          const trName = zh
+            ? ({ netease: '网易云', kugou: '酷狗', qq: 'QQ音乐' }[trSrc] || '')
+            : ({ netease: 'NetEase', kugou: 'Kugou', qq: 'QQ' }[trSrc] || '');
+          const isMpvNow = String(pc.backend || '').startsWith('mpv');
+          const trLabel = trName ? `${isMpvNow ? 'MPV · ' : ''}${trName}` : '';
+          ctlSrc2.textContent = trLabel;
+          ctlSrc2.hidden = !trLabel;
+          ctlSrc2.classList.remove('ne', 'kg', 'qq');
+          if (trAlias) ctlSrc2.classList.add(trAlias);
+          ctlSrc2.title = trLabel ? (zh ? `这首实际在放的音源：${trLabel}` : `Actual source: ${trLabel}`) : '';
           // 没在放也留着位置，只压暗（用户待定项，按"灰"记的）
           ctl.classList.toggle('np-ctl-idle', idle);
           btnPrev.disabled = !caps.prev;
@@ -1843,7 +3463,7 @@ export default {
           btnToggle.disabled = !caps.playpause;
           btnToggle.textContent = playing ? (zh ? '暂停' : 'Pause') : (zh ? '播放' : 'Play');
           /* 播放列表 / 播放模式：只有 MPV 有这些队列；客户端后端按钮禁用但位置留着（变灰不可点）。 */
-          if (!caps.list) { queueOpen = false; queueSig = ''; queueScrollPending = false; queueFocusKey = ''; }
+          if (!caps.list) { queueOpen = false; queueSig = ''; }
           btnList.disabled = !caps.list;
           btnList.textContent = queueOpen ? (zh ? '收起列表' : 'Hide list') : (zh ? '播放列表' : 'List');
           btnList.title = caps.list ? '' : (zh ? '客户端播放没有插件队列，只在 MPV 后端可用' : 'Only available with the MPV backend');
@@ -1860,20 +3480,8 @@ export default {
               : `Now: ${MODE_TEXT[ctlMode]}, click for ${MODE_TEXT[MODE_NEXT[ctlMode]]}`)
             : (zh ? '客户端播放不支持随机/循环，只在 MPV 后端可用' : 'Only available with the MPV backend');
           queueBox.hidden = !queueOpen;
-          if (queueOpen) {
-            /* 0.2.31：列表开着时，当前歌一变（标题或下标变）就重新定位到当前行；
-               手动滚过之后，只要歌没变就保留原滚动位置。 */
-            const focusKey = `${String(pc.title || '').trim()}|${Number.isInteger(Number(pc.queueIndex)) ? Number(pc.queueIndex) : -1}`;
-            if (focusKey !== queueFocusKey) {
-              queueFocusKey = focusKey;
-              queueScrollPending = true;
-              queueSig = ''; // 标题变了就重建列表，确保当前行文本和滚动位置一起刷新
-            }
-            renderQueue(pc);
-          } else {
-            queueSig = '';
-            queueFocusKey = '';
-          }
+          if (queueOpen) renderQueue(pc);
+          else queueSig = '';
           volWrap.style.display = caps.volume ? '' : 'none';
           if (pc.volume != null) {
             vol.value = String(Math.round(Number(pc.volume) || 0));
@@ -1912,67 +3520,115 @@ export default {
           if (SRC_TEXT[s]) return { key: s, text: SRC_TEXT[s] };
           return { key: 'other', text: s ? (zh ? '其他' : s) : (zh ? '未知' : 'Unknown') };
         };
+        /* ---- 队列封面的取图通道（一路 dataURL，一路回填） ----
+           宿主 webview 直连外链图片不显示，必须由后端把图下载下来转成 dataURL 才画得出来；
+           记忆页那张抽屉就是这么做的。这里同样后端批量转，转好按 url 回填到所有等它的 img。 */
+        const covMem = new Map();      // url → dataURL
+        const covWant = new Map();     // url → [img]
+        let covTimer = 0;
+        const covFill = (url, img) => {
+          const hit = covMem.get(url);
+          if (hit) { img.src = hit; return; }
+          const arr = covWant.get(url) || [];
+          arr.push(img);
+          covWant.set(url, arr);
+          if (covTimer) return;
+          covTimer = setTimeout(() => { covTimer = 0; void covPump(); }, 40);
+        };
+        const covPump = async () => {
+          const urls = [...covWant.keys()].filter((u) => !covMem.has(u)).slice(0, 6);
+          if (!urls.length) return;
+          let map = {};
+          try {
+            const r = await ctx.invoke('cover', [{ urls, priority: true }]);
+            map = (r && r.map) || {};
+          } catch { /* 取不到就留首字色块 */ }
+          for (const u of urls) {
+            const d = typeof map[u] === 'string' ? map[u] : '';
+            const imgs = covWant.get(u) || [];
+            covWant.delete(u);
+            if (!d) { for (const im of imgs) im.remove(); continue; }
+            covMem.set(u, d);
+            for (const im of imgs) im.src = d;
+          }
+          if (covMem.size > 240) covMem.clear();
+          if ([...covWant.keys()].some((u) => !covMem.has(u))) {
+            if (covTimer) clearTimeout(covTimer);
+            covTimer = setTimeout(() => { covTimer = 0; void covPump(); }, 120);
+          }
+        };
         const renderQueue = (pc) => {
           const q = Array.isArray(pc && pc.queue) ? pc.queue : [];
           const idx = Number(pc && pc.queueIndex);
-          const sig = `${q.map((x) => `${x.title}|${x.artist || ''}|${x.source || ''}`).join('§')}#${idx}`;
+          /* sig 里带上「有没有图」：后端补封面是异步的，第一次渲染可能还没有，
+             第二次有时得重画，否则行里永远停在首字色块。 */
+          const sig = `${q.map((x) => `${x.title}|${x.artist || ''}|${x.source || ''}|${x.cover ? 1 : 0}`).join('§')}#${idx}`;
+          qpSubEl.textContent = q.length && idx >= 0
+            ? (zh ? `共 ${q.length} 首歌曲 · 正在放第 ${idx + 1} 首` : `${q.length} songs · playing #${idx + 1}`)
+            : (zh ? `共 ${q.length} 首歌曲` : `${q.length} songs`);
           if (sig === queueSig) return;
           queueSig = sig;
-          const oldList = queueBox.querySelector('.np-queue-list');
-          if (oldList) queueScrollTop = oldList.scrollTop;
-          queueBox.innerHTML = '';
-          const top = el('div', 'np-queue-head');
-          top.append(el('span', 'np-queue-title', zh ? `播放列表 · ${q.length} 首` : `Queue · ${q.length}`));
-          if (q.length) top.append(el('span', 'np-queue-now-label', zh ? `正在放第 ${idx + 1} 首` : `Playing #${idx + 1}`));
-          queueBox.append(top);
+          const keepTop = qpListEl.scrollTop || 0;
+          qpListEl.replaceChildren();
           if (!q.length) {
-            queueBox.append(el('p', 'np-queue-empty', zh ? '队列是空的。' : 'Queue is empty.'));
+            qpListEl.append(el('div', 'npr-qempty', zh ? '队列还是空的，点歌就会排进来' : 'Queue is empty'));
             return;
           }
-          const ul = el('ul', 'np-queue-list');
+          const tagOf = (v) => {
+            const s = String(v || '').trim().toLowerCase();
+            if (s.startsWith('netease') || s === 'ne') return ['ne', zh ? '网易云' : 'NE'];
+            if (s.startsWith('kugou') || s === 'kg') return ['kg', zh ? '酷狗' : 'KG'];
+            if (s.startsWith('qq')) return ['qq', 'QQ'];
+            return null;
+          };
           q.forEach((it, i) => {
-            const row = el('div', 'np-queue-item');
-            if (i === idx) row.classList.add('np-queue-current');
-            row.append(el('span', 'np-queue-idx', String(i + 1)));
-            const main = el('button', 'np-queue-main');
-            main.type = 'button';
-            main.append(
-              el('span', 'np-queue-name', `《${it.title || ''}》`),
-              el('span', 'np-queue-artist', it.artist || ''),
-            );
-            main.title = zh ? `切到第 ${i + 1} 首` : `Play #${i + 1}`;
-            main.addEventListener('click', () => { void ctlSend('jump', { index: i }); });
-            const src = srcOf(it.source);
-            const badge = el('span', `np-queue-src np-queue-src-${src.key}`, src.text);
-            badge.title = zh ? `来源：${src.text}` : `Source: ${src.text}`;
-            const del = el('button', 'np-queue-del', '×');
-            del.type = 'button';
-            del.title = zh ? `从列表删掉第 ${i + 1} 首` : `Remove #${i + 1}`;
-            del.setAttribute('aria-label', zh ? '从播放列表删除' : 'Remove from queue');
-            del.addEventListener('click', () => { void ctlSend('remove', { index: i }); });
-            row.append(main, badge, del);
-            ul.append(row);
-          });
-          queueBox.append(ul);
-          /* 0.2.31：展开列表时把当前播放行滚进可视区；只动内部 ul，不滚整页。
-             手动滚过之后，下一次 tick 若只是数据变化，保留原滚动位置，不再强行拉回当前行。 */
-          if (queueScrollPending) {
-            queueScrollPending = false;
-            const curRow = ul.querySelector('.np-queue-current');
-            if (curRow) {
-              const rowRect = curRow.getBoundingClientRect();
-              const boxRect = ul.getBoundingClientRect();
-              const pad = 2;
-              if (rowRect.top < boxRect.top + pad) {
-                ul.scrollTop += rowRect.top - boxRect.top - pad;
-              } else if (rowRect.bottom > boxRect.bottom - pad) {
-                ul.scrollTop += rowRect.bottom - boxRect.bottom + pad;
-              }
+            const ttl = String(it.title || '');
+            const row = el('div', 'npr-qrow');
+            if (i === idx) row.classList.add('on');
+            /* 封面照记忆页那条：40px 圆角小图；后端没给地址就退回首字色块。
+               **外链图片在宿主 webview 里加载不出来**（记忆页那套是后端转 dataURL 才显示），
+               所以这里拿到 url 后统一走 `cover` 方法换一次 dataURL 再塞进 img。 */
+            const cv = el('span', 'npr-qcv', ttl.slice(0, 1) || '?');
+            const PAL = ['#e8f1fb', '#fdeeea', '#eaf6ef', '#f3eefb', '#fdf6e3', '#eef0f3'];
+            cv.style.background = PAL[(ttl.charCodeAt(0) || 0) % PAL.length];
+            cv.style.color = '#5b6470';
+            if (it.cover) {
+              const img = doc.createElement('img');
+              img.alt = '';
+              img.loading = 'lazy';
+              img.addEventListener('error', () => {
+                if (!covMem.has(String(it.cover))) img.remove();
+              });
+              cv.append(img);
+              covFill(String(it.cover), img);
             }
-          } else if (queueScrollTop > 0) {
-            ul.scrollTop = Math.min(queueScrollTop, Math.max(0, ul.scrollHeight - ul.clientHeight));
+            const box = el('span', 'npr-qt');
+            const line1 = el('span', 'npr-qn');
+            line1.append(el('span', 'npr-qnm', ttl));
+            const tag = tagOf(it.source);
+            if (tag) line1.append(el('span', `npr-qtag ${tag[0]}`, tag[1]));
+            const del = el('button', 'npr-qdel', '×');
+            del.type = 'button';
+            del.title = zh ? `从队列移除第 ${i + 1} 首` : `Remove #${i + 1}`;
+            del.addEventListener('click', (ev) => { ev.stopPropagation(); void ctlSend('remove', { index: i }); });
+            box.append(line1, el('span', 'npr-qar', it.artist || ''));
+            row.append(cv, box, del);
+            row.title = zh ? `切到第 ${i + 1} 首` : `Play #${i + 1}`;
+            row.addEventListener('click', () => {
+              row.classList.add('tap');
+              setTimeout(() => row.classList.remove('tap'), 320);
+              void ctlSend('jump', { index: i });
+            });
+            qpListEl.append(row);
+          });
+          if (keepTop) qpListEl.scrollTop = Math.min(keepTop, Math.max(0, qpListEl.scrollHeight - qpListEl.clientHeight));
+          /* 正放的那首要能一眼看到：只滚列表内部，不动整页 */
+          const curRow = qpListEl.querySelector('.npr-qrow.on');
+          if (curRow && !keepTop) {
+            const rr = curRow.getBoundingClientRect();
+            const br = qpListEl.getBoundingClientRect();
+            if (rr.top < br.top || rr.bottom > br.bottom) qpListEl.scrollTop += rr.top - br.top - 4;
           }
-          queueScrollTop = ul.scrollTop;
         };
 
         const fmtClock = (sec) => {
@@ -1985,7 +3641,7 @@ export default {
           btnToggle.classList.add('np-ctl-busy');
           try {
             const r = await ctx.invoke('ctl', [{ action, ...(extra || {}) }]);
-            if (r && r.ctl) ctlPaint(r.ctl, lastActual);
+            if (r && r.ctl) ctlPaint(r.ctl);
             if (r && r.ok === false && r.error) toast(String(r.error), 'bad');
             // 动作成功后再拉一次整页快照，标题跟着换（不等 3 秒那一轮）
             if (r && r.ok) setTimeout(() => void tick(), 220);
@@ -1998,13 +3654,31 @@ export default {
         };
         btnPrev.addEventListener('click', () => { if (!btnPrev.disabled) void ctlSend('prev'); });
         btnNext.addEventListener('click', () => { if (!btnNext.disabled) void ctlSend('next'); });
+        /* 播放列表按钮：点一下开/关右下角那张队列弹窗 */
+        const closeQueuePop = () => {
+          if (!queueOpen) return;
+          queueOpen = false;
+          if (lastCtl) ctlPaint(lastCtl);
+          else queueBox.hidden = true;
+        };
         btnList.addEventListener('click', () => {
           if (btnList.disabled) return;
-          const opening = !queueOpen;
-          queueOpen = opening;
-          if (opening) queueScrollPending = true;
-          if (lastCtl) ctlPaint(lastCtl, lastActual);
+          queueOpen = !queueOpen;
+          if (lastCtl) ctlPaint(lastCtl);
+          else queueBox.hidden = !queueOpen;
         });
+        qpCloseEl.addEventListener('click', closeQueuePop);
+        /* 4.0.0（用户口径）：鼠标不在列表上、点面板别处 → 自动收起（和记忆页那张抽屉一致）。
+           用捕获阶段，免得先被行点击之类的 stopPropagation 吃掉。 */
+        const onQueueOutside = (ev) => {
+          if (!queueOpen) return;
+          if (!app.isConnected) { doc.removeEventListener('pointerdown', onQueueOutside, true); return; }
+          const tgt = ev.target;
+          if (!tgt || typeof queueBox.contains !== 'function') return;
+          if (queueBox.contains(tgt) || btnList.contains(tgt)) return;
+          closeQueuePop();
+        };
+        doc.addEventListener('pointerdown', onQueueOutside, true);
         btnMode.addEventListener('click', () => {
           if (btnMode.disabled) return;
           void ctlSend('mode', { mode: MODE_NEXT[ctlMode] || 'loop' });
@@ -2088,6 +3762,57 @@ export default {
           }
         });
 
+        /* ---------------- 头部封面（4.0.0，用户口径） ----------------
+           跟「陪听记忆」播放条同一套：后端快照给 cover（covers.json 里的地址）和 coverLocal
+           （这张图本地磁盘上有没有）。本地有就直接读盘，几十毫秒；没有才联网补一次。
+           一首只取一次（npCovKey），同一首 3 秒一轮刷新不会重复请求。 */
+        const npCovCache = new Map();   // '歌名|歌手' -> dataUrl
+        let npCovKey = '';
+        const npPaintCov = (dataUrl) => {
+          if (!cov || !dataUrl) return;
+          let img = cov.querySelector ? cov.querySelector('img.np-cvi') : null;
+          if (!img) {
+            img = doc.createElement('img');
+            img.className = 'np-cvi';
+            img.alt = '';
+            img.addEventListener('load', () => img.classList.add('on'), { once: true });
+            cov.append(img);
+          }
+          if (img.getAttribute('src') === dataUrl) { img.classList.add('on'); return; }
+          img.src = dataUrl;
+        };
+        const npCovClear = () => {
+          npCovKey = '';
+          if (!cov) return;
+          const img = cov.querySelector ? cov.querySelector('img.np-cvi') : null;
+          if (img) img.remove();
+          cov.textContent = '';
+        };
+        const npCovOf = async (t0, a0, url, local, srcNow0) => {
+          const key = `${t0}|${a0 || ''}`;
+          if (npCovKey === key) return;
+          npCovKey = key;
+          cov.textContent = String(t0 || '?').slice(0, 1);
+          if (npCovCache.has(key)) { npPaintCov(npCovCache.get(key)); return; }
+          try {
+            if (url) {
+              /* priority：此刻页这一张插队，不排在陪听记忆那屏批量补图后面 */
+              const r = await ctx.invoke(local ? 'coverLocal' : 'cover', [{ urls: [url], priority: true }]);
+              const d = (r && r.map && r.map[url]) || '';
+              if (d) { npCovCache.set(key, d); if (npCovKey === key) npPaintCov(d); }
+              return;
+            }
+            /* 4.0.0：带上这首自己的音源 —— 后端只去那一家找图，不跨家兜底 */
+            const srcNow1 = String(srcNow0 || '').toLowerCase();
+            const it0 = { title: t0, artist: a0 || '' };
+            if (srcNow1 === 'netease' || srcNow1 === 'kugou' || srcNow1 === 'qq') it0.source = srcNow1;
+            const r = await ctx.invoke('cover', [{ urls: [], items: [it0], priority: true }]);
+            const bk = (r && r.byKey) || {};
+            const d = bk[key] || Object.values(bk)[0] || '';
+            if (d) { npCovCache.set(key, d); if (npCovKey === key) npPaintCov(d); }
+          } catch { /* 拿不到就留首字 */ }
+        };
+
         const draw = (s) => {
           /* 头部 */
           const st = s || {};
@@ -2117,11 +3842,19 @@ export default {
             const clientOk = st.clientGate === true ? (st.clientOpen || st.clientRunning) : true;
             title.textContent = clientOk ? t.notPlaying : t.playerOff;
             sub.textContent = '';
+            npCovClear();
+          }
+          /* 封面（用户口径：此刻页优先级最高，歌一出现就取）——
+             只要快照里有歌名就画，**不看 playing**：酷狗/MPV 有时歌名拿到了、
+             在播状态还没跟上，按 playing 判会把图吞掉（本轮就是这个毛病）。 */
+          if (String(st.title || '').trim()) {
+            void npCovOf(st.title, st.artist || '', st.cover || '', st.coverLocal === true, st.trackSource || st.playerSource || '');
+          } else {
+            npCovClear();
           }
           // 网易云不给播放进度，条已经去掉（见 RUN-REQUIREMENTS 第九节）
           /* 0.1.37：头部控制条 —— 谁在控这首、能不能暂停/切歌/调音量/拖进度 */
-          lastActual = Array.isArray(st.playerActual) ? st.playerActual : [];
-          ctlPaint(st.playerCtl, st.playerActual);
+          ctlPaint(st.playerCtl);
 
           /* 她听这首歌时 —— 生成要几秒，先是「她在听…」，下一轮刷新就有话说了 */
           hearCard.innerHTML = '';
@@ -2570,7 +4303,7 @@ export default {
 
         void tick();
         /* 3 秒一轮：播放器那边本来就按秒推，再快也没用。 */
-        ctx.interval(() => void tick(), 3000);
+        ctx.interval(() => void tick(), 2000);
         /* 0.2.58：进度条本地插值 —— 每 500ms 只把上次快照的进度按本地时间往前推一格，
            不发起任何调用。暂停/拖拽/没进度能力时不动，等下一条快照把它校正回来。 */
         ctx.interval(() => {
@@ -3839,6 +5572,8 @@ export default {
               listNote: '这只是 MPV 后台的队列，不影响客户端播放。永久保留：点新歌只往队尾加；固定上限：超过这个数就删最早的；每次清空：每次从新点的第一首开始。',
               listLimit: '上限',
               listUnit: '首',
+              keepAliveTitle: 'MPV 不随宿主退出（常驻）',
+              keepAliveNote: '勾上：第一次点歌拉起 MPV 后就一直留着，关掉豆包/重启宿主都不会打断播放，下次直接接着用。去掉：宿主一停就把 MPV 一起收掉。MPV 与宿主目录早已脱钩，常驻也不会锁升级要用的文件。',
               tierTitle: '音质（MPV·网易云 / MPV·酷狗 / MPV·QQ音乐）',
               tierNote: '选中即保存，下一次取链就按这一档；拿不到就自动降一档。客户端那条不处理音质。',
               loading: '正在读配置…',
@@ -3877,6 +5612,8 @@ export default {
               listNote: 'Only the headless MPV queue. Keep forever appends new songs; fixed limit removes the oldest when over; clear each time starts a fresh queue.',
               listLimit: 'Limit',
               listUnit: 'songs',
+              keepAliveTitle: 'Keep MPV running after the host quits',
+              keepAliveNote: 'Checked: once MPV is started it stays alive — quitting Doubao or restarting the host will not interrupt playback, and the next launch just reattaches. Unchecked: MPV is shut down together with the host. MPV is already detached from the host folder, so keeping it alive will not block upgrades.',
               tierTitle: 'Quality (MPV · NetEase / Kugou / QQ)',
               tierNote: 'Saved as soon as you pick; the next link uses this tier, falling back one step if unavailable.',
               loading: 'Reading config…',
@@ -3952,6 +5689,18 @@ export default {
           listLabel.hidden = true;
           listRow.hidden = true;
           listNote.hidden = true;
+          /* 3.0.20（用户口径）：MPV 常驻开关 —— 勾上不随宿主退出，去掉就随宿主收掉。 */
+          const keepLabel = el('div', 'np-kg-label', p.keepAliveTitle);
+          const keepRow = el('div', 'np-list-row');
+          const keepBox = ui.checkbox(zh ? '不随宿主退出' : 'Keep running', {
+            checked: true,
+            onChange: (v) => void saveKeepAlive(v),
+          });
+          keepRow.append(keepBox.el);
+          const keepNote = el('p', 'np-muted np-kg-note', p.keepAliveNote);
+          keepLabel.hidden = true;
+          keepRow.hidden = true;
+          keepNote.hidden = true;
           /* #38：音质下拉只对 MPV·酷狗 露出来 —— 其他后端整行不显示（不是灰掉） */
           const tierLabel = el('div', 'np-kg-label', p.tierTitle);
           const tierHost = el('div', 'np-pl-sel');
@@ -3969,7 +5718,7 @@ export default {
           chartPanel.hidden = true;
           const plNote = el('p', 'np-model-status');
           chartWrap.append(chartBtn);
-          c.body.append(selLabel, selHost, descLine, mpvTitle, mpvRow, barWrap, mpvNote, dlLabel, dlRow, dlNote, listLabel, listRow, listNote, tierLabel, tierHost, tierNote, chartLabel, chartWrap, chartPanel, chartNote, plNote);
+          c.body.append(selLabel, selHost, descLine, mpvTitle, mpvRow, barWrap, mpvNote, dlLabel, dlRow, dlNote, listLabel, listRow, listNote, keepLabel, keepRow, keepNote, tierLabel, tierHost, tierNote, chartLabel, chartWrap, chartPanel, chartNote, plNote);
 
           let pData = null;
           let chartGroups = [];
@@ -4086,6 +5835,22 @@ export default {
             }
           }
 
+          async function saveKeepAlive(on) {
+            if (plBusy) return;
+            plBusy = true;
+            setNote(p.saving);
+            try {
+              pData = toPlayer(await call('playerSet', { keepAlive: on === true }));
+              paintPlayer();
+              setNote(p.saved);
+            } catch (e) {
+              setNote(e instanceof Error ? e.message : String(e), true);
+              if (pData) keepBox.setChecked(pData.keepAlive !== false);
+            } finally {
+              plBusy = false;
+            }
+          }
+
           async function saveListLimit() {
             const n = Math.round(Number(listLimitInput.value));
             const list = (pData && pData.list) || {};
@@ -4151,7 +5916,11 @@ export default {
             listLabel.hidden = !show;
             listRow.hidden = !show;
             listNote.hidden = !show;
+            keepLabel.hidden = !show;
+            keepRow.hidden = !show;
+            keepNote.hidden = !show;
             if (!show) return;
+            keepBox.setChecked(pData.keepAlive !== false);
             const modes = Array.isArray(list.modes) && list.modes.length ? list.modes : [{ id: 'clear', label: '每次清空', labelEn: 'Clear each time' }];
             if (!listSel) {
               listSel = ui.select({
@@ -4373,6 +6142,8 @@ export default {
             tier: r.tier || '320',
             tiers: r.tiers || [],
             list: r.list || { mode: 'clear', limit: 20, modes: [], min: 1, max: 500 },
+            /* 3.0.20：MPV 常驻开关；后端没给就按默认「常驻」。 */
+            keepAlive: r.keepAlive !== false,
             /* 3.0.9：下载目录漏在这儿了 —— 后端 playerSnapshot 明明返回了 dl，
                这里没透传，前端拿到 undefined，输入框就空、说明行变成「默认 。…」 */
             dl: r.dl || {},
@@ -5725,5 +7496,6 @@ export default {
     },
   },
 };
+
 
 

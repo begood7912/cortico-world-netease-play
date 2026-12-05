@@ -22,7 +22,7 @@ import { currentTrack } from './track.js';
    改成三家的评论总条数，见 ./comment.js 的 peekCommentTotal。 */
 import { readListens, idleSecs, lastTrack } from './listening.js';
 // 0.2.60（A）：点歌取到的时长落盘，排名页切页/重启后那一格还在
-import { rememberTrackDur, fillDurByClient } from './trackdur.js';
+import { rememberTrackDur, fillDurByClient, trackDurOf } from './trackdur.js';
 import { readWants, wantCount, clearWants, addWant } from './wants.js';
 import { peekTake, peekFail, generateTake, peekFailError } from './take.js';
 import { hearCardOn, likedRowOn, takeBodyOn } from './cards.js';
@@ -43,7 +43,9 @@ import { neteaseSnapshot, neteaseFetch, neteaseProbe, neteaseClear, neteaseSetTi
 import { searchAll, searchOne, historyOf, pushHistory, clearHistory } from './searchpanel.js';
 /* 3.0.5：此刻页进度条后面那个「下载」—— 直链下载 + ID3/FLAC 标签（把云主机 np_dl.mjs 搬进 src）。
    3.0.6：加「下载目录」设置与系统选目录对话框。 */
-import { dlStart, dlStatus, dlOpen } from './download.js';
+import { dlStart, dlStatus, dlOpen, dlDirOf } from './download.js';
+/* 4.0.0 收尾第二步：封面落本地（下载目录/封面），按 URL 哈希去重，再转 data URL 给面板 */
+import { coverBatch, coverDataUrl, coverLookupTracks, coversDirOf, rememberCover, cachedCover, coverOnDisk, localCovers } from './covers.js';
 import { settingsSnapshot, settingsSet, settingsSetMany, aboutInfo, weatherSnapshot } from './settingspanel.js';
 // 0.1.36：播放器卡 —— 歌从哪来（网易云 / 酷狗）× 谁来放（客户端 / MPV）
 import { playerSnapshot, playerSet, playerSetCharts, playerNeeds } from './playerpanel.js';
@@ -71,7 +73,7 @@ import { applyPick } from './recoPick.js';
 // 0.17.4：排名页每行都要带歌曲 id（账本本来就按 id 记，流水补 id）
 import { remember, resolveMany, cachedId } from './songid.js';
 /* 0.2.71：此刻页要认得出「MPV 里正在放的其实是 QQ 的歌」—— 来源判到实际曲目，不只看设置。 */
-import { current as mpvCurrent } from './mpvio.js';
+import { current as mpvCurrent, playUrl as mpvPlayUrl } from './mpvio.js';
 
 
 /**
@@ -79,6 +81,75 @@ import { current as mpvCurrent } from './mpvio.js';
  * 用全量 rankSnapshot（临时把歌曲上限拉高），再按歌手精确过滤；
  * 不能只过滤快照里的前 100 首，否则小众歌手会被截断，数字看着就不对。
  */
+/**
+ * 4.0.0（用户口径）：「本地和下载」那一条 —— 直接扫下载目录（默认 D:\陪听MP3）。
+ * 文件名约定 `歌手 - 歌名.mp3`（下载器就是这么写的），解析不出就整串当歌名。
+ * 只读目录，不动文件；同一文件夹里可能有多份同名副本（`(2)` 后缀），原样列出来。
+ */
+async function rankLocalFiles(cfg = {}) {
+  const dir = dlDirOf(cfg);
+  const fs = await import('node:fs/promises');
+  const { join } = await import('node:path');
+  let names = [];
+  try {
+    names = await fs.readdir(dir);
+  } catch (e) {
+    return { ok: false, dir, error: String((e && e.message) || e), list: [] };
+  }
+  const list = [];
+  for (const name of names) {
+    if (!/\.(mp3|flac|m4a|wav|ogg|ape)$/i.test(name)) continue;
+    let st = null;
+    try { st = await fs.stat(join(dir, name)); } catch { st = null; }
+    const base = name.replace(/\.[^.]+$/, '');
+    const cut = base.indexOf(' - ');
+    const title = cut > 0 ? base.slice(cut + 3).trim() : base.trim();
+    const artist = cut > 0 ? base.slice(0, cut).trim() : '';
+    /* 用户口径：列表上要看「歌曲时间」而不是文件大小 ——
+       本地文件自己不带时长，就从曲库已有的时长表里按「歌名 + 歌手」借一条。 */
+    const sec = trackDurOf('netease', title, artist)
+      || trackDurOf('kugou', title, artist)
+      || trackDurOf('qq', title, artist);
+    list.push({
+      title,
+      artist,
+      ext: String(name.split('.').pop() || '').toUpperCase(),
+      sec,
+      mb: st ? Math.round((st.size / 1048576) * 10) / 10 : 0,
+      at: st ? st.mtimeMs : 0,
+      file: name,
+    });
+  }
+  list.sort((a, b) => b.at - a.at);
+  return { ok: true, dir, count: list.length, list };
+}
+
+/**
+ * 4.0.0（用户口径）：本地那几首要能点着放。
+ * 只有 MPV 吃得了本地文件路径；客户端档（网易云/酷狗/QQ）不吃，所以这里直说，
+ * 绝不偷偷再起一个 MPV —— 两个播放器一起响比放不出来更糟。
+ */
+async function rankPlayLocal(cfg = {}, a = {}) {
+  const file = String((a && a.file) || '').trim();
+  if (!file) return { ok: false, error: '没给文件' };
+  const { join, isAbsolute } = await import('node:path');
+  const fs = await import('node:fs');
+  const full = isAbsolute(file) ? file : join(dlDirOf(cfg), file);
+  if (!fs.existsSync(full)) return { ok: false, error: `文件不在了：${full}` };
+  const needs = playerNeeds(cfg || {});
+  if (needs.backend !== 'mpv') {
+    return { ok: false, error: '本地文件只能走 MPV：先在「模型」页把播放器切到 MPV' };
+  }
+  const r = await mpvPlayUrl(full, {
+    title: String((a && a.title) || ''),
+    artist: String((a && a.artist) || ''),
+    source: 'local',
+    /* 用户口径：选本地歌曲不能把播放列表洗掉 —— keep 是「追加到队尾再播」。 */
+    listMode: 'keep',
+  });
+  return r && r.ok !== false ? { ...r, ok: true, file: full } : { ...r, ok: false };
+}
+
 async function rankArtistTracks(artistName) {
   const raw = String(artistName || '').trim();
   if (!raw) return { ok: false, error: '没给歌手', artist: '', count: 0, tracks: [] };
@@ -230,6 +301,9 @@ async function rankSnapshot(limits = { rankTracks: 100, rankArtists: 30 }, cfg =
     const id = cut > 0 ? String(key).slice(cut + 1) : String(key);
     // 账本的键就是歌曲 id —— 顺手记进 id 缓存，以后这首歌被听到时不用再查接口
     remember(String(v.name || '').trim(), String(v.artist || '').trim(), id);
+    /* 封面地址 + 「本地磁盘上已经有了」的判断：前端把这两种分开排队，
+       本地有的立即读出来画上（用户口径：不等那屏慢慢补）。 */
+    const cvUrl = cachedCover(String(v.name || '').trim(), String(v.artist || '').trim());
     return {
       songId: id,
       client,
@@ -238,6 +312,9 @@ async function rankSnapshot(limits = { rankTracks: 100, rankArtists: 30 }, cfg =
       artists: artistParts(v.artist),
       count: Number(v.count) || 0,
       lastAt: toIso(v.last),
+      /* 封面：点过歌的才有记录（data/covers.json），没有就空，前端显示首字 */
+      cover: cvUrl,
+      coverLocal: cvUrl ? coverOnDisk(cfg || {}, cvUrl) : false,
     };
   }).filter((x) => x.title);
 
@@ -369,6 +446,12 @@ async function rankSnapshot(limits = { rankTracks: 100, rankArtists: 30 }, cfg =
 
   const artists = aggArtists(byCount);
   const artistsByListen = aggArtists(byListen).filter((a) => a.listens > 0);
+
+  /* 封面：点过歌的曲目在 data/covers.json 里有记录，按 歌名|歌手 补到每一行，
+     「点击 / 最近播放 / 按音源」列表就有图了；没记录过的仍是首字色块。 */
+  for (const s of [...tracks, ...tracksByListen]) {
+    if (!s.cover) s.cover = cachedCover(s.title, s.artist);
+  }
 
   return {
     status: led.ok ? 'ok' : 'unavailable',
@@ -790,6 +873,11 @@ async function nowSnapshot(cfg, ctx, fresh = true) {
     } catch { wxNext = null; }
   }
 
+  /* 4.0.0（用户口径）：「此刻」页头部也要跟陪听记忆一样显示封面。
+     地址来自 data/covers.json（点过的、补过的都有）；磁盘上已有的顺手标出来，
+     前端就能直接读盘画上，不用等联网。 */
+  const coverNow = title ? cachedCover(title, artist) : '';
+
   return {
     ok: now.ok !== false,
     playing,
@@ -798,6 +886,11 @@ async function nowSnapshot(cfg, ctx, fresh = true) {
     herName: String((ctx && ctx.botName) || '').trim(),
     title,
     artist,
+    /* 4.0.0（用户口径）：此刻页头部也要跟陪听记忆一样显示封面。 */
+    cover: coverNow,
+    coverLocal: coverNow ? coverOnDisk(cfg || {}, coverNow) : false,
+    /* 4.0.0（用户口径 2026-12-05）：这首**实际**是哪家的 —— 前端补图时就近这一家找，不跨家兜底。 */
+    trackSource: String((playerCtl && playerCtl.trackSource) || ''),
     app: now.app || '',
     source: now.source || 'none',
     // 0.1.37：此刻页头部控制条（按钮能力 + 当前放的是什么 + 是哪个播放器在控）
@@ -1005,7 +1098,88 @@ async function nowSnapshot(cfg, ctx, fresh = true) {
  * 反查靠不住：推荐清单每 30 分钟重算、面板每 3 秒同步，清单里一刷新就对不上了。
  * 目标歌单仍由 `fromPanel` + `chainPlaylist` 那个勾一起决定，规则收在 `src\recoPick.js`。
  */
-const playTrack = async (c, a, fromPanel) => {
+
+/* 4.0.0（用户口径）：放歌出问题时给「文字 + 语音」，三家口径在这里统一。
+   为什么放后端：人可能不在面板那一页，文字看不到，但语音是全局的。
+   同一首歌同一种问题 30 秒内只念一次（连点几首不至于念个没完）。 */
+const SPOKEN_AT = new Map();
+const sayable = (s) => String(s || '')
+  .replace(/[《》「」『』（）()【】\[\]·•]/g, ' ')
+  .replace(/\s+/g, ' ')
+  .trim();
+
+function noticeOf(r, a) {
+  if (!r) return null;
+  const t0 = sayable(String((a && (a.title || a.name)) || r.title || '').trim());
+  const st = String(r.state || '');
+  /* 优先读 message —— 那是给人看的一句（酷狗/QQ 都会写「要单独购买 / VIP 到期」），
+     error 往往是「取不到直链」这种接口话，念出来没用。 */
+  const err = String(r.message || r.error || '').trim();
+  if (r.needLogin) {
+    return {
+      key: 'qq-login',
+      text: `QQ 音乐登录态过期了${t0 ? `，《${t0}》` : ''}只能放 60 秒试听 —— 到「模型 → QQ 音乐」点「打开登录窗」重新登录一次`,
+      spoken: 'QQ 音乐的登录状态过期了，现在只能放六十秒试听。你去重新登录一下就好。',
+    };
+  }
+  if (r.vipExpired || st === 'vipExpired' || st === 'need-vip') {
+    return {
+      key: 'vip',
+      text: err || `《${t0}》要会员才能完整播放，只能试听 60 秒`,
+      spoken: `${t0 || '这首歌'}要会员才能完整播放，现在只能试听。`,
+    };
+  }
+  if (r.ok === false) {
+    /* 链接取不到 / MPV 没放起来 / 后台通道出错：把原因念出来（太长的截一段） */
+    const short = sayable(err.replace(/^《[^》]*》/, ''));
+    return {
+      key: 'fail',
+      text: err || `《${t0}》没放起来`,
+      spoken: short ? `${t0 || '这首'}没放起来。${short.slice(0, 40)}` : `${t0 || '这首'}没放起来。`,
+    };
+  }
+  if (r.preview) {
+    return {
+      key: 'preview',
+      text: `《${t0}》只拿到试听片段`,
+      spoken: `${t0 || '这首'}只拿到试听片段。`,
+    };
+  }
+  return null;
+}
+
+const playTrack = async (c, a, fromPanel, opts = {}) => {  /* 4.0.0：点歌时把封面地址记进 data/covers.json（歌名|歌手 → URL），
+     之后播放条、队列、历史列表都能按这首歌找回图，不用再搜一次。
+     同时把图下到本地（下载目录/封面）——「先看本地有没有，没有就去网上取回来」。
+     coverMode：
+       'sync'  —— 用户主动点歌（陪听记忆页），等图回来一起返回，播放条当场出图；
+       'async' —— 推荐/接力/工具点歌，不拖慢播放，后台补图（补完下一次 tick 就有）。
+     拿不到图不影响播放。 */
+  const coverSync = opts && opts.coverMode === 'sync';
+  const coverLater = async () => {
+    const title = String((a && (a.title || a.name)) || '').trim();
+    if (!title) return '';
+    const artist = String((a && a.artist) || '').trim();
+    const given = String((a && a.cover) || '').trim();
+    if (given) {
+      rememberCover(title, artist, given);
+      return coverDataUrl(c, given);
+    }
+    const hit = cachedCover(title, artist);
+    if (hit) return coverDataUrl(c, hit);
+    /* 4.0.0（用户口径 2026-12-05）：哪家的歌就去哪家取图。
+       音源只认 forceBackend（mpv-xxx）或本身就是 netease/kugou/qq 的 source；
+       卡名 'reco' / 'wx' 不在其中，落到「没音源 → 网易云」的历史口径。 */
+    const srcRaw = String((a && (a.forceBackend || a.source)) || '').replace(/^mpv-/, '').toLowerCase();
+    const src = (srcRaw === 'netease' || srcRaw === 'kugou' || srcRaw === 'qq') ? srcRaw : '';
+    const m = await coverLookupTracks(c, [{ title, artist, source: src }], { limit: 1 });
+    return Object.values(m)[0] || '';
+  };
+  let coverOut = '';
+  /* sync 的等到**播放已经发出去之后**再取图（见下面 return 前那一段），不能卡在播放前面 */
+  if (!coverSync && a && (a.cover || a.title || a.name)) {
+    void coverLater().catch(() => {});
+  }
   try {
     // 0.16.65：起点只看「从哪一页点的」——用户 0.16.64 提的就这条：
     // 1 号窗口（此刻页 `now`，就是推荐那一页）点的歌 → 立刻立一轮 `her-offer`，
@@ -1031,7 +1205,11 @@ const playTrack = async (c, a, fromPanel) => {
   /* 0.17.44（用户口径）：**此刻页点的不算「用户点歌」** —— 那是接受她的推荐（和接力同性质），
      不进点歌次数、不进「我喜欢的音乐」；只有「点歌排名」页点击、或工具里用户明确点了歌名才记。 */
   /* 0.2.87：搜索页点歌只记播放 —— `noCount` 是那一页专用的内部开关，
-     这里按 search 记账（playSong 见到 by='search' 就不进点歌账本）。 */
+     这里按 search 记账（playSong 见到 by='search' 就不进点歌账本）。
+     4.0.0（用户口径 2026-12-05 改）：**搜索页手动点的歌现在两边都记**
+     （听歌流水 + 点歌账本），前端那一页不再带 `noCount`；这个开关只剩
+     AI「搜一下」替你挑的那两路在用（`pickSearchPlay` / `pickSearchPlayAll`），
+     程序挑的不算你点的。 */
   const by = (a && a.noCount === true) ? 'search'
     : (fromPanel === 'now' ? 'auto' : 'user');
   const r = await playSong(applyPick(c, fromPanel), a, by);
@@ -1059,6 +1237,38 @@ const playTrack = async (c, a, fromPanel) => {
       markClosed('play-failed');
     } catch { /* 收不掉也不影响这次返回 */ }
   }
+  /* 播放已经发出去，这里再取图（用户主动点歌时才会等这一步，最多 ~1.5 秒） */
+  if (coverSync && !coverOut && a && (a.cover || a.title || a.name)) {
+    try { coverOut = await coverLater(); } catch { /* 拿不到就首字 */ }
+  }
+  /* 4.0.0（用户口径）：放歌出错 / 只能试听 / 登录态失效时，**文字 + 语音**一起给。
+     三家的口径统一在这里判：
+       · needLogin（QQ 票据被拒）→ 让他去重新登录
+       · vipExpired / need-vip（酷狗、QQ 会员档落试听）→ 说清只能试听
+       · ok === false（链接取不到、MPV 没放起来、后台通道出问题）→ 把错误念出来
+     前端拿 notice 弹一条 toast；这里同时念一句（没配 TTS 就只留文字）。
+     同一首歌同一种问题 30 秒内只念一次，别连点几首就念个没完。 */
+  let notice = null;
+  try {
+    notice = noticeOf(r, a);
+    if (notice && notice.spoken) {
+      const nk = `${notice.key}|${String((a && (a.title || a.name)) || '').trim()}`;
+      const last = SPOKEN_AT.get(nk) || 0;
+      if (Date.now() - last > 30000) {
+        SPOKEN_AT.set(nk, Date.now());
+        if (SPOKEN_AT.size > 200) SPOKEN_AT.clear();
+        void (async () => {
+          try {
+            const m = await import('./speak.js');
+            await m.speak({ text: notice.spoken, url: c.ttsUrl, engine: c.ttsEngine, voice: c.ttsVoice });
+          } catch { /* 没配语音就只留文字 */ }
+        })();
+      }
+    }
+  } catch { notice = null; }
+  if (coverOut || notice) {
+    return { ...r, ...(coverOut ? { cover: coverOut } : {}), ...(notice ? { notice } : {}) };
+  }
   return r;
 };
 
@@ -1076,6 +1286,21 @@ export async function panelInvoke(cfg, panel, method, args, ctx, worldIn) {
     clearQuiet(`panel:${method}`);
     // 0.17.43（A8）：记一条面板动作（'panel' 不在拦截名单里，只记不改行为）
     markUserAction('panel', String(method || ''));
+  }
+
+  /* 封面取图**不分页**（4.0.0 用户口径：「此刻」页也要图，而且优先级最高）。
+     以前只写在 rank 分支里，此刻页调过来会落到「now 没有 cover 这个方法」——
+     图永远不显示（本轮就是这个）。priority=true 的那一路会插队，不等批量补图。 */
+  if (method === 'cover') {
+    const map = await coverBatch(c, (a && a.urls) || [], { priority: Boolean(a && a.priority) });
+    const items = Array.isArray(a && a.items) ? a.items : [];
+    const byKey = items.length ? await coverLookupTracks(c, items, { priority: Boolean(a && a.priority) }) : {};
+    return { ok: true, map, byKey, dir: coversDirOf(c) };
+  }
+  /* 本地已有的图专用通道：只读磁盘上已经在的文件，不联网、不降速、不写失败记录 */
+  if (method === 'coverLocal') {
+    const map = await localCovers(c, (a && a.urls) || []);
+    return { ok: true, map, dir: coversDirOf(c) };
   }
 
   /* 3.0.14（真凶）：下载这三个方法以前只写在 `panel === 'now'` 分支里。
@@ -1162,11 +1387,38 @@ export async function panelInvoke(cfg, panel, method, args, ctx, worldIn) {
       }, c);
     }
     // 榜单上点歌名就播那一首 —— 实现见 playTrack()，跟「此刻」页的推荐卡是同一套。
-    if (method === 'play') return playTrack(c, a, panel);
+    // 用户主动点，等封面一起回来（本地命中就秒回），播放条当场出图。
+    if (method === 'play') return playTrack(c, a, panel, { coverMode: 'sync' });
     // 点歌手名 → 这个歌手已经记录过的全部曲目与数量。
     if (method === 'artist') return rankArtistTracks(a.artist);
     // 展开框旁边「播放全部」：按当前列表顺序整批入队。
     if (method === 'artistPlayAll') return rankArtistPlayAll(c, a.artist);
+    /* 4.0.0（用户口径）：「陪听记忆」页搬成 QQ 那套布局后，多出三样东西——
+       本地和下载（扫下载目录）、底部播放条的控制、搜索切「全网」时借用搜索页的后端。 */
+    if (method === 'ctl') {
+      const r = await ctlDo(c, String(a.action || ''), a);
+      return { ...r, ctl: await ctlState(c) };
+    }
+    /* 顺手补封面：播放条、队列、历史列表都按 歌名|歌手 从 data/covers.json 回查，
+       点过一次的歌以后都有图；查不到就留空，前端显示首字。 */
+    if (method === 'ctlState') {
+      const st = await ctlState(c);
+      try {
+        if (st && st.title && !st.cover) st.cover = cachedCover(st.title, st.artist);
+        if (st && Array.isArray(st.queue)) {
+          for (const x of st.queue) if (x && !x.cover) x.cover = cachedCover(x.title, x.artist);
+        }
+      } catch { /* 补不上就用首字 */ }
+      return st;
+    }
+    if (method === 'local') return rankLocalFiles(c);
+    if (method === 'playLocal') return rankPlayLocal(c, a);
+    if (method === 'netQuery') {
+      if (a && a.src) return searchOne(c, { kw: a.kw, page: a.page, src: a.src });
+      return searchAll(c, { kw: a.kw, page: a.page });
+    }
+    /* 封面相关的 cover / coverLocal 已经提到所有 panel 分支之前统一处理
+       （此刻页也要图，写在 rank 里它调不到 —— 那就是「此刻页没图」的真凶）。 */
     return { error: `rank 没有 ${method} 这个方法` };
   }
 

@@ -18,6 +18,8 @@ const EXPECT = {
   chainClearHour: 6, chainCharts: '3778678,19723756',
   // 0.2.40：MPV 播放列表模式与上限
   mpvListMode: 'clear', mpvListLimit: 20,
+  // 3.0.20：MPV 是否常驻（不随宿主退出），默认开
+  mpvKeepAlive: true,
   // 0.1.37：酷狗那套榜单独两个键；播放器四选一另存一个 id；0.2.48 网易云音质单独一个键
   chainChartsKg: '8888,6666', playerBackend: 'netease-client', kugouTier: '320', neteaseTier: '320',
   // 0.2.69：QQ 音乐的榜与音质各占一个键
@@ -32,8 +34,8 @@ const EXPECT = {
   promptHearHead: '', promptHearTail: '', promptFeelHead: '', promptFeelTail: '', promptCommentHead: '', promptCommentTail: '',
 };
 check('默认值与旧表逐项一致', eq(DEFAULTS, EXPECT), JSON.stringify(Object.keys(EXPECT).filter((k) => DEFAULTS[k] !== EXPECT[k])));
-check('键数 64（…0.2.79 加 qqClientPath / 3.0.6 加 dlDir）', Object.keys(SETTING_SCHEMA).length === 64, String(Object.keys(SETTING_SCHEMA).length));
-check('白名单 22 布尔 + 7 数字 + 35 文本', BOOL_KEYS.length === 22 && INT_KEYS.length === 7 && STR_KEYS.length === 35, `${BOOL_KEYS.length}/${INT_KEYS.length}/${STR_KEYS.length}`);
+check('键数 65（…3.0.6 加 dlDir / 3.0.20 加 mpvKeepAlive）', Object.keys(SETTING_SCHEMA).length === 65, String(Object.keys(SETTING_SCHEMA).length));
+check('白名单 23 布尔 + 7 数字 + 35 文本', BOOL_KEYS.length === 23 && INT_KEYS.length === 7 && STR_KEYS.length === 35, `${BOOL_KEYS.length}/${INT_KEYS.length}/${STR_KEYS.length}`);
 check('六段提示词齐全', PROMPT_KEYS.length === 6);
 check('范围表 7 项', Object.keys(RANGES).length === 7, String(Object.keys(RANGES).join(',')));
 check('schema 自检通过', lintSchema(AFFECTS).length === 0, lintSchema(AFFECTS).join('; '));

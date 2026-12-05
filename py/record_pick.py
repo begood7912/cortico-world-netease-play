@@ -7,6 +7,10 @@ addplay.py 是在播放成功后自己记账的；快路径没走它，所以由
 
 用法: python record_pick.py '{"songId":"123","name":"永夜","artist":"谭维维"}'
 
+4.0.0（用户口径）：播放后补查发现「这条 ID 的歌名记错了」，走 mode=fix
+  —— 只改已有条目的 name/artist，**不加次数、不新建条目**；找不到键就写一行
+  external.log 退出。防的是「点歌那一刻按请求名记账，实际放的却是另一首」的污染。
+
 0.17.41（用户口径）：「必须是全数字才算成功，因为来源一定是数字」。
 所以这条链路只认歌曲 id：
   · 有 songId 且是数字 → 直接记；
@@ -29,7 +33,7 @@ except Exception as e:  # 账本模块坏了不该影响播放
     sys.exit(0)
 
 
-def _log_external(why, name, artist, sid):
+def _log_external(why, name, artist, sid, ok=False):
     """快路径是 detached + stdio:ignore 起的，stdout 没人看 —— 失败必须落盘。"""
     try:
         root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -39,7 +43,7 @@ def _log_external(why, name, artist, sid):
             "at": time.strftime("%Y-%m-%dT%H:%M:%S"),
             "endpoint": "proc",
             "action": "recordPick",
-            "ok": False,
+            "ok": bool(ok),
             "why": why,
             "name": name,
             "artist": artist,
@@ -51,6 +55,20 @@ def _log_external(why, name, artist, sid):
         pass
 
 
+def _find_key(songs, client, ids):
+    """账本里按候选 id 找已有的键：先按 client 精确配，再退到裸 id 任意 client。"""
+    if client:
+        for sid in ids:
+            k = "%s:%s" % (client, sid)
+            if k in songs:
+                return k
+    for sid in ids:
+        for k in songs:
+            if str(k).split(":")[-1] == sid:
+                return k
+    return ""
+
+
 def main():
     try:
         payload = json.loads(sys.argv[1] if len(sys.argv) > 1 else "{}")
@@ -60,14 +78,51 @@ def main():
     artist = (payload.get("artist") or "").strip()
     sid = str(payload.get("songId") or "").strip()
     client = str(payload.get("client") or "").strip()
+    mode = str(payload.get("mode") or "").strip() or "record"
     if not name:
+        sys.exit(0)
+
+    # 4.0.0：纠正模式 —— 只改名字/歌手，次数不动；键找不到就记现场走人，
+    # 绝不新建一条（新建就是又一次污染）。
+    if mode == "fix":
+        ids = [str(x).strip() for x in (payload.get("ids") or []) if str(x).strip()]
+        if sid and sid not in ids:
+            ids.insert(0, sid)
+        try:
+            led = pick_ledger._load()
+        except Exception:
+            led = {}
+        songs = led.get("songs") or {}
+        key = _find_key(songs, client, ids)
+        if not key:
+            _log_external("fix-no-key", name, artist, ",".join(ids))
+            sys.exit(0)
+        try:
+            rec = songs[key]
+            rec["name"] = name
+            if artist:
+                rec["artist"] = artist
+            pick_ledger._save(led)
+            try:
+                pick_ledger._write_board(led)
+            except Exception:
+                pass
+            _log_external("fix-applied", name, artist, key, ok=True)
+        except Exception as e:
+            _log_external("fix-fail", name, artist, key)
+            print("FIX_FAIL %r" % (e,))
         sys.exit(0)
 
     # #40（用户口径）：账本键改「client:sid」——两家 id 都是纯数字，不分家会撞号。
     # 0.1.39（测试8）：没有 client 的老链路按网易云算，键也统一带前缀（跟账本迁移对齐）。
     if not client and sid.isdigit():
         client = "netease-client"
-    key = "%s:%s" % (client, sid) if (client and sid.isdigit()) else ""
+    # 4.0.0（用户现场）：QQ 的 songmid（000mvdhJ0oXejQ）、酷狗的 hash 都不是纯数字，
+    # 以前一律 `sid.isdigit()` 才记账 —— 用户在 QQ / 酷狗听了二十遍《蜉蝣志》一条都没进账本。
+    # 键还是「client:sid」，只要有 sid 就记：唯一性本来就该由各家自己的 id 保证。
+    if not client and sid:
+        client = "netease-client" if sid.isdigit() else "unknown"
+    key = "%s:%s" % (client, sid) if (client and sid) else ""
     if not key:
         # 账本里找同名（+同歌手）的已有条目，复用它的 id，避免同一首歌被记成两条
         try:
@@ -129,3 +184,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+

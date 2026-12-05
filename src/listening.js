@@ -50,6 +50,7 @@ import {
   SAY_AFTER_SEC, LIKE_AFTER_SEC, COMMENT_AFTER_SEC, CONFIRM_MS,
   GATE_WIN_SEC, IDLE_MIN_SEC, IDLE_REPEAT_DEFAULT_SEC,
 } from './constants.js';
+import { stripPreviewTitle, isPreviewTitle } from './playspec.js';
 
 /** 单次间隔的上限：机器休眠回来时间戳会跳很远，不封顶会凭空多记几小时。 */
 const MAX_GAP = Math.max(SAMPLE_MS * 6, 60_000);
@@ -421,16 +422,20 @@ async function tick() {
       if (src === 'netease' || src === 'kugou' || src === 'qq') {
         if (needs.backend === 'mpv') {
           tr.source = src;
+          /* 4.0.0：MPV 报上来的标题可能是「xxx（试听 60 秒）」—— 这版只有 60 秒，
+             标题后缀和 60 秒时长都不能写进曲库（写进去以后补查/展示全跟着错）。 */
+          const prevTitle = isPreviewTitle(tr.title);
+          const libTitle = stripPreviewTitle(tr.title);
           if (tr.titleFromMpv && tr.artistFromMpv && tr.title && tr.artist) {
             const known = getTrack(src, { id: tr.id, hash: tr.hash, songmid: tr.songmid });
-            const sameTitle = known && String(known.title || '').trim() === String(tr.title).trim();
+            const sameTitle = known && String(known.title || '').trim() === String(libTitle).trim();
             const sameArtist = known && String(known.artist || '').trim() === String(tr.artist).trim();
             if (!known || !sameTitle || !sameArtist) {
               putTrack({
                 source: src, id: tr.id, hash: tr.hash,
                 songmid: tr.songmid, mediaMid: tr.mediaMid,
-                title: tr.title, artist: tr.artist,
-                durationMs: Number(tr.dur) > 0 ? Number(tr.dur) * 1000 : 0,
+                title: libTitle, artist: tr.artist,
+                durationMs: (!prevTitle && Number(tr.dur) > 0) ? Number(tr.dur) * 1000 : (known ? Number(known.durationMs) || 0 : 0),
               });
             }
           } else if (src === 'qq' && tr.title && tr.songmid) {
@@ -439,8 +444,8 @@ async function tick() {
             putTrack({
               source: 'qq', id: tr.id, hash: '',
               songmid: tr.songmid, mediaMid: tr.mediaMid,
-              title: tr.title, artist: tr.artist,
-              durationMs: Number(tr.dur) > 0 ? Number(tr.dur) * 1000 : 0,
+              title: libTitle, artist: tr.artist,
+              durationMs: (!prevTitle && Number(tr.dur) > 0) ? Number(tr.dur) * 1000 : 0,
             });
           }
         } else {

@@ -16,6 +16,8 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { cachePath } from './store.js';
 import { embedTexts, cosine } from './embed.js';
+/* 3.0.15：语料向量改成持久库（只算新歌），天气句这种查询向量仍然只算不存。 */
+import { embedSongs } from './vecstore.js';
 import { weatherNow, peekWeather, wxProbe, fetchWeather } from './qweather.js';
 import { chatAny } from './ollama.js';
 import { sameKey } from './chain.js';
@@ -558,7 +560,9 @@ async function buildRound(cfg) {
   if (!songs.length) return { error: 'no-pool', message: '' };
   const model = String((cfg && cfg.embedModel) || '').trim();
   if (!model) return { error: 'no-embed', message: '' };
-  const vecs = await embedTexts(cfg, songs.map((s) => `${s.name} ${s.artist}`.trim()));
+  /* 3.0.15（用户口径）：歌名+歌手是不变的文本，向量进永久库，只算库里没有的新歌。
+     天气那 5 句是查询向量，永远不入库，仍在 computePick 里现算。 */
+  const vecs = await embedSongs(cfg, songs);
   return {
     seq: (roundSeq += 1),
     at: Date.now(),
