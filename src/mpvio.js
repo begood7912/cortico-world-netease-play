@@ -297,19 +297,41 @@ const sourceFromUrl = (u) => {
    在窗口模式下已经没有意义，保留函数只给老路径兜底，status 不再调用它。 */
 function applyPlaylist(playlist) {
   if (!Array.isArray(playlist) || !playlist.length) return;
+  /* 2026-12-05：宿主刚起来时 state.queue 还是空的（只有盘上那一份），
+     那时按 URL 反查一律 -1，窗口一项都认不出来，当前项永远是「没有」，
+     轮子就每 1.5 秒补投一次。这里先把盘上队列读进来再对齐。 */
+  if (!state.queue.length) {
+    state.queue = readList();
+    if (state.index < 0 && state.queue.length) {
+      const want = readListIndex();
+      state.index = Math.max(0, Math.min(state.queue.length - 1, want >= 0 ? want : 0));
+    }
+  }
   const win = [];
+  /* 2026-12-05（用户报障：酷狗模式下每首都要点几次才播）：
+     同一首在队列里本来就会有多份副本（以前每点一次就 append 一份），按 URL 反查时
+     若都认成"第一个匹配的下标"，nextQ() 要的那一份就永远不在窗口里 ——
+     wheelTick 每 1.5 秒判定"没有下一首"，再 append 一次同一首，实测连打 44 次，
+     当前播放被反复顶掉，看着就是点了不播。这里用 used 让每个副本各认各的。 */
+  const used = new Set();
   for (const e of playlist) {
     if (!e) continue;
     const eid = Number(e.id) || 0;
     const url = String(e.filename || '');
     const known = state.win.find((w) => w.eid && w.eid === eid);
-    const q = known ? known.q : findQByUrl(url);
+    let q = known && !used.has(known.q) ? known.q : -1;
+    if (q < 0) q = findQByUrl(url, used, e.title);
     if (q < 0) continue;
+    used.add(q);
     win.push({ q, eid, url });
   }
   if (win.length) state.win = win;
-  const cur = playlist.findIndex((e) => e && e.current === true);
-  if (cur >= 0 && win[cur]) state.index = win[cur].q;
+  /* 认「当前」这一项按 eid 找，别用下标对 —— 上面 continue 过的条目会让两边下标错位。 */
+  const curE = playlist.find((e) => e && e.current === true);
+  if (curE) {
+    const at = win.find((w) => w.eid === (Number(curE.id) || 0));
+    if (at) state.index = at.q;
+  }
 }
 
 let queueSig = '';
@@ -786,6 +808,43 @@ export async function playUrl(url, meta = {}) {
     /* 3.0.20：记下这条链是什么时候取的，投递前据此判新旧。 */
     urlAt: Date.now(),
   });
+  /* 2026-12-05（用户报障）：同一首不再重复入队。以前每点一次就 append 一份，
+     队列里攒出「蜉蝣志 ×24、晴天 ×11」，窗口映射跟着乱，表现为点了不播。
+     队列里已经有同一地址就直接切到那一条；正在放的就是它，从头重放。 */
+  if (mode !== 'clear') {
+    if (!state.queue.length) state.queue = readList();
+    /* 和窗口对齐用同一套认法（URL → hash → id → 同名唯一），
+       直链签名换了、甚至换了音源，也认得出是同一首。 */
+    const dupQ = findQByUrl(url, null, item.title);
+    if (dupQ >= 0) {
+      /* 同一首、但直链/来源换了（换音源、签名过期）：就地更新这一条，
+         不能因为 URL 变了就再攒一份副本 —— 那正是队列涨到 111 首的来源。 */
+      const prev = state.queue[dupQ] || {};
+      const merged = { ...prev };
+      for (const k of ['url', 'urlAt', 'id', 'hash', 'mixSongId', 'songmid', 'mediaMid',
+        'source', 'cover', 'title', 'artist', 'albumId', 'highHash', 'sqHash']) {
+        const v = item[k];
+        if (v !== undefined && v !== null && String(v) !== '') merged[k] = v;
+      }
+      state.queue[dupQ] = merged;
+      state.win = state.win.map((w) => (w.q === dupQ ? { ...w, url } : w));
+      saveList();
+      /* 正在放的就是这一首：等同「再点一遍」——从头重放，不去动队列。 */
+      if (dupQ === state.index && state.win.some((w) => w.q === dupQ)) {
+        await ipc(['set_property', 'pause', false], 2000);
+        try { await ipc(['seek', 0, 'absolute'], 2000); } catch { /* 认不出就算了，接着往下走 */ }
+        if (meta.volume) await ipc(['set_property', 'volume', Number(meta.volume)]);
+        state.startedAt = Date.now();
+        return { ok: true, index: dupQ, reused: true, restart: true };
+      }
+      const jr = await jumpToIndexNew(dupQ);
+      if (jr && jr.ok) {
+        if (meta.volume) await ipc(['set_property', 'volume', Number(meta.volume)]);
+        state.startedAt = Date.now();
+        return { ok: true, index: Number(jr.index), reused: true };
+      }
+    }
+  }
   let r;
   if (mode === 'clear') {
     r = await ipc(['loadfile', String(url), 'replace'], 5000);
@@ -1302,11 +1361,47 @@ async function urlFor(q) {
 
 /* ---------------- 窗口 ---------------- */
 
-function findQByUrl(url) {
+function findQByUrl(url, skip = null, title = '') {
   const u = urlKey(url);
   if (!u) return -1;
+  /* 2026-12-05（用户报障：酷狗模式下每首都要点几次才播）：
+     酷狗/QQ 直链带时效签名（`/202612051411/<sig>/v3/<32 位 hash>/…`），
+     过一段时间签名换了，完整 URL 就比不上了 —— 队列里明明有这一首，
+     却认不出来，当前项和下一首都跟着错位。先按完整 URL，再按 32 位 hash，
+     最后按 id 认。 */
+  const h = hashFromUrl(u);
+  const i0 = idFromUrl(u);
+  let byHash = -1;
+  let byId = -1;
   for (let i = 0; i < state.queue.length; i += 1) {
-    if (urlKey(state.queue[i].url) === u) return i;
+    if (skip && skip.has(i)) continue;
+    const it = state.queue[i] || {};
+    if (urlKey(it.url) === u) return i;
+    if (byHash < 0 && h) {
+      const ih = String(it.hash || '').toUpperCase();
+      if (ih ? ih === h : hashFromUrl(it.url) === h) byHash = i;
+    }
+    if (byId < 0 && i0) {
+      const iid = String(it.id || it.mixSongId || '');
+      if (iid ? iid === i0 : idFromUrl(it.url) === i0) byId = i;
+    }
+  }
+  if (byHash >= 0) return byHash;
+  if (byId >= 0) return byId;
+  /* 最后一级：同名且队列里只此一条，就认它。
+     典型场景是「同一首歌换了音源」——队列里是网易的晴天，MPV 放的是酷狗的晴天，
+     直链、hash、id 全都不一样，只有歌名能对上；要求唯一命中，同名多版本不猜。 */
+  const t = String(cleanMpvTitle(title) || '').replace(/\s+/g, ' ').trim();
+  if (t) {
+    let hit = -1;
+    let cnt = 0;
+    for (let i = 0; i < state.queue.length; i += 1) {
+      if (skip && skip.has(i)) continue;
+      const it = state.queue[i] || {};
+      const same = String(it.title || '').replace(/\s+/g, ' ').trim() === t;
+      if (same) { cnt += 1; hit = i; }
+    }
+    if (cnt === 1) return hit;
   }
   return -1;
 }
@@ -1346,6 +1441,17 @@ async function ensureNext() {
   if (state.win.some((w) => w.q === nq)) return { ok: true, already: true, q: nq };
   const url = await urlFor(nq);
   if (!url) return { ok: false, reason: 'no-url', q: nq };
+  /* 2026-12-05：最后一道闸。win 的映射偶尔认不出（同一首多副本、URL 带时序参数），
+     只要 MPV 的 playlist 里已经有这条地址就绝不再 append —— 否则 1.5 秒一轮，
+     同一首能被灌几十次，当前播放一直被顶掉。 */
+  const pl0 = await prop('playlist');
+  if (Array.isArray(pl0)) {
+    const u = urlKey(url);
+    if (pl0.some((e) => e && urlKey(e.filename) === u)) {
+      await rebuildWin();
+      return { ok: true, already: true, q: nq };
+    }
+  }
   const r = await ipc(['loadfile', url, 'append'], 5000);
   if (!r || (r.error && r.error !== 'success')) return { ok: false, reason: 'mpv-reject', q: nq };
   await rebuildWin();
