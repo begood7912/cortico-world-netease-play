@@ -1,6 +1,6 @@
 {
   "name": "cortico-world-netease-play",
-  "version": "4.0.0",
+  "version": "4.0.1",
   "type": "module",
   "description": "Coopanion 大肥鱼的音乐播放器：不用动鼠标键盘，说歌名就直接放歌，还能一次让她挑多首歌放给你听。支持网易云音乐、酷狗音乐与 QQ 音乐。MPV 模式下可以跨音源播放，某家放不了会自动换到另一家，并告诉你用的是哪个音源。客户端模式同样支持：除酷狗客户端要开它自己的窗口外，全程零窗口、不抢焦点。",
   "author": "ailing",

@@ -1668,9 +1668,27 @@ export default {
           const n = (cur && Array.isArray(cur.queue) && cur.queue.length) || 0;
           const idx = Number(cur && cur.queueIndex);
           qpShown = Math.min(n || 30, Math.max(30, Number.isFinite(idx) ? idx + 10 : 30));
+          qpList.scrollTop = 0;
           renderQueue();
           qpMask.classList.add('on');
           qp.classList.add('on');
+          /* 2026-12-05（用户报障「播放列表没有对齐到播放的歌」）：
+             以前打开抽屉只保证当前那首在已展开的范围里，列表却停在顶部，
+             歌在下面几十行之外，看着就像没对上。这里把当前行滚到列表中间；
+             抽屉有过渡动画，下一帧再量一次尺寸兜底。 */
+          const seekCur = () => {
+            const onRow = qpList.querySelector('.npr-qrow.on');
+            if (!onRow) return;
+            const rr = onRow.getBoundingClientRect();
+            const br = qpList.getBoundingClientRect();
+            if (!br.height) return;
+            if (rr.top < br.top || rr.bottom > br.bottom) {
+              qpList.scrollTop += rr.top - br.top - (br.height - rr.height) / 2;
+            }
+          };
+          seekCur();
+          if (typeof requestAnimationFrame === 'function') requestAnimationFrame(seekCur);
+          else setTimeout(seekCur, 16);
         }
         function closeQueue() {
           qpMask.classList.remove('on');
@@ -3163,6 +3181,13 @@ export default {
         qpHeadEl.append(qpTitleEl, qpGrow, qpCloseEl);
         const qpSubEl = el('div', 'npr-qpsub', '');
         const qpListEl = el('div', 'npr-qplist');
+        if (qpListEl.addEventListener) {
+          /* 用户自己滚列表时记一笔（程序滚过的位置和 queueAutoTop 一致，不算用户操作） */
+          qpListEl.addEventListener('scroll', () => {
+            if (Math.abs(qpListEl.scrollTop - queueAutoTop) < 2) return;
+            queueUserScrollAt = Date.now();
+          }, { passive: true });
+        }
         queueBox.append(qpHeadEl, qpSubEl, qpListEl);
         const volWrap = el('div', 'np-ctl-vol');
         const volLabel = el('span', 'np-ctl-k', zh ? '音量' : 'Vol');
@@ -3426,6 +3451,11 @@ export default {
         let lastCtl = null;
         let queueOpen = false;
         let queueSig = '';
+        /* 2026-12-05：切歌时把列表跟到正在放的这首 —— 要分清「用户在滚」和「程序在滚」，
+           否则程序自己滚动会把自己当成用户操作，之后再也不敢跟随。 */
+        let lastQueueIdx = -2;
+        let queueUserScrollAt = 0;
+        let queueAutoTop = -1;
         let ctlMode = 'off';
         const MODE_TEXT = zh
           ? { off: '关闭', loop: '循环', shuffle: '随机', single: '单曲' }
@@ -3622,12 +3652,20 @@ export default {
             qpListEl.append(row);
           });
           if (keepTop) qpListEl.scrollTop = Math.min(keepTop, Math.max(0, qpListEl.scrollHeight - qpListEl.clientHeight));
-          /* 正放的那首要能一眼看到：只滚列表内部，不动整页 */
+          /* 正放的那首要能一眼看到：只滚列表内部，不动整页。
+             2026-12-05（用户报障「播放列表没有对齐到播放的歌」）：以前只在列表没滚过
+             （keepTop 为 0）时才定位，手动滚过一次就再也不跟随，切歌后看着永远差几首。
+             现在「当前第几首变了」也跟过去；用户刚手动滚过 2 秒内先让着他。 */
           const curRow = qpListEl.querySelector('.npr-qrow.on');
-          if (curRow && !keepTop) {
+          const idxMoved = idx !== lastQueueIdx;
+          lastQueueIdx = idx;
+          if (curRow && (idxMoved || !keepTop) && Date.now() - queueUserScrollAt > 2000) {
             const rr = curRow.getBoundingClientRect();
             const br = qpListEl.getBoundingClientRect();
-            if (rr.top < br.top || rr.bottom > br.bottom) qpListEl.scrollTop += rr.top - br.top - 4;
+            if (br.height && (rr.top < br.top || rr.bottom > br.bottom)) {
+              qpListEl.scrollTop += rr.top - br.top - (br.height - rr.height) / 2;
+              queueAutoTop = qpListEl.scrollTop;
+            }
           }
         };
 
@@ -3664,6 +3702,8 @@ export default {
         btnList.addEventListener('click', () => {
           if (btnList.disabled) return;
           queueOpen = !queueOpen;
+          /* 每次打开都重新定位到正在放的那首（不沿用上次的滚动位置、也不要等切歌） */
+          if (queueOpen) { lastQueueIdx = -2; queueUserScrollAt = 0; queueSig = ''; }
           if (lastCtl) ctlPaint(lastCtl);
           else queueBox.hidden = !queueOpen;
         });
