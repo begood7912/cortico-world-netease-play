@@ -1,0 +1,4670 @@
+{
+  "summary": {
+    "n": 100,
+    "ok": 100,
+    "fail": 0,
+    "totalMs": 5598,
+    "perBatchMs": {
+      "min": 6,
+      "median": 8,
+      "p90": 13,
+      "max": 3888,
+      "mean": 50
+    },
+    "first10MeanMs": 422,
+    "last10MeanMs": 8,
+    "pool": [
+      302
+    ],
+    "candsRange": [
+      100,
+      100
+    ],
+    "slots": 500,
+    "slotsWithRank": 500,
+    "missFromChart": 0,
+    "uniqueSongs": 131,
+    "repeatRate": 73.8,
+    "avgAdjacentOverlap": 1.48,
+    "topRepeated": [
+      [
+        "一个人想着一个人",
+        37
+      ],
+      [
+        "想你的夜",
+        30
+      ],
+      [
+        "指纹",
+        21
+      ],
+      [
+        "该怎么办",
+        20
+      ],
+      [
+        "想你时风起",
+        19
+      ],
+      [
+        "半句再见",
+        15
+      ],
+      [
+        "11",
+        13
+      ],
+      [
+        "读心术",
+        13
+      ]
+    ],
+    "rankBands": [
+      {
+        "band": "1-10",
+        "n": 30,
+        "pct": 6
+      },
+      {
+        "band": "11-50",
+        "n": 130,
+        "pct": 26
+      },
+      {
+        "band": "51-100",
+        "n": 60,
+        "pct": 12
+      },
+      {
+        "band": "101-200",
+        "n": 280,
+        "pct": 56
+      },
+      {
+        "band": "201-300",
+        "n": 0,
+        "pct": 0
+      },
+      {
+        "band": "300+",
+        "n": 0,
+        "pct": 0
+      }
+    ],
+    "byChart": {
+      "": {
+        "n": 140,
+        "min": 1,
+        "median": 31,
+        "p90": 70,
+        "max": 98,
+        "avg": 35
+      },
+      "热歌榜": {
+        "n": 344,
+        "min": 6,
+        "median": 164,
+        "p90": 198,
+        "max": 198,
+        "avg": 148
+      },
+      "飙升榜": {
+        "n": 16,
+        "min": 2,
+        "median": 16,
+        "p90": 79,
+        "max": 79,
+        "avg": 25
+      }
+    },
+    "rankOverall": {
+      "min": 1,
+      "median": 133,
+      "max": 198,
+      "avg": 113
+    }
+  },
+  "rows": [
+    {
+      "i": 1,
+      "ok": true,
+      "ms": 3887.5,
+      "pool": 302,
+      "cands": 100,
+      "items": [
+        {
+          "name": "慢冷",
+          "artist": "梁静茹",
+          "score": 0.513,
+          "from": "",
+          "rank": 5,
+          "total": null
+        },
+        {
+          "name": "Pale Moonlight",
+          "artist": "宋骏宇/S1ent",
+          "score": 0.494,
+          "from": "",
+          "rank": 1,
+          "total": null
+        },
+        {
+          "name": "半句再见",
+          "artist": "孙燕姿",
+          "score": 0.431,
+          "from": "热歌榜",
+          "rank": 184
+        },
+        {
+          "name": "算了吧",
+          "artist": "Aioz/张天枢/刘思达",
+          "score": 0.421,
+          "from": "热歌榜",
+          "rank": 191
+        },
+        {
+          "name": "11",
+          "artist": "队长/黄礼格",
+          "score": 0.415,
+          "from": "热歌榜",
+          "rank": 159
+        }
+      ]
+    },
+    {
+      "i": 2,
+      "ok": true,
+      "ms": 10.6,
+      "pool": 302,
+      "cands": 100,
+      "items": [
+        {
+          "name": "情绪河流",
+          "artist": "金石",
+          "score": 0.482,
+          "from": "飙升榜",
+          "rank": 7
+        },
+        {
+          "name": "江南雪",
+          "artist": "礼越",
+          "score": 0.475,
+          "from": "热歌榜",
+          "rank": 39
+        },
+        {
+          "name": "睡",
+          "artist": "姜没",
+          "score": 0.475,
+          "from": "",
+          "rank": 15,
+          "total": null
+        },
+        {
+          "name": "Lost",
+          "artist": "满舒克/Jony J",
+          "score": 0.406,
+          "from": "热歌榜",
+          "rank": 138
+        },
+        {
+          "name": "12.31",
+          "artist": "郑润泽",
+          "score": 0.4,
+          "from": "热歌榜",
+          "rank": 134
+        }
+      ]
+    },
+    {
+      "i": 3,
+      "ok": true,
+      "ms": 9.9,
+      "pool": 302,
+      "cands": 100,
+      "items": [
+        {
+          "name": "It Was Gonna Be You (Extended)",
+          "artist": "Passenger",
+          "score": 0.469,
+          "from": "",
+          "rank": 21,
+          "total": null
+        },
+        {
+          "name": "time machine (feat. aren park)",
+          "artist": "mj apanay/aren park",
+          "score": 0.458,
+          "from": "热歌榜",
+          "rank": 10
+        },
+        {
+          "name": "不将就",
+          "artist": "李荣浩",
+          "score": 0.394,
+          "from": "热歌榜",
+          "rank": 189
+        },
+        {
+          "name": "精卫",
+          "artist": "30年前，50年后",
+          "score": 0.387,
+          "from": "热歌榜",
+          "rank": 196
+        },
+        {
+          "name": "孤雏",
+          "artist": "AGA",
+          "score": 0.383,
+          "from": "热歌榜",
+          "rank": 185
+        }
+      ]
+    },
+    {
+      "i": 4,
+      "ok": true,
+      "ms": 8.4,
+      "pool": 302,
+      "cands": 100,
+      "items": [
+        {
+          "name": "几分之几 (You Complete Me)",
+          "artist": "卢广仲",
+          "score": 0.458,
+          "from": "",
+          "rank": 70,
+          "total": null
+        },
+        {
+          "name": "天外来物",
+          "artist": "薛之谦",
+          "score": 0.458,
+          "from": "热歌榜",
+          "rank": 78
+        },
+        {
+          "name": "最后的借口",
+          "artist": "h3R3/罗可Lorkin",
+          "score": 0.379,
+          "from": "热歌榜",
+          "rank": 165
+        },
+        {
+          "name": "Call You Tonight",
+          "artist": "Whitney Houston",
+          "score": 0.374,
+          "from": "热歌榜",
+          "rank": 172
+        },
+        {
+          "name": "幻痛药 Hurt And Hurt Ft.LSGCsikoriot四口",
+          "artist": "Tlatre特雷西/LSGCsikoriot",
+          "score": 0.366,
+          "from": "热歌榜",
+          "rank": 148
+        }
+      ]
+    },
+    {
+      "i": 5,
+      "ok": true,
+      "ms": 13.2,
+      "pool": 302,
+      "cands": 100,
+      "items": [
+        {
+          "name": "Love is Blind (Feat. Jung Kook of BTS)",
+          "artist": "Code Kunst/Jung Kook",
+          "score": 0.457,
+          "from": "飙升榜",
+          "rank": 2
+        },
+        {
+          "name": "It Was Gonna Be You",
+          "artist": "Passenger",
+          "score": 0.447,
+          "from": "",
+          "rank": 9,
+          "total": null
+        },
+        {
+          "name": "The Way I Still Love You",
+          "artist": "Reynard Silva",
+          "score": 0.359,
+          "from": "热歌榜",
+          "rank": 130
+        },
+        {
+          "name": "熄灭",
+          "artist": "TC",
+          "score": 0.353,
+          "from": "热歌榜",
+          "rank": 101
+        },
+        {
+          "name": "讴歌",
+          "artist": "Vansdaddy",
+          "score": 0.332,
+          "from": "热歌榜",
+          "rank": 150
+        }
+      ]
+    },
+    {
+      "i": 6,
+      "ok": true,
+      "ms": 247.4,
+      "pool": 302,
+      "cands": 100,
+      "items": [
+        {
+          "name": "把回忆拼好给你",
+          "artist": "王贰浪",
+          "score": 0.47,
+          "from": "热歌榜",
+          "rank": 34
+        },
+        {
+          "name": "烂奇迹(不小心惹了上帝)",
+          "artist": "杨羊烊",
+          "score": 0.463,
+          "from": "热歌榜",
+          "rank": 89
+        },
+        {
+          "name": "淘汰",
+          "artist": "陈奕迅",
+          "score": 0.453,
+          "from": "热歌榜",
+          "rank": 180
+        },
+        {
+          "name": "想你的夜",
+          "artist": "关喆",
+          "score": 0.448,
+          "from": "热歌榜",
+          "rank": 197
+        },
+        {
+          "name": "想你时风起",
+          "artist": "单依纯",
+          "score": 0.429,
+          "from": "热歌榜",
+          "rank": 194
+        }
+      ]
+    },
+    {
+      "i": 7,
+      "ok": true,
+      "ms": 10.5,
+      "pool": 302,
+      "cands": 100,
+      "items": [
+        {
+          "name": "难以忘记的你",
+          "artist": "史超",
+          "score": 0.459,
+          "from": "",
+          "rank": 31,
+          "total": null
+        },
+        {
+          "name": "有些",
+          "artist": "颜人中",
+          "score": 0.448,
+          "from": "热歌榜",
+          "rank": 66
+        },
+        {
+          "name": "沦陷",
+          "artist": "贾格JuggShots",
+          "score": 0.442,
+          "from": "热歌榜",
+          "rank": 63
+        },
+        {
+          "name": "读心术",
+          "artist": "卓文萱",
+          "score": 0.409,
+          "from": "热歌榜",
+          "rank": 143
+        },
+        {
+          "name": "再次爱上你",
+          "artist": "金润吉",
+          "score": 0.406,
+          "from": "热歌榜",
+          "rank": 161
+        }
+      ]
+    },
+    {
+      "i": 8,
+      "ok": true,
+      "ms": 7.8,
+      "pool": 302,
+      "cands": 100,
+      "items": [
+        {
+          "name": "DEPENDS",
+          "artist": "XG",
+          "score": 0.437,
+          "from": "热歌榜",
+          "rank": 92
+        },
+        {
+          "name": "这一切没有想象的那么糟",
+          "artist": "万晓利",
+          "score": 0.434,
+          "from": "",
+          "rank": 12,
+          "total": null
+        },
+        {
+          "name": "Dear D (亲爱的告诉你)",
+          "artist": "项睿娴",
+          "score": 0.388,
+          "from": "热歌榜",
+          "rank": 123
+        },
+        {
+          "name": "Forget it （feat. Mac Ova Seas）",
+          "artist": "SETI/mac ova seas",
+          "score": 0.381,
+          "from": "热歌榜",
+          "rank": 177
+        },
+        {
+          "name": "Whatever Happens",
+          "artist": "Michael Jackson",
+          "score": 0.348,
+          "from": "热歌榜",
+          "rank": 164
+        }
+      ]
+    },
+    {
+      "i": 9,
+      "ok": true,
+      "ms": 11.2,
+      "pool": 302,
+      "cands": 100,
+      "items": [
+        {
+          "name": "来不及爱你",
+          "artist": "h3R3",
+          "score": 0.431,
+          "from": "",
+          "rank": 97,
+          "total": null
+        },
+        {
+          "name": "我爱你",
+          "artist": "王菲",
+          "score": 0.425,
+          "from": "热歌榜",
+          "rank": 95
+        },
+        {
+          "name": "淘汰",
+          "artist": "陈奕迅",
+          "score": 0.273,
+          "from": "热歌榜",
+          "rank": 180
+        },
+        {
+          "name": "想你的夜",
+          "artist": "关喆",
+          "score": 0.268,
+          "from": "热歌榜",
+          "rank": 197
+        },
+        {
+          "name": "半句再见",
+          "artist": "孙燕姿",
+          "score": 0.251,
+          "from": "热歌榜",
+          "rank": 184
+        }
+      ]
+    },
+    {
+      "i": 10,
+      "ok": true,
+      "ms": 8.7,
+      "pool": 302,
+      "cands": 100,
+      "items": [
+        {
+          "name": "Renegade",
+          "artist": "THE SQUAD/IVE/PUBG",
+          "score": 0.417,
+          "from": "飙升榜",
+          "rank": 79
+        },
+        {
+          "name": "第57次取消发送",
+          "artist": "菲菲公主（陆绮菲）",
+          "score": 0.411,
+          "from": "",
+          "rank": 51,
+          "total": null
+        },
+        {
+          "name": "淘汰",
+          "artist": "陈奕迅",
+          "score": 0.273,
+          "from": "热歌榜",
+          "rank": 180
+        },
+        {
+          "name": "想你的夜",
+          "artist": "关喆",
+          "score": 0.268,
+          "from": "热歌榜",
+          "rank": 197
+        },
+        {
+          "name": "半句再见",
+          "artist": "孙燕姿",
+          "score": 0.251,
+          "from": "热歌榜",
+          "rank": 184
+        }
+      ]
+    },
+    {
+      "i": 11,
+      "ok": true,
+      "ms": 27.4,
+      "pool": 302,
+      "cands": 100,
+      "items": [
+        {
+          "name": "空空如也",
+          "artist": "任然",
+          "score": 0.49,
+          "from": "",
+          "rank": 25,
+          "total": null
+        },
+        {
+          "name": "生如歌",
+          "artist": "周深",
+          "score": 0.489,
+          "from": "飙升榜",
+          "rank": 33
+        },
+        {
+          "name": "一个人想着一个人",
+          "artist": "曾沛慈",
+          "score": 0.444,
+          "from": "热歌榜",
+          "rank": 198
+        },
+        {
+          "name": "指纹",
+          "artist": "杜宣达",
+          "score": 0.432,
+          "from": "热歌榜",
+          "rank": 133
+        },
+        {
+          "name": "我听见了，你的痛苦成立",
+          "artist": "供销社乐队",
+          "score": 0.388,
+          "from": "热歌榜",
+          "rank": 136
+        }
+      ]
+    },
+    {
+      "i": 12,
+      "ok": true,
+      "ms": 6.6,
+      "pool": 302,
+      "cands": 100,
+      "items": [
+        {
+          "name": "过期的交易",
+          "artist": "莫染",
+          "score": 0.484,
+          "from": "",
+          "rank": 38,
+          "total": null
+        },
+        {
+          "name": "雀跃",
+          "artist": "任然/小来",
+          "score": 0.482,
+          "from": "",
+          "rank": 53,
+          "total": null
+        },
+        {
+          "name": "想自由",
+          "artist": "王安宇",
+          "score": 0.481,
+          "from": "",
+          "rank": 44,
+          "total": null
+        },
+        {
+          "name": "一个人想着一个人",
+          "artist": "曾沛慈",
+          "score": 0.264,
+          "from": "热歌榜",
+          "rank": 198
+        },
+        {
+          "name": "指纹",
+          "artist": "杜宣达",
+          "score": 0.252,
+          "from": "热歌榜",
+          "rank": 133
+        }
+      ]
+    },
+    {
+      "i": 13,
+      "ok": true,
+      "ms": 9.5,
+      "pool": 302,
+      "cands": 100,
+      "items": [
+        {
+          "name": "琵琶曲（东船与西舫）",
+          "artist": "郑浩Z-Hao/冰洁",
+          "score": 0.476,
+          "from": "",
+          "rank": 27,
+          "total": null
+        },
+        {
+          "name": "张桂珍（窗外的桂花开）",
+          "artist": "SUS.",
+          "score": 0.467,
+          "from": "",
+          "rank": 63,
+          "total": null
+        },
+        {
+          "name": "一个人想着一个人",
+          "artist": "曾沛慈",
+          "score": 0.264,
+          "from": "热歌榜",
+          "rank": 198
+        },
+        {
+          "name": "指纹",
+          "artist": "杜宣达",
+          "score": 0.252,
+          "from": "热歌榜",
+          "rank": 133
+        },
+        {
+          "name": "Dear D (亲爱的告诉你)",
+          "artist": "项睿娴",
+          "score": 0.208,
+          "from": "热歌榜",
+          "rank": 123
+        }
+      ]
+    },
+    {
+      "i": 14,
+      "ok": true,
+      "ms": 7.4,
+      "pool": 302,
+      "cands": 100,
+      "items": [
+        {
+          "name": "烟",
+          "artist": "藤竹京",
+          "score": 0.463,
+          "from": "",
+          "rank": 18,
+          "total": null
+        },
+        {
+          "name": "Never Occurs To Me",
+          "artist": "Ruby Plume",
+          "score": 0.454,
+          "from": "",
+          "rank": 29,
+          "total": null
+        },
+        {
+          "name": "一个人想着一个人",
+          "artist": "曾沛慈",
+          "score": 0.264,
+          "from": "热歌榜",
+          "rank": 198
+        },
+        {
+          "name": "指纹",
+          "artist": "杜宣达",
+          "score": 0.252,
+          "from": "热歌榜",
+          "rank": 133
+        },
+        {
+          "name": "Dear D (亲爱的告诉你)",
+          "artist": "项睿娴",
+          "score": 0.208,
+          "from": "热歌榜",
+          "rank": 123
+        }
+      ]
+    },
+    {
+      "i": 15,
+      "ok": true,
+      "ms": 8.3,
+      "pool": 302,
+      "cands": 100,
+      "items": [
+        {
+          "name": "两个我们 (DJ版)",
+          "artist": "TieZ",
+          "score": 0.453,
+          "from": "",
+          "rank": 17,
+          "total": null
+        },
+        {
+          "name": "明知故犯",
+          "artist": "Max李玄",
+          "score": 0.451,
+          "from": "热歌榜",
+          "rank": 22
+        },
+        {
+          "name": "一个人想着一个人",
+          "artist": "曾沛慈",
+          "score": 0.264,
+          "from": "热歌榜",
+          "rank": 198
+        },
+        {
+          "name": "指纹",
+          "artist": "杜宣达",
+          "score": 0.252,
+          "from": "热歌榜",
+          "rank": 133
+        },
+        {
+          "name": "Dear D (亲爱的告诉你)",
+          "artist": "项睿娴",
+          "score": 0.208,
+          "from": "热歌榜",
+          "rank": 123
+        }
+      ]
+    },
+    {
+      "i": 16,
+      "ok": true,
+      "ms": 12.8,
+      "pool": 302,
+      "cands": 100,
+      "items": [
+        {
+          "name": "就让风吹啊吹",
+          "artist": "ZT",
+          "score": 0.499,
+          "from": "",
+          "rank": 32,
+          "total": null
+        },
+        {
+          "name": "釜山往事2012",
+          "artist": "陈小虎",
+          "score": 0.493,
+          "from": "",
+          "rank": 20,
+          "total": null
+        },
+        {
+          "name": "该怎么办",
+          "artist": "TC",
+          "score": 0.414,
+          "from": "热歌榜",
+          "rank": 192
+        },
+        {
+          "name": "遇上你之前的我",
+          "artist": "Gareth.T",
+          "score": 0.41,
+          "from": "热歌榜",
+          "rank": 166
+        },
+        {
+          "name": "曾经是情侣 (Live)",
+          "artist": "梁博",
+          "score": 0.393,
+          "from": "热歌榜",
+          "rank": 186
+        }
+      ]
+    },
+    {
+      "i": 17,
+      "ok": true,
+      "ms": 8.4,
+      "pool": 302,
+      "cands": 100,
+      "items": [
+        {
+          "name": "当冬夜渐暖",
+          "artist": "孙燕姿",
+          "score": 0.482,
+          "from": "",
+          "rank": 73,
+          "total": null
+        },
+        {
+          "name": "新地球",
+          "artist": "林俊杰",
+          "score": 0.474,
+          "from": "",
+          "rank": 58,
+          "total": null
+        },
+        {
+          "name": "Hong Kong (feat. 王菲季候风)",
+          "artist": "The Weeknd",
+          "score": 0.466,
+          "from": "热歌榜",
+          "rank": 33
+        },
+        {
+          "name": "茫",
+          "artist": "李润祺",
+          "score": 0.392,
+          "from": "热歌榜",
+          "rank": 111
+        },
+        {
+          "name": "NEON",
+          "artist": "A2O LITE/A2O",
+          "score": 0.355,
+          "from": "热歌榜",
+          "rank": 135
+        }
+      ]
+    },
+    {
+      "i": 18,
+      "ok": true,
+      "ms": 9.1,
+      "pool": 302,
+      "cands": 100,
+      "items": [
+        {
+          "name": "Boomerang (Extended)",
+          "artist": "Passenger",
+          "score": 0.463,
+          "from": "",
+          "rank": 19,
+          "total": null
+        },
+        {
+          "name": "美人鱼",
+          "artist": "林俊杰",
+          "score": 0.459,
+          "from": "热歌榜",
+          "rank": 41
+        },
+        {
+          "name": "想你的夜",
+          "artist": "关喆",
+          "score": 0.268,
+          "from": "热歌榜",
+          "rank": 197
+        },
+        {
+          "name": "算了吧",
+          "artist": "Aioz/张天枢/刘思达",
+          "score": 0.241,
+          "from": "热歌榜",
+          "rank": 191
+        },
+        {
+          "name": "该怎么办",
+          "artist": "TC",
+          "score": 0.234,
+          "from": "热歌榜",
+          "rank": 192
+        }
+      ]
+    },
+    {
+      "i": 19,
+      "ok": true,
+      "ms": 8.8,
+      "pool": 302,
+      "cands": 100,
+      "items": [
+        {
+          "name": "Mendin Bézar Bolma Aldirap",
+          "artist": "سەنۇبەر تۇرسۇن",
+          "score": 0.459,
+          "from": "",
+          "rank": 41,
+          "total": null
+        },
+        {
+          "name": "开口前 (Live)",
+          "artist": "容祖儿/薛之谦/周深/刘宇宁/黄子弘凡/希林娜依高/陈立农/喻言/蒋敦豪/王一珩OneSD/R.E.D",
+          "score": 0.449,
+          "from": "",
+          "rank": 23,
+          "total": null
+        },
+        {
+          "name": "想你的夜",
+          "artist": "关喆",
+          "score": 0.268,
+          "from": "热歌榜",
+          "rank": 197
+        },
+        {
+          "name": "算了吧",
+          "artist": "Aioz/张天枢/刘思达",
+          "score": 0.241,
+          "from": "热歌榜",
+          "rank": 191
+        },
+        {
+          "name": "该怎么办",
+          "artist": "TC",
+          "score": 0.234,
+          "from": "热歌榜",
+          "rank": 192
+        }
+      ]
+    },
+    {
+      "i": 20,
+      "ok": true,
+      "ms": 26.1,
+      "pool": 302,
+      "cands": 100,
+      "items": [
+        {
+          "name": "谦让",
+          "artist": "霓虹兔/苏也莉",
+          "score": 0.445,
+          "from": "",
+          "rank": 75,
+          "total": null
+        },
+        {
+          "name": "Wishing Stone",
+          "artist": "Sarah Julia",
+          "score": 0.436,
+          "from": "",
+          "rank": 16,
+          "total": null
+        },
+        {
+          "name": "想你的夜",
+          "artist": "关喆",
+          "score": 0.268,
+          "from": "热歌榜",
+          "rank": 197
+        },
+        {
+          "name": "算了吧",
+          "artist": "Aioz/张天枢/刘思达",
+          "score": 0.241,
+          "from": "热歌榜",
+          "rank": 191
+        },
+        {
+          "name": "该怎么办",
+          "artist": "TC",
+          "score": 0.234,
+          "from": "热歌榜",
+          "rank": 192
+        }
+      ]
+    },
+    {
+      "i": 21,
+      "ok": true,
+      "ms": 12.9,
+      "pool": 302,
+      "cands": 100,
+      "items": [
+        {
+          "name": "我曾诅咒你",
+          "artist": "槑槑MEIMEI乐队",
+          "score": 0.472,
+          "from": "热歌榜",
+          "rank": 34
+        },
+        {
+          "name": "琵琶曲",
+          "artist": "苏也莉/霓虹兔",
+          "score": 0.467,
+          "from": "",
+          "rank": 46,
+          "total": null
+        },
+        {
+          "name": "才二十三",
+          "artist": "方大同",
+          "score": 0.396,
+          "from": "热歌榜",
+          "rank": 147
+        },
+        {
+          "name": "一个人想着一个人",
+          "artist": "曾沛慈",
+          "score": 0.264,
+          "from": "热歌榜",
+          "rank": 198
+        },
+        {
+          "name": "半句再见",
+          "artist": "孙燕姿",
+          "score": 0.251,
+          "from": "热歌榜",
+          "rank": 184
+        }
+      ]
+    },
+    {
+      "i": 22,
+      "ok": true,
+      "ms": 7.5,
+      "pool": 302,
+      "cands": 100,
+      "items": [
+        {
+          "name": "茉茉",
+          "artist": "Nzwin 黄跃成",
+          "score": 0.464,
+          "from": "热歌榜",
+          "rank": 11
+        },
+        {
+          "name": "十二月的奇迹 (Miracles in December)",
+          "artist": "EXO",
+          "score": 0.459,
+          "from": "",
+          "rank": 21,
+          "total": null
+        },
+        {
+          "name": "于是",
+          "artist": "郑润泽",
+          "score": 0.445,
+          "from": "热歌榜",
+          "rank": 17
+        },
+        {
+          "name": "一个人想着一个人",
+          "artist": "曾沛慈",
+          "score": 0.264,
+          "from": "热歌榜",
+          "rank": 198
+        },
+        {
+          "name": "半句再见",
+          "artist": "孙燕姿",
+          "score": 0.251,
+          "from": "热歌榜",
+          "rank": 184
+        }
+      ]
+    },
+    {
+      "i": 23,
+      "ok": true,
+      "ms": 7.3,
+      "pool": 302,
+      "cands": 100,
+      "items": [
+        {
+          "name": "Ary Bory (Helfer Folk Version)",
+          "artist": "Sainkho Namtchylak/Helfer",
+          "score": 0.438,
+          "from": "",
+          "rank": 25,
+          "total": null
+        },
+        {
+          "name": "说书人，守灵人，盗墓者，预言家",
+          "artist": "The Seer/X80",
+          "score": 0.437,
+          "from": "飙升榜",
+          "rank": 16
+        },
+        {
+          "name": "一个人想着一个人",
+          "artist": "曾沛慈",
+          "score": 0.264,
+          "from": "热歌榜",
+          "rank": 198
+        },
+        {
+          "name": "半句再见",
+          "artist": "孙燕姿",
+          "score": 0.251,
+          "from": "热歌榜",
+          "rank": 184
+        },
+        {
+          "name": "11",
+          "artist": "队长/黄礼格",
+          "score": 0.235,
+          "from": "热歌榜",
+          "rank": 159
+        }
+      ]
+    },
+    {
+      "i": 24,
+      "ok": true,
+      "ms": 6.7,
+      "pool": 302,
+      "cands": 100,
+      "items": [
+        {
+          "name": "The Wheel",
+          "artist": "Lizzy McAlpine/The Hunger Games",
+          "score": 0.435,
+          "from": "",
+          "rank": 36,
+          "total": null
+        },
+        {
+          "name": "无 意",
+          "artist": "加木/Demxntia",
+          "score": 0.423,
+          "from": "热歌榜",
+          "rank": 71
+        },
+        {
+          "name": "一个人想着一个人",
+          "artist": "曾沛慈",
+          "score": 0.264,
+          "from": "热歌榜",
+          "rank": 198
+        },
+        {
+          "name": "半句再见",
+          "artist": "孙燕姿",
+          "score": 0.251,
+          "from": "热歌榜",
+          "rank": 184
+        },
+        {
+          "name": "11",
+          "artist": "队长/黄礼格",
+          "score": 0.235,
+          "from": "热歌榜",
+          "rank": 159
+        }
+      ]
+    },
+    {
+      "i": 25,
+      "ok": true,
+      "ms": 6.4,
+      "pool": 302,
+      "cands": 100,
+      "items": [
+        {
+          "name": "周旋",
+          "artist": "王以太/艾热 AIR",
+          "score": 0.422,
+          "from": "热歌榜",
+          "rank": 94
+        },
+        {
+          "name": "Kiss My Soul (I want you kiss kiss)",
+          "artist": "Viik潘唯奇",
+          "score": 0.421,
+          "from": "",
+          "rank": 67,
+          "total": null
+        },
+        {
+          "name": "一个人想着一个人",
+          "artist": "曾沛慈",
+          "score": 0.264,
+          "from": "热歌榜",
+          "rank": 198
+        },
+        {
+          "name": "半句再见",
+          "artist": "孙燕姿",
+          "score": 0.251,
+          "from": "热歌榜",
+          "rank": 184
+        },
+        {
+          "name": "11",
+          "artist": "队长/黄礼格",
+          "score": 0.235,
+          "from": "热歌榜",
+          "rank": 159
+        }
+      ]
+    },
+    {
+      "i": 26,
+      "ok": true,
+      "ms": 38.7,
+      "pool": 302,
+      "cands": 100,
+      "items": [
+        {
+          "name": "菊花夜行军",
+          "artist": "茉莉奶绿",
+          "score": 0.477,
+          "from": "",
+          "rank": 33,
+          "total": null
+        },
+        {
+          "name": "出现又离开 (Live)",
+          "artist": "梁博",
+          "score": 0.452,
+          "from": "热歌榜",
+          "rank": 44
+        },
+        {
+          "name": "想你的夜",
+          "artist": "关喆",
+          "score": 0.268,
+          "from": "热歌榜",
+          "rank": 197
+        },
+        {
+          "name": "一个人想着一个人",
+          "artist": "曾沛慈",
+          "score": 0.264,
+          "from": "热歌榜",
+          "rank": 198
+        },
+        {
+          "name": "指纹",
+          "artist": "杜宣达",
+          "score": 0.252,
+          "from": "热歌榜",
+          "rank": 133
+        }
+      ]
+    },
+    {
+      "i": 27,
+      "ok": true,
+      "ms": 6.5,
+      "pool": 302,
+      "cands": 100,
+      "items": [
+        {
+          "name": "疑心病",
+          "artist": "任然",
+          "score": 0.451,
+          "from": "",
+          "rank": 59,
+          "total": null
+        },
+        {
+          "name": "绝世牡丹",
+          "artist": "Accco小爱（写歌版）",
+          "score": 0.444,
+          "from": "",
+          "rank": 49,
+          "total": null
+        },
+        {
+          "name": "25°C",
+          "artist": "万妮达Vinida Weng",
+          "score": 0.443,
+          "from": "热歌榜",
+          "rank": 6
+        },
+        {
+          "name": "想你的夜",
+          "artist": "关喆",
+          "score": 0.268,
+          "from": "热歌榜",
+          "rank": 197
+        },
+        {
+          "name": "一个人想着一个人",
+          "artist": "曾沛慈",
+          "score": 0.264,
+          "from": "热歌榜",
+          "rank": 198
+        }
+      ]
+    },
+    {
+      "i": 28,
+      "ok": true,
+      "ms": 6.9,
+      "pool": 302,
+      "cands": 100,
+      "items": [
+        {
+          "name": "忘不掉的你",
+          "artist": "h3R3",
+          "score": 0.441,
+          "from": "热歌榜",
+          "rank": 26
+        },
+        {
+          "name": "爱情讯息",
+          "artist": "郭静",
+          "score": 0.441,
+          "from": "热歌榜",
+          "rank": 79
+        },
+        {
+          "name": "想你的夜",
+          "artist": "关喆",
+          "score": 0.268,
+          "from": "热歌榜",
+          "rank": 197
+        },
+        {
+          "name": "一个人想着一个人",
+          "artist": "曾沛慈",
+          "score": 0.264,
+          "from": "热歌榜",
+          "rank": 198
+        },
+        {
+          "name": "指纹",
+          "artist": "杜宣达",
+          "score": 0.252,
+          "from": "热歌榜",
+          "rank": 133
+        }
+      ]
+    },
+    {
+      "i": 29,
+      "ok": true,
+      "ms": 8.8,
+      "pool": 302,
+      "cands": 100,
+      "items": [
+        {
+          "name": "연애의 조건 (LOVE OPTIONS)",
+          "artist": "BESTie",
+          "score": 0.429,
+          "from": "热歌榜",
+          "rank": 14
+        },
+        {
+          "name": "You Are All I Need",
+          "artist": "FLY COAST/二宮愛",
+          "score": 0.409,
+          "from": "热歌榜",
+          "rank": 64
+        },
+        {
+          "name": "想你的夜",
+          "artist": "关喆",
+          "score": 0.268,
+          "from": "热歌榜",
+          "rank": 197
+        },
+        {
+          "name": "一个人想着一个人",
+          "artist": "曾沛慈",
+          "score": 0.264,
+          "from": "热歌榜",
+          "rank": 198
+        },
+        {
+          "name": "指纹",
+          "artist": "杜宣达",
+          "score": 0.252,
+          "from": "热歌榜",
+          "rank": 133
+        }
+      ]
+    },
+    {
+      "i": 30,
+      "ok": true,
+      "ms": 8.5,
+      "pool": 302,
+      "cands": 100,
+      "items": [
+        {
+          "name": "Marry",
+          "artist": "Top Barry/INDEcompany",
+          "score": 0.401,
+          "from": "热歌榜",
+          "rank": 78
+        },
+        {
+          "name": "Dawn",
+          "artist": "Joshua Hyslop",
+          "score": 0.393,
+          "from": "",
+          "rank": 18,
+          "total": null
+        },
+        {
+          "name": "想你的夜",
+          "artist": "关喆",
+          "score": 0.268,
+          "from": "热歌榜",
+          "rank": 197
+        },
+        {
+          "name": "一个人想着一个人",
+          "artist": "曾沛慈",
+          "score": 0.264,
+          "from": "热歌榜",
+          "rank": 198
+        },
+        {
+          "name": "指纹",
+          "artist": "杜宣达",
+          "score": 0.252,
+          "from": "热歌榜",
+          "rank": 133
+        }
+      ]
+    },
+    {
+      "i": 31,
+      "ok": true,
+      "ms": 11.8,
+      "pool": 302,
+      "cands": 100,
+      "items": [
+        {
+          "name": "十二月的奇迹",
+          "artist": "罗言",
+          "score": 0.432,
+          "from": "",
+          "rank": 30,
+          "total": null
+        },
+        {
+          "name": "超级棒棒糖",
+          "artist": "霓虹兔",
+          "score": 0.431,
+          "from": "",
+          "rank": 11,
+          "total": null
+        },
+        {
+          "name": "拉过勾的",
+          "artist": "陆虎",
+          "score": 0.402,
+          "from": "热歌榜",
+          "rank": 141
+        },
+        {
+          "name": "唯一",
+          "artist": "告五人",
+          "score": 0.354,
+          "from": "热歌榜",
+          "rank": 153
+        },
+        {
+          "name": "想你的夜",
+          "artist": "关喆",
+          "score": 0.268,
+          "from": "热歌榜",
+          "rank": 197
+        }
+      ]
+    },
+    {
+      "i": 32,
+      "ok": true,
+      "ms": 8.3,
+      "pool": 302,
+      "cands": 100,
+      "items": [
+        {
+          "name": "慢冷",
+          "artist": "梁静茹",
+          "score": 0.513,
+          "from": "",
+          "rank": 5,
+          "total": null
+        },
+        {
+          "name": "Breathe In",
+          "artist": "Joshua Hyslop",
+          "score": 0.428,
+          "from": "",
+          "rank": 27,
+          "total": null
+        },
+        {
+          "name": "Roadkill",
+          "artist": "Katie Gregson-MacLeod",
+          "score": 0.38,
+          "from": "",
+          "rank": 42,
+          "total": null
+        },
+        {
+          "name": "想你的夜",
+          "artist": "关喆",
+          "score": 0.268,
+          "from": "热歌榜",
+          "rank": 197
+        },
+        {
+          "name": "想你时风起",
+          "artist": "单依纯",
+          "score": 0.249,
+          "from": "热歌榜",
+          "rank": 194
+        }
+      ]
+    },
+    {
+      "i": 33,
+      "ok": true,
+      "ms": 6,
+      "pool": 302,
+      "cands": 100,
+      "items": [
+        {
+          "name": "La Peña del Rey Moro",
+          "artist": "Ana Alcaide",
+          "score": 0.371,
+          "from": "",
+          "rank": 50,
+          "total": null
+        },
+        {
+          "name": "Petrichor",
+          "artist": "Andrea Bejar",
+          "score": 0.356,
+          "from": "",
+          "rank": 28,
+          "total": null
+        },
+        {
+          "name": "想你的夜",
+          "artist": "关喆",
+          "score": 0.268,
+          "from": "热歌榜",
+          "rank": 197
+        },
+        {
+          "name": "想你时风起",
+          "artist": "单依纯",
+          "score": 0.249,
+          "from": "热歌榜",
+          "rank": 194
+        },
+        {
+          "name": "11",
+          "artist": "队长/黄礼格",
+          "score": 0.235,
+          "from": "热歌榜",
+          "rank": 159
+        }
+      ]
+    },
+    {
+      "i": 34,
+      "ok": true,
+      "ms": 6.3,
+      "pool": 302,
+      "cands": 100,
+      "items": [
+        {
+          "name": "11",
+          "artist": "队长/黄礼格",
+          "score": 0.415,
+          "from": "热歌榜",
+          "rank": 159
+        },
+        {
+          "name": "慢冷",
+          "artist": "梁静茹",
+          "score": 0.333,
+          "from": "",
+          "rank": 5,
+          "total": null
+        },
+        {
+          "name": "生如歌",
+          "artist": "周深",
+          "score": 0.309,
+          "from": "飙升榜",
+          "rank": 33
+        },
+        {
+          "name": "想你的夜",
+          "artist": "关喆",
+          "score": 0.268,
+          "from": "热歌榜",
+          "rank": 197
+        },
+        {
+          "name": "想你时风起",
+          "artist": "单依纯",
+          "score": 0.249,
+          "from": "热歌榜",
+          "rank": 194
+        }
+      ]
+    },
+    {
+      "i": 35,
+      "ok": true,
+      "ms": 7.4,
+      "pool": 302,
+      "cands": 100,
+      "items": [
+        {
+          "name": "江南雪",
+          "artist": "礼越",
+          "score": 0.475,
+          "from": "热歌榜",
+          "rank": 39
+        },
+        {
+          "name": "慢冷",
+          "artist": "梁静茹",
+          "score": 0.333,
+          "from": "",
+          "rank": 5,
+          "total": null
+        },
+        {
+          "name": "想你的夜",
+          "artist": "关喆",
+          "score": 0.268,
+          "from": "热歌榜",
+          "rank": 197
+        },
+        {
+          "name": "想你时风起",
+          "artist": "单依纯",
+          "score": 0.249,
+          "from": "热歌榜",
+          "rank": 194
+        },
+        {
+          "name": "11",
+          "artist": "队长/黄礼格",
+          "score": 0.235,
+          "from": "热歌榜",
+          "rank": 159
+        }
+      ]
+    },
+    {
+      "i": 36,
+      "ok": true,
+      "ms": 10.2,
+      "pool": 302,
+      "cands": 100,
+      "items": [
+        {
+          "name": "情绪河流",
+          "artist": "金石",
+          "score": 0.482,
+          "from": "飙升榜",
+          "rank": 7
+        },
+        {
+          "name": "半句再见",
+          "artist": "孙燕姿",
+          "score": 0.431,
+          "from": "热歌榜",
+          "rank": 184
+        },
+        {
+          "name": "红",
+          "artist": "罗言",
+          "score": 0.426,
+          "from": "热歌榜",
+          "rank": 6
+        },
+        {
+          "name": "舍得",
+          "artist": "王唯旖",
+          "score": 0.371,
+          "from": "热歌榜",
+          "rank": 128
+        },
+        {
+          "name": "一个人想着一个人",
+          "artist": "曾沛慈",
+          "score": 0.264,
+          "from": "热歌榜",
+          "rank": 198
+        }
+      ]
+    },
+    {
+      "i": 37,
+      "ok": true,
+      "ms": 7.5,
+      "pool": 302,
+      "cands": 100,
+      "items": [
+        {
+          "name": "It Was Gonna Be You (Extended)",
+          "artist": "Passenger",
+          "score": 0.469,
+          "from": "",
+          "rank": 21,
+          "total": null
+        },
+        {
+          "name": "time machine (feat. aren park)",
+          "artist": "mj apanay/aren park",
+          "score": 0.458,
+          "from": "热歌榜",
+          "rank": 10
+        },
+        {
+          "name": "你想要的",
+          "artist": "颜人中",
+          "score": 0.409,
+          "from": "",
+          "rank": 98,
+          "total": null
+        },
+        {
+          "name": "一个人想着一个人",
+          "artist": "曾沛慈",
+          "score": 0.264,
+          "from": "热歌榜",
+          "rank": 198
+        },
+        {
+          "name": "半句再见",
+          "artist": "孙燕姿",
+          "score": 0.251,
+          "from": "热歌榜",
+          "rank": 184
+        }
+      ]
+    },
+    {
+      "i": 38,
+      "ok": true,
+      "ms": 6.5,
+      "pool": 302,
+      "cands": 100,
+      "items": [
+        {
+          "name": "精卫",
+          "artist": "30年前，50年后",
+          "score": 0.387,
+          "from": "热歌榜",
+          "rank": 196
+        },
+        {
+          "name": "孤雏",
+          "artist": "AGA",
+          "score": 0.383,
+          "from": "热歌榜",
+          "rank": 185
+        },
+        {
+          "name": "成全",
+          "artist": "江辰",
+          "score": 0.365,
+          "from": "热歌榜",
+          "rank": 14
+        },
+        {
+          "name": "Wild Woman",
+          "artist": "Andrea Bejar",
+          "score": 0.353,
+          "from": "",
+          "rank": 35,
+          "total": null
+        },
+        {
+          "name": "一个人想着一个人",
+          "artist": "曾沛慈",
+          "score": 0.264,
+          "from": "热歌榜",
+          "rank": 198
+        }
+      ]
+    },
+    {
+      "i": 39,
+      "ok": true,
+      "ms": 8.4,
+      "pool": 302,
+      "cands": 100,
+      "items": [
+        {
+          "name": "几分之几 (You Complete Me)",
+          "artist": "卢广仲",
+          "score": 0.458,
+          "from": "",
+          "rank": 70,
+          "total": null
+        },
+        {
+          "name": "最后的借口",
+          "artist": "h3R3/罗可Lorkin",
+          "score": 0.379,
+          "from": "热歌榜",
+          "rank": 165
+        },
+        {
+          "name": "Call You Tonight",
+          "artist": "Whitney Houston",
+          "score": 0.374,
+          "from": "热歌榜",
+          "rank": 172
+        },
+        {
+          "name": "釜山往事2012",
+          "artist": "陈小虎",
+          "score": 0.313,
+          "from": "",
+          "rank": 20,
+          "total": null
+        },
+        {
+          "name": "一个人想着一个人",
+          "artist": "曾沛慈",
+          "score": 0.264,
+          "from": "热歌榜",
+          "rank": 198
+        }
+      ]
+    },
+    {
+      "i": 40,
+      "ok": true,
+      "ms": 7.9,
+      "pool": 302,
+      "cands": 100,
+      "items": [
+        {
+          "name": "It Was Gonna Be You",
+          "artist": "Passenger",
+          "score": 0.447,
+          "from": "",
+          "rank": 9,
+          "total": null
+        },
+        {
+          "name": "釜山往事2012",
+          "artist": "陈小虎",
+          "score": 0.313,
+          "from": "",
+          "rank": 20,
+          "total": null
+        },
+        {
+          "name": "一个人想着一个人",
+          "artist": "曾沛慈",
+          "score": 0.264,
+          "from": "热歌榜",
+          "rank": 198
+        },
+        {
+          "name": "半句再见",
+          "artist": "孙燕姿",
+          "score": 0.251,
+          "from": "热歌榜",
+          "rank": 184
+        },
+        {
+          "name": "想你时风起",
+          "artist": "单依纯",
+          "score": 0.249,
+          "from": "热歌榜",
+          "rank": 194
+        }
+      ]
+    },
+    {
+      "i": 41,
+      "ok": true,
+      "ms": 10.9,
+      "pool": 302,
+      "cands": 100,
+      "items": [
+        {
+          "name": "Pale Moonlight",
+          "artist": "宋骏宇/S1ent",
+          "score": 0.494,
+          "from": "",
+          "rank": 1,
+          "total": null
+        },
+        {
+          "name": "很怪很怪",
+          "artist": "周言赫",
+          "score": 0.476,
+          "from": "",
+          "rank": 57,
+          "total": null
+        },
+        {
+          "name": "Angel",
+          "artist": "尹美莱/Tiger JK/비지 (Bizzy)",
+          "score": 0.381,
+          "from": "热歌榜",
+          "rank": 126
+        },
+        {
+          "name": "幻痛药 Hurt And Hurt Ft.LSGCsikoriot四口",
+          "artist": "Tlatre特雷西/LSGCsikoriot",
+          "score": 0.366,
+          "from": "热歌榜",
+          "rank": 148
+        },
+        {
+          "name": "The Way I Still Love You",
+          "artist": "Reynard Silva",
+          "score": 0.359,
+          "from": "热歌榜",
+          "rank": 130
+        }
+      ]
+    },
+    {
+      "i": 42,
+      "ok": true,
+      "ms": 13.7,
+      "pool": 302,
+      "cands": 100,
+      "items": [
+        {
+          "name": "怪咖",
+          "artist": "薛之谦",
+          "score": 0.439,
+          "from": "",
+          "rank": 84,
+          "total": null
+        },
+        {
+          "name": "I Forgot It Was A Dream",
+          "artist": "Galen Crew",
+          "score": 0.432,
+          "from": "",
+          "rank": 2,
+          "total": null
+        },
+        {
+          "name": "两 难",
+          "artist": "加木",
+          "score": 0.421,
+          "from": "热歌榜",
+          "rank": 15
+        },
+        {
+          "name": "想你的夜",
+          "artist": "关喆",
+          "score": 0.268,
+          "from": "热歌榜",
+          "rank": 197
+        },
+        {
+          "name": "一个人想着一个人",
+          "artist": "曾沛慈",
+          "score": 0.264,
+          "from": "热歌榜",
+          "rank": 198
+        }
+      ]
+    },
+    {
+      "i": 43,
+      "ok": true,
+      "ms": 15.8,
+      "pool": 302,
+      "cands": 100,
+      "items": [
+        {
+          "name": "难以忘记的你",
+          "artist": "史超",
+          "score": 0.459,
+          "from": "",
+          "rank": 31,
+          "total": null
+        },
+        {
+          "name": "想你的夜",
+          "artist": "关喆",
+          "score": 0.448,
+          "from": "热歌榜",
+          "rank": 197
+        },
+        {
+          "name": "想你时风起",
+          "artist": "单依纯",
+          "score": 0.429,
+          "from": "热歌榜",
+          "rank": 194
+        },
+        {
+          "name": "Chemical Light",
+          "artist": "Josie Edwards",
+          "score": 0.404,
+          "from": "",
+          "rank": 48,
+          "total": null
+        },
+        {
+          "name": "一个人想着一个人",
+          "artist": "曾沛慈",
+          "score": 0.264,
+          "from": "热歌榜",
+          "rank": 198
+        }
+      ]
+    },
+    {
+      "i": 44,
+      "ok": true,
+      "ms": 14.6,
+      "pool": 302,
+      "cands": 100,
+      "items": [
+        {
+          "name": "再次爱上你",
+          "artist": "金润吉",
+          "score": 0.406,
+          "from": "热歌榜",
+          "rank": 161
+        },
+        {
+          "name": "Kechmekchi Boldum",
+          "artist": "Kamil Jilil",
+          "score": 0.398,
+          "from": "",
+          "rank": 49,
+          "total": null
+        },
+        {
+          "name": "达瓦卓玛",
+          "artist": "尕尔东",
+          "score": 0.387,
+          "from": "",
+          "rank": 30,
+          "total": null
+        },
+        {
+          "name": "想你的夜",
+          "artist": "关喆",
+          "score": 0.268,
+          "from": "热歌榜",
+          "rank": 197
+        },
+        {
+          "name": "一个人想着一个人",
+          "artist": "曾沛慈",
+          "score": 0.264,
+          "from": "热歌榜",
+          "rank": 198
+        }
+      ]
+    },
+    {
+      "i": 45,
+      "ok": true,
+      "ms": 10.8,
+      "pool": 302,
+      "cands": 100,
+      "items": [
+        {
+          "name": "Dear D (亲爱的告诉你)",
+          "artist": "项睿娴",
+          "score": 0.388,
+          "from": "热歌榜",
+          "rank": 123
+        },
+        {
+          "name": "Indigo Bunting",
+          "artist": "Natalie Bergman",
+          "score": 0.386,
+          "from": "",
+          "rank": 39,
+          "total": null
+        },
+        {
+          "name": "慢冷",
+          "artist": "梁静茹",
+          "score": 0.333,
+          "from": "",
+          "rank": 5,
+          "total": null
+        },
+        {
+          "name": "想你的夜",
+          "artist": "关喆",
+          "score": 0.268,
+          "from": "热歌榜",
+          "rank": 197
+        },
+        {
+          "name": "一个人想着一个人",
+          "artist": "曾沛慈",
+          "score": 0.264,
+          "from": "热歌榜",
+          "rank": 198
+        }
+      ]
+    },
+    {
+      "i": 46,
+      "ok": true,
+      "ms": 10,
+      "pool": 302,
+      "cands": 100,
+      "items": [
+        {
+          "name": "睡",
+          "artist": "姜没",
+          "score": 0.475,
+          "from": "",
+          "rank": 15,
+          "total": null
+        },
+        {
+          "name": "把回忆拼好给你",
+          "artist": "王贰浪",
+          "score": 0.47,
+          "from": "热歌榜",
+          "rank": 34
+        },
+        {
+          "name": "Lost",
+          "artist": "满舒克/Jony J",
+          "score": 0.406,
+          "from": "热歌榜",
+          "rank": 138
+        },
+        {
+          "name": "12.31",
+          "artist": "郑润泽",
+          "score": 0.4,
+          "from": "热歌榜",
+          "rank": 134
+        },
+        {
+          "name": "Forget it （feat. Mac Ova Seas）",
+          "artist": "SETI/mac ova seas",
+          "score": 0.381,
+          "from": "热歌榜",
+          "rank": 177
+        }
+      ]
+    },
+    {
+      "i": 47,
+      "ok": true,
+      "ms": 7,
+      "pool": 302,
+      "cands": 100,
+      "items": [
+        {
+          "name": "烂奇迹(不小心惹了上帝)",
+          "artist": "杨羊烊",
+          "score": 0.463,
+          "from": "热歌榜",
+          "rank": 89
+        },
+        {
+          "name": "沦陷",
+          "artist": "贾格JuggShots",
+          "score": 0.442,
+          "from": "热歌榜",
+          "rank": 63
+        },
+        {
+          "name": "DEPENDS",
+          "artist": "XG",
+          "score": 0.437,
+          "from": "热歌榜",
+          "rank": 92
+        },
+        {
+          "name": "熄灭",
+          "artist": "TC",
+          "score": 0.353,
+          "from": "热歌榜",
+          "rank": 101
+        },
+        {
+          "name": "讴歌",
+          "artist": "Vansdaddy",
+          "score": 0.332,
+          "from": "热歌榜",
+          "rank": 150
+        }
+      ]
+    },
+    {
+      "i": 48,
+      "ok": true,
+      "ms": 6.5,
+      "pool": 302,
+      "cands": 100,
+      "items": [
+        {
+          "name": "过期的交易",
+          "artist": "莫染",
+          "score": 0.484,
+          "from": "",
+          "rank": 38,
+          "total": null
+        },
+        {
+          "name": "我爱你",
+          "artist": "王菲",
+          "score": 0.425,
+          "from": "热歌榜",
+          "rank": 95
+        },
+        {
+          "name": "武家坡2021",
+          "artist": "龍猛寺寬度",
+          "score": 0.308,
+          "from": "热歌榜",
+          "rank": 160
+        },
+        {
+          "name": "11",
+          "artist": "队长/黄礼格",
+          "score": 0.235,
+          "from": "热歌榜",
+          "rank": 159
+        },
+        {
+          "name": "Lost",
+          "artist": "满舒克/Jony J",
+          "score": 0.226,
+          "from": "热歌榜",
+          "rank": 138
+        }
+      ]
+    },
+    {
+      "i": 49,
+      "ok": true,
+      "ms": 6.2,
+      "pool": 302,
+      "cands": 100,
+      "items": [
+        {
+          "name": "想自由",
+          "artist": "王安宇",
+          "score": 0.481,
+          "from": "",
+          "rank": 44,
+          "total": null
+        },
+        {
+          "name": "浆果",
+          "artist": "TINY7",
+          "score": 0.403,
+          "from": "热歌榜",
+          "rank": 52
+        },
+        {
+          "name": "11",
+          "artist": "队长/黄礼格",
+          "score": 0.235,
+          "from": "热歌榜",
+          "rank": 159
+        },
+        {
+          "name": "Lost",
+          "artist": "满舒克/Jony J",
+          "score": 0.226,
+          "from": "热歌榜",
+          "rank": 138
+        },
+        {
+          "name": "再次爱上你",
+          "artist": "金润吉",
+          "score": 0.226,
+          "from": "热歌榜",
+          "rank": 161
+        }
+      ]
+    },
+    {
+      "i": 50,
+      "ok": true,
+      "ms": 6.6,
+      "pool": 302,
+      "cands": 100,
+      "items": [
+        {
+          "name": "张桂珍（窗外的桂花开）",
+          "artist": "SUS.",
+          "score": 0.467,
+          "from": "",
+          "rank": 63,
+          "total": null
+        },
+        {
+          "name": "What We Don't Speak",
+          "artist": "Dustin Tebbutt",
+          "score": 0.374,
+          "from": "",
+          "rank": 44,
+          "total": null
+        },
+        {
+          "name": "11",
+          "artist": "队长/黄礼格",
+          "score": 0.235,
+          "from": "热歌榜",
+          "rank": 159
+        },
+        {
+          "name": "Lost",
+          "artist": "满舒克/Jony J",
+          "score": 0.226,
+          "from": "热歌榜",
+          "rank": 138
+        },
+        {
+          "name": "再次爱上你",
+          "artist": "金润吉",
+          "score": 0.226,
+          "from": "热歌榜",
+          "rank": 161
+        }
+      ]
+    },
+    {
+      "i": 51,
+      "ok": true,
+      "ms": 11.2,
+      "pool": 302,
+      "cands": 100,
+      "items": [
+        {
+          "name": "雀跃",
+          "artist": "任然/小来",
+          "score": 0.482,
+          "from": "",
+          "rank": 53,
+          "total": null
+        },
+        {
+          "name": "琵琶曲（东船与西舫）",
+          "artist": "郑浩Z-Hao/冰洁",
+          "score": 0.476,
+          "from": "",
+          "rank": 27,
+          "total": null
+        },
+        {
+          "name": "一个人想着一个人",
+          "artist": "曾沛慈",
+          "score": 0.444,
+          "from": "热歌榜",
+          "rank": 198
+        },
+        {
+          "name": "算了吧",
+          "artist": "Aioz/张天枢/刘思达",
+          "score": 0.421,
+          "from": "热歌榜",
+          "rank": 191
+        },
+        {
+          "name": "Whatever Happens",
+          "artist": "Michael Jackson",
+          "score": 0.348,
+          "from": "热歌榜",
+          "rank": 164
+        }
+      ]
+    },
+    {
+      "i": 52,
+      "ok": true,
+      "ms": 7.7,
+      "pool": 302,
+      "cands": 100,
+      "items": [
+        {
+          "name": "烟",
+          "artist": "藤竹京",
+          "score": 0.463,
+          "from": "",
+          "rank": 18,
+          "total": null
+        },
+        {
+          "name": "Love is Blind (Feat. Jung Kook of BTS)",
+          "artist": "Code Kunst/Jung Kook",
+          "score": 0.457,
+          "from": "飙升榜",
+          "rank": 2
+        },
+        {
+          "name": "两个我们 (DJ版)",
+          "artist": "TieZ",
+          "score": 0.453,
+          "from": "",
+          "rank": 17,
+          "total": null
+        },
+        {
+          "name": "该怎么办",
+          "artist": "TC",
+          "score": 0.414,
+          "from": "热歌榜",
+          "rank": 192
+        },
+        {
+          "name": "遇上你之前的我",
+          "artist": "Gareth.T",
+          "score": 0.41,
+          "from": "热歌榜",
+          "rank": 166
+        }
+      ]
+    },
+    {
+      "i": 53,
+      "ok": true,
+      "ms": 6.7,
+      "pool": 302,
+      "cands": 100,
+      "items": [
+        {
+          "name": "新地球",
+          "artist": "林俊杰",
+          "score": 0.474,
+          "from": "",
+          "rank": 58,
+          "total": null
+        },
+        {
+          "name": "Hong Kong (feat. 王菲季候风)",
+          "artist": "The Weeknd",
+          "score": 0.466,
+          "from": "热歌榜",
+          "rank": 33
+        },
+        {
+          "name": "一个人想着一个人",
+          "artist": "曾沛慈",
+          "score": 0.264,
+          "from": "热歌榜",
+          "rank": 198
+        },
+        {
+          "name": "算了吧",
+          "artist": "Aioz/张天枢/刘思达",
+          "score": 0.241,
+          "from": "热歌榜",
+          "rank": 191
+        },
+        {
+          "name": "11",
+          "artist": "队长/黄礼格",
+          "score": 0.235,
+          "from": "热歌榜",
+          "rank": 159
+        }
+      ]
+    },
+    {
+      "i": 54,
+      "ok": true,
+      "ms": 5.9,
+      "pool": 302,
+      "cands": 100,
+      "items": [
+        {
+          "name": "老男孩(DJ版1.1X)",
+          "artist": "DJ小楷",
+          "score": 0.43,
+          "from": "",
+          "rank": 65,
+          "total": null
+        },
+        {
+          "name": "第57次取消发送",
+          "artist": "菲菲公主（陆绮菲）",
+          "score": 0.411,
+          "from": "",
+          "rank": 51,
+          "total": null
+        },
+        {
+          "name": "一个人想着一个人",
+          "artist": "曾沛慈",
+          "score": 0.264,
+          "from": "热歌榜",
+          "rank": 198
+        },
+        {
+          "name": "算了吧",
+          "artist": "Aioz/张天枢/刘思达",
+          "score": 0.241,
+          "from": "热歌榜",
+          "rank": 191
+        },
+        {
+          "name": "11",
+          "artist": "队长/黄礼格",
+          "score": 0.235,
+          "from": "热歌榜",
+          "rank": 159
+        }
+      ]
+    },
+    {
+      "i": 55,
+      "ok": true,
+      "ms": 6.4,
+      "pool": 302,
+      "cands": 100,
+      "items": [
+        {
+          "name": "Gravedigger",
+          "artist": "Josie Edwards",
+          "score": 0.405,
+          "from": "",
+          "rank": 43,
+          "total": null
+        },
+        {
+          "name": "情绪河流",
+          "artist": "金石",
+          "score": 0.302,
+          "from": "飙升榜",
+          "rank": 7
+        },
+        {
+          "name": "一个人想着一个人",
+          "artist": "曾沛慈",
+          "score": 0.264,
+          "from": "热歌榜",
+          "rank": 198
+        },
+        {
+          "name": "算了吧",
+          "artist": "Aioz/张天枢/刘思达",
+          "score": 0.241,
+          "from": "热歌榜",
+          "rank": 191
+        },
+        {
+          "name": "11",
+          "artist": "队长/黄礼格",
+          "score": 0.235,
+          "from": "热歌榜",
+          "rank": 159
+        }
+      ]
+    },
+    {
+      "i": 56,
+      "ok": true,
+      "ms": 10.9,
+      "pool": 302,
+      "cands": 100,
+      "items": [
+        {
+          "name": "就让风吹啊吹",
+          "artist": "ZT",
+          "score": 0.499,
+          "from": "",
+          "rank": 32,
+          "total": null
+        },
+        {
+          "name": "空空如也",
+          "artist": "任然",
+          "score": 0.49,
+          "from": "",
+          "rank": 25,
+          "total": null
+        },
+        {
+          "name": "不将就",
+          "artist": "李荣浩",
+          "score": 0.394,
+          "from": "热歌榜",
+          "rank": 189
+        },
+        {
+          "name": "该怎么办",
+          "artist": "TC",
+          "score": 0.234,
+          "from": "热歌榜",
+          "rank": 192
+        },
+        {
+          "name": "遇上你之前的我",
+          "artist": "Gareth.T",
+          "score": 0.23,
+          "from": "热歌榜",
+          "rank": 166
+        }
+      ]
+    },
+    {
+      "i": 57,
+      "ok": true,
+      "ms": 8.4,
+      "pool": 302,
+      "cands": 100,
+      "items": [
+        {
+          "name": "当冬夜渐暖",
+          "artist": "孙燕姿",
+          "score": 0.482,
+          "from": "",
+          "rank": 73,
+          "total": null
+        },
+        {
+          "name": "美人鱼",
+          "artist": "林俊杰",
+          "score": 0.459,
+          "from": "热歌榜",
+          "rank": 41
+        },
+        {
+          "name": "天外来物",
+          "artist": "薛之谦",
+          "score": 0.458,
+          "from": "热歌榜",
+          "rank": 78
+        },
+        {
+          "name": "该怎么办",
+          "artist": "TC",
+          "score": 0.234,
+          "from": "热歌榜",
+          "rank": 192
+        },
+        {
+          "name": "遇上你之前的我",
+          "artist": "Gareth.T",
+          "score": 0.23,
+          "from": "热歌榜",
+          "rank": 166
+        }
+      ]
+    },
+    {
+      "i": 58,
+      "ok": true,
+      "ms": 6.9,
+      "pool": 302,
+      "cands": 100,
+      "items": [
+        {
+          "name": "琵琶曲",
+          "artist": "苏也莉/霓虹兔",
+          "score": 0.467,
+          "from": "",
+          "rank": 46,
+          "total": null
+        },
+        {
+          "name": "Never Occurs To Me",
+          "artist": "Ruby Plume",
+          "score": 0.454,
+          "from": "",
+          "rank": 29,
+          "total": null
+        },
+        {
+          "name": "才二十三",
+          "artist": "方大同",
+          "score": 0.396,
+          "from": "热歌榜",
+          "rank": 147
+        },
+        {
+          "name": "该怎么办",
+          "artist": "TC",
+          "score": 0.234,
+          "from": "热歌榜",
+          "rank": 192
+        },
+        {
+          "name": "遇上你之前的我",
+          "artist": "Gareth.T",
+          "score": 0.23,
+          "from": "热歌榜",
+          "rank": 166
+        }
+      ]
+    },
+    {
+      "i": 59,
+      "ok": true,
+      "ms": 5.9,
+      "pool": 302,
+      "cands": 100,
+      "items": [
+        {
+          "name": "十二月的奇迹 (Miracles in December)",
+          "artist": "EXO",
+          "score": 0.459,
+          "from": "",
+          "rank": 21,
+          "total": null
+        },
+        {
+          "name": "明知故犯",
+          "artist": "Max李玄",
+          "score": 0.451,
+          "from": "热歌榜",
+          "rank": 22
+        },
+        {
+          "name": "该怎么办",
+          "artist": "TC",
+          "score": 0.234,
+          "from": "热歌榜",
+          "rank": 192
+        },
+        {
+          "name": "遇上你之前的我",
+          "artist": "Gareth.T",
+          "score": 0.23,
+          "from": "热歌榜",
+          "rank": 166
+        },
+        {
+          "name": "拉过勾的",
+          "artist": "陆虎",
+          "score": 0.222,
+          "from": "热歌榜",
+          "rank": 141
+        }
+      ]
+    },
+    {
+      "i": 60,
+      "ok": true,
+      "ms": 6,
+      "pool": 302,
+      "cands": 100,
+      "items": [
+        {
+          "name": "开口前 (Live)",
+          "artist": "容祖儿/薛之谦/周深/刘宇宁/黄子弘凡/希林娜依高/陈立农/喻言/蒋敦豪/王一珩OneSD/R.E.D",
+          "score": 0.449,
+          "from": "",
+          "rank": 23,
+          "total": null
+        },
+        {
+          "name": "谦让",
+          "artist": "霓虹兔/苏也莉",
+          "score": 0.445,
+          "from": "",
+          "rank": 75,
+          "total": null
+        },
+        {
+          "name": "该怎么办",
+          "artist": "TC",
+          "score": 0.234,
+          "from": "热歌榜",
+          "rank": 192
+        },
+        {
+          "name": "遇上你之前的我",
+          "artist": "Gareth.T",
+          "score": 0.23,
+          "from": "热歌榜",
+          "rank": 166
+        },
+        {
+          "name": "拉过勾的",
+          "artist": "陆虎",
+          "score": 0.222,
+          "from": "热歌榜",
+          "rank": 141
+        }
+      ]
+    },
+    {
+      "i": 61,
+      "ok": true,
+      "ms": 9.9,
+      "pool": 302,
+      "cands": 100,
+      "items": [
+        {
+          "name": "我曾诅咒你",
+          "artist": "槑槑MEIMEI乐队",
+          "score": 0.472,
+          "from": "热歌榜",
+          "rank": 34
+        },
+        {
+          "name": "Wishing Stone",
+          "artist": "Sarah Julia",
+          "score": 0.436,
+          "from": "",
+          "rank": 16,
+          "total": null
+        },
+        {
+          "name": "指纹",
+          "artist": "杜宣达",
+          "score": 0.432,
+          "from": "热歌榜",
+          "rank": 133
+        },
+        {
+          "name": "再次爱上你",
+          "artist": "金润吉",
+          "score": 0.226,
+          "from": "热歌榜",
+          "rank": 161
+        },
+        {
+          "name": "拉过勾的",
+          "artist": "陆虎",
+          "score": 0.222,
+          "from": "热歌榜",
+          "rank": 141
+        }
+      ]
+    },
+    {
+      "i": 62,
+      "ok": true,
+      "ms": 7.3,
+      "pool": 302,
+      "cands": 100,
+      "items": [
+        {
+          "name": "出现又离开 (Live)",
+          "artist": "梁博",
+          "score": 0.452,
+          "from": "热歌榜",
+          "rank": 44
+        },
+        {
+          "name": "这一切没有想象的那么糟",
+          "artist": "万晓利",
+          "score": 0.434,
+          "from": "",
+          "rank": 12,
+          "total": null
+        },
+        {
+          "name": "无 意",
+          "artist": "加木/Demxntia",
+          "score": 0.423,
+          "from": "热歌榜",
+          "rank": 71
+        },
+        {
+          "name": "指纹",
+          "artist": "杜宣达",
+          "score": 0.252,
+          "from": "热歌榜",
+          "rank": 133
+        },
+        {
+          "name": "再次爱上你",
+          "artist": "金润吉",
+          "score": 0.226,
+          "from": "热歌榜",
+          "rank": 161
+        }
+      ]
+    },
+    {
+      "i": 63,
+      "ok": true,
+      "ms": 6.4,
+      "pool": 302,
+      "cands": 100,
+      "items": [
+        {
+          "name": "25°C",
+          "artist": "万妮达Vinida Weng",
+          "score": 0.443,
+          "from": "热歌榜",
+          "rank": 6
+        },
+        {
+          "name": "Renegade",
+          "artist": "THE SQUAD/IVE/PUBG",
+          "score": 0.417,
+          "from": "飙升榜",
+          "rank": 79
+        },
+        {
+          "name": "指纹",
+          "artist": "杜宣达",
+          "score": 0.252,
+          "from": "热歌榜",
+          "rank": 133
+        },
+        {
+          "name": "再次爱上你",
+          "artist": "金润吉",
+          "score": 0.226,
+          "from": "热歌榜",
+          "rank": 161
+        },
+        {
+          "name": "拉过勾的",
+          "artist": "陆虎",
+          "score": 0.222,
+          "from": "热歌榜",
+          "rank": 141
+        }
+      ]
+    },
+    {
+      "i": 64,
+      "ok": true,
+      "ms": 8.5,
+      "pool": 302,
+      "cands": 100,
+      "items": [
+        {
+          "name": "忘不掉的你",
+          "artist": "h3R3",
+          "score": 0.441,
+          "from": "热歌榜",
+          "rank": 26
+        },
+        {
+          "name": "离经叛道者该当何罪",
+          "artist": "祝六一",
+          "score": 0.409,
+          "from": "",
+          "rank": 17,
+          "total": null
+        },
+        {
+          "name": "指纹",
+          "artist": "杜宣达",
+          "score": 0.252,
+          "from": "热歌榜",
+          "rank": 133
+        },
+        {
+          "name": "再次爱上你",
+          "artist": "金润吉",
+          "score": 0.226,
+          "from": "热歌榜",
+          "rank": 161
+        },
+        {
+          "name": "拉过勾的",
+          "artist": "陆虎",
+          "score": 0.222,
+          "from": "热歌榜",
+          "rank": 141
+        }
+      ]
+    },
+    {
+      "i": 65,
+      "ok": true,
+      "ms": 9.1,
+      "pool": 302,
+      "cands": 100,
+      "items": [
+        {
+          "name": "연애의 조건 (LOVE OPTIONS)",
+          "artist": "BESTie",
+          "score": 0.429,
+          "from": "热歌榜",
+          "rank": 14
+        },
+        {
+          "name": "Tell Me Why",
+          "artist": "Alex Hager",
+          "score": 0.398,
+          "from": "",
+          "rank": 32,
+          "total": null
+        },
+        {
+          "name": "指纹",
+          "artist": "杜宣达",
+          "score": 0.252,
+          "from": "热歌榜",
+          "rank": 133
+        },
+        {
+          "name": "再次爱上你",
+          "artist": "金润吉",
+          "score": 0.226,
+          "from": "热歌榜",
+          "rank": 161
+        },
+        {
+          "name": "拉过勾的",
+          "artist": "陆虎",
+          "score": 0.222,
+          "from": "热歌榜",
+          "rank": 141
+        }
+      ]
+    },
+    {
+      "i": 66,
+      "ok": true,
+      "ms": 9.8,
+      "pool": 302,
+      "cands": 100,
+      "items": [
+        {
+          "name": "疑心病",
+          "artist": "任然",
+          "score": 0.451,
+          "from": "",
+          "rank": 59,
+          "total": null
+        },
+        {
+          "name": "绝世牡丹",
+          "artist": "Accco小爱（写歌版）",
+          "score": 0.444,
+          "from": "",
+          "rank": 49,
+          "total": null
+        },
+        {
+          "name": "读心术",
+          "artist": "卓文萱",
+          "score": 0.409,
+          "from": "热歌榜",
+          "rank": 143
+        },
+        {
+          "name": "想你时风起",
+          "artist": "单依纯",
+          "score": 0.249,
+          "from": "热歌榜",
+          "rank": 194
+        },
+        {
+          "name": "算了吧",
+          "artist": "Aioz/张天枢/刘思达",
+          "score": 0.241,
+          "from": "热歌榜",
+          "rank": 191
+        }
+      ]
+    },
+    {
+      "i": 67,
+      "ok": true,
+      "ms": 7.5,
+      "pool": 302,
+      "cands": 100,
+      "items": [
+        {
+          "name": "Ary Bory (Helfer Folk Version)",
+          "artist": "Sainkho Namtchylak/Helfer",
+          "score": 0.438,
+          "from": "",
+          "rank": 25,
+          "total": null
+        },
+        {
+          "name": "The Wheel",
+          "artist": "Lizzy McAlpine/The Hunger Games",
+          "score": 0.435,
+          "from": "",
+          "rank": 36,
+          "total": null
+        },
+        {
+          "name": "来不及爱你",
+          "artist": "h3R3",
+          "score": 0.431,
+          "from": "",
+          "rank": 97,
+          "total": null
+        },
+        {
+          "name": "拉过勾的",
+          "artist": "陆虎",
+          "score": 0.402,
+          "from": "热歌榜",
+          "rank": 141
+        },
+        {
+          "name": "想你时风起",
+          "artist": "单依纯",
+          "score": 0.249,
+          "from": "热歌榜",
+          "rank": 194
+        }
+      ]
+    },
+    {
+      "i": 68,
+      "ok": true,
+      "ms": 6.9,
+      "pool": 302,
+      "cands": 100,
+      "items": [
+        {
+          "name": "超级棒棒糖",
+          "artist": "霓虹兔",
+          "score": 0.431,
+          "from": "",
+          "rank": 11,
+          "total": null
+        },
+        {
+          "name": "漾（Chill N Damn）",
+          "artist": "The Seer/X80",
+          "score": 0.428,
+          "from": "",
+          "rank": 94,
+          "total": null
+        },
+        {
+          "name": "想你时风起",
+          "artist": "单依纯",
+          "score": 0.249,
+          "from": "热歌榜",
+          "rank": 194
+        },
+        {
+          "name": "算了吧",
+          "artist": "Aioz/张天枢/刘思达",
+          "score": 0.241,
+          "from": "热歌榜",
+          "rank": 191
+        },
+        {
+          "name": "读心术",
+          "artist": "卓文萱",
+          "score": 0.229,
+          "from": "热歌榜",
+          "rank": 143
+        }
+      ]
+    },
+    {
+      "i": 69,
+      "ok": true,
+      "ms": 6.1,
+      "pool": 302,
+      "cands": 100,
+      "items": [
+        {
+          "name": "周旋",
+          "artist": "王以太/艾热 AIR",
+          "score": 0.422,
+          "from": "热歌榜",
+          "rank": 94
+        },
+        {
+          "name": "Seidh",
+          "artist": "Heilung",
+          "score": 0.348,
+          "from": "",
+          "rank": 46,
+          "total": null
+        },
+        {
+          "name": "想你时风起",
+          "artist": "单依纯",
+          "score": 0.249,
+          "from": "热歌榜",
+          "rank": 194
+        },
+        {
+          "name": "算了吧",
+          "artist": "Aioz/张天枢/刘思达",
+          "score": 0.241,
+          "from": "热歌榜",
+          "rank": 191
+        },
+        {
+          "name": "读心术",
+          "artist": "卓文萱",
+          "score": 0.229,
+          "from": "热歌榜",
+          "rank": 143
+        }
+      ]
+    },
+    {
+      "i": 70,
+      "ok": true,
+      "ms": 6.5,
+      "pool": 302,
+      "cands": 100,
+      "items": [
+        {
+          "name": "就让风吹啊吹",
+          "artist": "ZT",
+          "score": 0.319,
+          "from": "",
+          "rank": 32,
+          "total": null
+        },
+        {
+          "name": "过期的交易",
+          "artist": "莫染",
+          "score": 0.304,
+          "from": "",
+          "rank": 38,
+          "total": null
+        },
+        {
+          "name": "想你时风起",
+          "artist": "单依纯",
+          "score": 0.249,
+          "from": "热歌榜",
+          "rank": 194
+        },
+        {
+          "name": "算了吧",
+          "artist": "Aioz/张天枢/刘思达",
+          "score": 0.241,
+          "from": "热歌榜",
+          "rank": 191
+        },
+        {
+          "name": "读心术",
+          "artist": "卓文萱",
+          "score": 0.229,
+          "from": "热歌榜",
+          "rank": 143
+        }
+      ]
+    },
+    {
+      "i": 71,
+      "ok": true,
+      "ms": 10.1,
+      "pool": 302,
+      "cands": 100,
+      "items": [
+        {
+          "name": "江南雪",
+          "artist": "礼越",
+          "score": 0.475,
+          "from": "热歌榜",
+          "rank": 39
+        },
+        {
+          "name": "Boomerang (Extended)",
+          "artist": "Passenger",
+          "score": 0.463,
+          "from": "",
+          "rank": 19,
+          "total": null
+        },
+        {
+          "name": "茫",
+          "artist": "李润祺",
+          "score": 0.392,
+          "from": "热歌榜",
+          "rank": 111
+        },
+        {
+          "name": "唯一",
+          "artist": "告五人",
+          "score": 0.354,
+          "from": "热歌榜",
+          "rank": 153
+        },
+        {
+          "name": "想你的夜",
+          "artist": "关喆",
+          "score": 0.268,
+          "from": "热歌榜",
+          "rank": 197
+        }
+      ]
+    },
+    {
+      "i": 72,
+      "ok": true,
+      "ms": 8,
+      "pool": 302,
+      "cands": 100,
+      "items": [
+        {
+          "name": "情绪河流",
+          "artist": "金石",
+          "score": 0.482,
+          "from": "飙升榜",
+          "rank": 7
+        },
+        {
+          "name": "Breathe In",
+          "artist": "Joshua Hyslop",
+          "score": 0.428,
+          "from": "",
+          "rank": 27,
+          "total": null
+        },
+        {
+          "name": "Kiss My Soul (I want you kiss kiss)",
+          "artist": "Viik潘唯奇",
+          "score": 0.421,
+          "from": "",
+          "rank": 67,
+          "total": null
+        },
+        {
+          "name": "想你的夜",
+          "artist": "关喆",
+          "score": 0.268,
+          "from": "热歌榜",
+          "rank": 197
+        },
+        {
+          "name": "想你时风起",
+          "artist": "单依纯",
+          "score": 0.249,
+          "from": "热歌榜",
+          "rank": 194
+        }
+      ]
+    },
+    {
+      "i": 73,
+      "ok": true,
+      "ms": 6.5,
+      "pool": 302,
+      "cands": 100,
+      "items": [
+        {
+          "name": "It Was Gonna Be You (Extended)",
+          "artist": "Passenger",
+          "score": 0.469,
+          "from": "",
+          "rank": 21,
+          "total": null
+        },
+        {
+          "name": "你想要的",
+          "artist": "颜人中",
+          "score": 0.409,
+          "from": "",
+          "rank": 98,
+          "total": null
+        },
+        {
+          "name": "想你的夜",
+          "artist": "关喆",
+          "score": 0.268,
+          "from": "热歌榜",
+          "rank": 197
+        },
+        {
+          "name": "想你时风起",
+          "artist": "单依纯",
+          "score": 0.249,
+          "from": "热歌榜",
+          "rank": 194
+        },
+        {
+          "name": "读心术",
+          "artist": "卓文萱",
+          "score": 0.229,
+          "from": "热歌榜",
+          "rank": 143
+        }
+      ]
+    },
+    {
+      "i": 74,
+      "ok": true,
+      "ms": 5.9,
+      "pool": 302,
+      "cands": 100,
+      "items": [
+        {
+          "name": "Dawn",
+          "artist": "Joshua Hyslop",
+          "score": 0.393,
+          "from": "",
+          "rank": 18,
+          "total": null
+        },
+        {
+          "name": "孤雏",
+          "artist": "AGA",
+          "score": 0.383,
+          "from": "热歌榜",
+          "rank": 185
+        },
+        {
+          "name": "Roadkill",
+          "artist": "Katie Gregson-MacLeod",
+          "score": 0.38,
+          "from": "",
+          "rank": 42,
+          "total": null
+        },
+        {
+          "name": "想你的夜",
+          "artist": "关喆",
+          "score": 0.268,
+          "from": "热歌榜",
+          "rank": 197
+        },
+        {
+          "name": "想你时风起",
+          "artist": "单依纯",
+          "score": 0.249,
+          "from": "热歌榜",
+          "rank": 194
+        }
+      ]
+    },
+    {
+      "i": 75,
+      "ok": true,
+      "ms": 6,
+      "pool": 302,
+      "cands": 100,
+      "items": [
+        {
+          "name": "过期的交易",
+          "artist": "莫染",
+          "score": 0.304,
+          "from": "",
+          "rank": 38,
+          "total": null
+        },
+        {
+          "name": "情绪河流",
+          "artist": "金石",
+          "score": 0.302,
+          "from": "飙升榜",
+          "rank": 7
+        },
+        {
+          "name": "想你的夜",
+          "artist": "关喆",
+          "score": 0.268,
+          "from": "热歌榜",
+          "rank": 197
+        },
+        {
+          "name": "想你时风起",
+          "artist": "单依纯",
+          "score": 0.249,
+          "from": "热歌榜",
+          "rank": 194
+        },
+        {
+          "name": "读心术",
+          "artist": "卓文萱",
+          "score": 0.229,
+          "from": "热歌榜",
+          "rank": 143
+        }
+      ]
+    },
+    {
+      "i": 76,
+      "ok": true,
+      "ms": 10.7,
+      "pool": 302,
+      "cands": 100,
+      "items": [
+        {
+          "name": "釜山往事2012",
+          "artist": "陈小虎",
+          "score": 0.493,
+          "from": "",
+          "rank": 20,
+          "total": null
+        },
+        {
+          "name": "生如歌",
+          "artist": "周深",
+          "score": 0.489,
+          "from": "飙升榜",
+          "rank": 33
+        },
+        {
+          "name": "精卫",
+          "artist": "30年前，50年后",
+          "score": 0.387,
+          "from": "热歌榜",
+          "rank": 196
+        },
+        {
+          "name": "舍得",
+          "artist": "王唯旖",
+          "score": 0.371,
+          "from": "热歌榜",
+          "rank": 128
+        },
+        {
+          "name": "NEON",
+          "artist": "A2O LITE/A2O",
+          "score": 0.355,
+          "from": "热歌榜",
+          "rank": 135
+        }
+      ]
+    },
+    {
+      "i": 77,
+      "ok": true,
+      "ms": 7.7,
+      "pool": 302,
+      "cands": 100,
+      "items": [
+        {
+          "name": "Mendin Bézar Bolma Aldirap",
+          "artist": "سەنۇبەر تۇرسۇن",
+          "score": 0.459,
+          "from": "",
+          "rank": 41,
+          "total": null
+        },
+        {
+          "name": "几分之几 (You Complete Me)",
+          "artist": "卢广仲",
+          "score": 0.458,
+          "from": "",
+          "rank": 70,
+          "total": null
+        },
+        {
+          "name": "It Was Gonna Be You",
+          "artist": "Passenger",
+          "score": 0.447,
+          "from": "",
+          "rank": 9,
+          "total": null
+        },
+        {
+          "name": "Call You Tonight",
+          "artist": "Whitney Houston",
+          "score": 0.374,
+          "from": "热歌榜",
+          "rank": 172
+        },
+        {
+          "name": "一个人想着一个人",
+          "artist": "曾沛慈",
+          "score": 0.264,
+          "from": "热歌榜",
+          "rank": 198
+        }
+      ]
+    },
+    {
+      "i": 78,
+      "ok": true,
+      "ms": 6.1,
+      "pool": 302,
+      "cands": 100,
+      "items": [
+        {
+          "name": "说书人，守灵人，盗墓者，预言家",
+          "artist": "The Seer/X80",
+          "score": 0.437,
+          "from": "飙升榜",
+          "rank": 16
+        },
+        {
+          "name": "十二月的奇迹",
+          "artist": "罗言",
+          "score": 0.432,
+          "from": "",
+          "rank": 30,
+          "total": null
+        },
+        {
+          "name": "一个人想着一个人",
+          "artist": "曾沛慈",
+          "score": 0.264,
+          "from": "热歌榜",
+          "rank": 198
+        },
+        {
+          "name": "想你时风起",
+          "artist": "单依纯",
+          "score": 0.249,
+          "from": "热歌榜",
+          "rank": 194
+        },
+        {
+          "name": "该怎么办",
+          "artist": "TC",
+          "score": 0.234,
+          "from": "热歌榜",
+          "rank": 192
+        }
+      ]
+    },
+    {
+      "i": 79,
+      "ok": true,
+      "ms": 6.8,
+      "pool": 302,
+      "cands": 100,
+      "items": [
+        {
+          "name": "Marry",
+          "artist": "Top Barry/INDEcompany",
+          "score": 0.401,
+          "from": "热歌榜",
+          "rank": 78
+        },
+        {
+          "name": "Petrichor",
+          "artist": "Andrea Bejar",
+          "score": 0.356,
+          "from": "",
+          "rank": 28,
+          "total": null
+        },
+        {
+          "name": "一个人想着一个人",
+          "artist": "曾沛慈",
+          "score": 0.264,
+          "from": "热歌榜",
+          "rank": 198
+        },
+        {
+          "name": "想你时风起",
+          "artist": "单依纯",
+          "score": 0.249,
+          "from": "热歌榜",
+          "rank": 194
+        },
+        {
+          "name": "该怎么办",
+          "artist": "TC",
+          "score": 0.234,
+          "from": "热歌榜",
+          "rank": 192
+        }
+      ]
+    },
+    {
+      "i": 80,
+      "ok": true,
+      "ms": 6.4,
+      "pool": 302,
+      "cands": 100,
+      "items": [
+        {
+          "name": "难以忘记的你",
+          "artist": "史超",
+          "score": 0.459,
+          "from": "",
+          "rank": 31,
+          "total": null
+        },
+        {
+          "name": "釜山往事2012",
+          "artist": "陈小虎",
+          "score": 0.313,
+          "from": "",
+          "rank": 20,
+          "total": null
+        },
+        {
+          "name": "一个人想着一个人",
+          "artist": "曾沛慈",
+          "score": 0.264,
+          "from": "热歌榜",
+          "rank": 198
+        },
+        {
+          "name": "想你时风起",
+          "artist": "单依纯",
+          "score": 0.249,
+          "from": "热歌榜",
+          "rank": 194
+        },
+        {
+          "name": "该怎么办",
+          "artist": "TC",
+          "score": 0.234,
+          "from": "热歌榜",
+          "rank": 192
+        }
+      ]
+    },
+    {
+      "i": 81,
+      "ok": true,
+      "ms": 11.1,
+      "pool": 302,
+      "cands": 100,
+      "items": [
+        {
+          "name": "慢冷",
+          "artist": "梁静茹",
+          "score": 0.513,
+          "from": "",
+          "rank": 5,
+          "total": null
+        },
+        {
+          "name": "Pale Moonlight",
+          "artist": "宋骏宇/S1ent",
+          "score": 0.494,
+          "from": "",
+          "rank": 1,
+          "total": null
+        },
+        {
+          "name": "淘汰",
+          "artist": "陈奕迅",
+          "score": 0.453,
+          "from": "热歌榜",
+          "rank": 180
+        },
+        {
+          "name": "想你的夜",
+          "artist": "关喆",
+          "score": 0.448,
+          "from": "热歌榜",
+          "rank": 197
+        },
+        {
+          "name": "半句再见",
+          "artist": "孙燕姿",
+          "score": 0.431,
+          "from": "热歌榜",
+          "rank": 184
+        }
+      ]
+    },
+    {
+      "i": 82,
+      "ok": true,
+      "ms": 7.6,
+      "pool": 302,
+      "cands": 100,
+      "items": [
+        {
+          "name": "于是",
+          "artist": "郑润泽",
+          "score": 0.445,
+          "from": "热歌榜",
+          "rank": 17
+        },
+        {
+          "name": "两 难",
+          "artist": "加木",
+          "score": 0.421,
+          "from": "热歌榜",
+          "rank": 15
+        },
+        {
+          "name": "Call your name <Gv>",
+          "artist": "澤野弘之/R!N/Gemie",
+          "score": 0.413,
+          "from": "热歌榜",
+          "rank": 58
+        },
+        {
+          "name": "淘汰",
+          "artist": "陈奕迅",
+          "score": 0.273,
+          "from": "热歌榜",
+          "rank": 180
+        },
+        {
+          "name": "想你的夜",
+          "artist": "关喆",
+          "score": 0.268,
+          "from": "热歌榜",
+          "rank": 197
+        }
+      ]
+    },
+    {
+      "i": 83,
+      "ok": true,
+      "ms": 6.3,
+      "pool": 302,
+      "cands": 100,
+      "items": [
+        {
+          "name": "You Are All I Need",
+          "artist": "FLY COAST/二宮愛",
+          "score": 0.409,
+          "from": "热歌榜",
+          "rank": 64
+        },
+        {
+          "name": "Kechmekchi Boldum",
+          "artist": "Kamil Jilil",
+          "score": 0.398,
+          "from": "",
+          "rank": 49,
+          "total": null
+        },
+        {
+          "name": "淘汰",
+          "artist": "陈奕迅",
+          "score": 0.273,
+          "from": "热歌榜",
+          "rank": 180
+        },
+        {
+          "name": "想你的夜",
+          "artist": "关喆",
+          "score": 0.268,
+          "from": "热歌榜",
+          "rank": 197
+        },
+        {
+          "name": "指纹",
+          "artist": "杜宣达",
+          "score": 0.252,
+          "from": "热歌榜",
+          "rank": 133
+        }
+      ]
+    },
+    {
+      "i": 84,
+      "ok": true,
+      "ms": 6.4,
+      "pool": 302,
+      "cands": 100,
+      "items": [
+        {
+          "name": "达瓦卓玛",
+          "artist": "尕尔东",
+          "score": 0.387,
+          "from": "",
+          "rank": 30,
+          "total": null
+        },
+        {
+          "name": "成全",
+          "artist": "江辰",
+          "score": 0.365,
+          "from": "热歌榜",
+          "rank": 14
+        },
+        {
+          "name": "淘汰",
+          "artist": "陈奕迅",
+          "score": 0.273,
+          "from": "热歌榜",
+          "rank": 180
+        },
+        {
+          "name": "想你的夜",
+          "artist": "关喆",
+          "score": 0.268,
+          "from": "热歌榜",
+          "rank": 197
+        },
+        {
+          "name": "指纹",
+          "artist": "杜宣达",
+          "score": 0.252,
+          "from": "热歌榜",
+          "rank": 133
+        }
+      ]
+    },
+    {
+      "i": 85,
+      "ok": true,
+      "ms": 7.6,
+      "pool": 302,
+      "cands": 100,
+      "items": [
+        {
+          "name": "Forget it （feat. Mac Ova Seas）",
+          "artist": "SETI/mac ova seas",
+          "score": 0.381,
+          "from": "热歌榜",
+          "rank": 177
+        },
+        {
+          "name": "慢冷",
+          "artist": "梁静茹",
+          "score": 0.333,
+          "from": "",
+          "rank": 5,
+          "total": null
+        },
+        {
+          "name": "Pale Moonlight",
+          "artist": "宋骏宇/S1ent",
+          "score": 0.314,
+          "from": "",
+          "rank": 1,
+          "total": null
+        },
+        {
+          "name": "淘汰",
+          "artist": "陈奕迅",
+          "score": 0.273,
+          "from": "热歌榜",
+          "rank": 180
+        },
+        {
+          "name": "想你的夜",
+          "artist": "关喆",
+          "score": 0.268,
+          "from": "热歌榜",
+          "rank": 197
+        }
+      ]
+    },
+    {
+      "i": 86,
+      "ok": true,
+      "ms": 10.2,
+      "pool": 302,
+      "cands": 100,
+      "items": [
+        {
+          "name": "睡",
+          "artist": "姜没",
+          "score": 0.475,
+          "from": "",
+          "rank": 15,
+          "total": null
+        },
+        {
+          "name": "茉茉",
+          "artist": "Nzwin 黄跃成",
+          "score": 0.464,
+          "from": "热歌榜",
+          "rank": 11
+        },
+        {
+          "name": "Angel",
+          "artist": "尹美莱/Tiger JK/비지 (Bizzy)",
+          "score": 0.381,
+          "from": "热歌榜",
+          "rank": 126
+        },
+        {
+          "name": "最后的借口",
+          "artist": "h3R3/罗可Lorkin",
+          "score": 0.379,
+          "from": "热歌榜",
+          "rank": 165
+        },
+        {
+          "name": "幻痛药 Hurt And Hurt Ft.LSGCsikoriot四口",
+          "artist": "Tlatre特雷西/LSGCsikoriot",
+          "score": 0.366,
+          "from": "热歌榜",
+          "rank": 148
+        }
+      ]
+    },
+    {
+      "i": 87,
+      "ok": true,
+      "ms": 6.9,
+      "pool": 302,
+      "cands": 100,
+      "items": [
+        {
+          "name": "DEPENDS",
+          "artist": "XG",
+          "score": 0.437,
+          "from": "热歌榜",
+          "rank": 92
+        },
+        {
+          "name": "我爱你",
+          "artist": "王菲",
+          "score": 0.425,
+          "from": "热歌榜",
+          "rank": 95
+        },
+        {
+          "name": "苍老",
+          "artist": "倭瓜王",
+          "score": 0.419,
+          "from": "",
+          "rank": 5,
+          "total": null
+        },
+        {
+          "name": "讴歌",
+          "artist": "Vansdaddy",
+          "score": 0.332,
+          "from": "热歌榜",
+          "rank": 150
+        },
+        {
+          "name": "读心术",
+          "artist": "卓文萱",
+          "score": 0.229,
+          "from": "热歌榜",
+          "rank": 143
+        }
+      ]
+    },
+    {
+      "i": 88,
+      "ok": true,
+      "ms": 6,
+      "pool": 302,
+      "cands": 100,
+      "items": [
+        {
+          "name": "Les Joguines de Corda",
+          "artist": "Cécile Corbel",
+          "score": 0.371,
+          "from": "",
+          "rank": 22,
+          "total": null
+        },
+        {
+          "name": "La Peña del Rey Moro",
+          "artist": "Ana Alcaide",
+          "score": 0.371,
+          "from": "",
+          "rank": 50,
+          "total": null
+        },
+        {
+          "name": "武家坡2021",
+          "artist": "龍猛寺寬度",
+          "score": 0.308,
+          "from": "热歌榜",
+          "rank": 160
+        },
+        {
+          "name": "读心术",
+          "artist": "卓文萱",
+          "score": 0.229,
+          "from": "热歌榜",
+          "rank": 143
+        },
+        {
+          "name": "孤雏",
+          "artist": "AGA",
+          "score": 0.203,
+          "from": "热歌榜",
+          "rank": 185
+        }
+      ]
+    },
+    {
+      "i": 89,
+      "ok": true,
+      "ms": 6.5,
+      "pool": 302,
+      "cands": 100,
+      "items": [
+        {
+          "name": "琵琶曲（东船与西舫）",
+          "artist": "郑浩Z-Hao/冰洁",
+          "score": 0.476,
+          "from": "",
+          "rank": 27,
+          "total": null
+        },
+        {
+          "name": "Wild Woman",
+          "artist": "Andrea Bejar",
+          "score": 0.353,
+          "from": "",
+          "rank": 35,
+          "total": null
+        },
+        {
+          "name": "读心术",
+          "artist": "卓文萱",
+          "score": 0.229,
+          "from": "热歌榜",
+          "rank": 143
+        },
+        {
+          "name": "孤雏",
+          "artist": "AGA",
+          "score": 0.203,
+          "from": "热歌榜",
+          "rank": 185
+        },
+        {
+          "name": "Angel",
+          "artist": "尹美莱/Tiger JK/비지 (Bizzy)",
+          "score": 0.201,
+          "from": "热歌榜",
+          "rank": 126
+        }
+      ]
+    },
+    {
+      "i": 90,
+      "ok": true,
+      "ms": 9.7,
+      "pool": 302,
+      "cands": 100,
+      "items": [
+        {
+          "name": "Pale Moonlight",
+          "artist": "宋骏宇/S1ent",
+          "score": 0.314,
+          "from": "",
+          "rank": 1,
+          "total": null
+        },
+        {
+          "name": "生如歌",
+          "artist": "周深",
+          "score": 0.309,
+          "from": "飙升榜",
+          "rank": 33
+        },
+        {
+          "name": "读心术",
+          "artist": "卓文萱",
+          "score": 0.229,
+          "from": "热歌榜",
+          "rank": 143
+        },
+        {
+          "name": "孤雏",
+          "artist": "AGA",
+          "score": 0.203,
+          "from": "热歌榜",
+          "rank": 185
+        },
+        {
+          "name": "Angel",
+          "artist": "尹美莱/Tiger JK/비지 (Bizzy)",
+          "score": 0.201,
+          "from": "热歌榜",
+          "rank": 126
+        }
+      ]
+    },
+    {
+      "i": 91,
+      "ok": true,
+      "ms": 11.5,
+      "pool": 302,
+      "cands": 100,
+      "items": [
+        {
+          "name": "过期的交易",
+          "artist": "莫染",
+          "score": 0.484,
+          "from": "",
+          "rank": 38,
+          "total": null
+        },
+        {
+          "name": "想自由",
+          "artist": "王安宇",
+          "score": 0.481,
+          "from": "",
+          "rank": 44,
+          "total": null
+        },
+        {
+          "name": "曾经是情侣 (Live)",
+          "artist": "梁博",
+          "score": 0.393,
+          "from": "热歌榜",
+          "rank": 186
+        },
+        {
+          "name": "Dear D (亲爱的告诉你)",
+          "artist": "项睿娴",
+          "score": 0.388,
+          "from": "热歌榜",
+          "rank": 123
+        },
+        {
+          "name": "指纹",
+          "artist": "杜宣达",
+          "score": 0.252,
+          "from": "热歌榜",
+          "rank": 133
+        }
+      ]
+    },
+    {
+      "i": 92,
+      "ok": true,
+      "ms": 6.3,
+      "pool": 302,
+      "cands": 100,
+      "items": [
+        {
+          "name": "烟",
+          "artist": "藤竹京",
+          "score": 0.463,
+          "from": "",
+          "rank": 18,
+          "total": null
+        },
+        {
+          "name": "烂奇迹(不小心惹了上帝)",
+          "artist": "杨羊烊",
+          "score": 0.463,
+          "from": "热歌榜",
+          "rank": 89
+        },
+        {
+          "name": "两个我们 (DJ版)",
+          "artist": "TieZ",
+          "score": 0.453,
+          "from": "",
+          "rank": 17,
+          "total": null
+        },
+        {
+          "name": "Whatever Happens",
+          "artist": "Michael Jackson",
+          "score": 0.348,
+          "from": "热歌榜",
+          "rank": 164
+        },
+        {
+          "name": "指纹",
+          "artist": "杜宣达",
+          "score": 0.252,
+          "from": "热歌榜",
+          "rank": 133
+        }
+      ]
+    },
+    {
+      "i": 93,
+      "ok": true,
+      "ms": 7.8,
+      "pool": 302,
+      "cands": 100,
+      "items": [
+        {
+          "name": "Hong Kong (feat. 王菲季候风)",
+          "artist": "The Weeknd",
+          "score": 0.466,
+          "from": "热歌榜",
+          "rank": 33
+        },
+        {
+          "name": "沦陷",
+          "artist": "贾格JuggShots",
+          "score": 0.442,
+          "from": "热歌榜",
+          "rank": 63
+        },
+        {
+          "name": "该怎么办",
+          "artist": "TC",
+          "score": 0.414,
+          "from": "热歌榜",
+          "rank": 192
+        },
+        {
+          "name": "指纹",
+          "artist": "杜宣达",
+          "score": 0.252,
+          "from": "热歌榜",
+          "rank": 133
+        },
+        {
+          "name": "半句再见",
+          "artist": "孙燕姿",
+          "score": 0.251,
+          "from": "热歌榜",
+          "rank": 184
+        }
+      ]
+    },
+    {
+      "i": 94,
+      "ok": true,
+      "ms": 7,
+      "pool": 302,
+      "cands": 100,
+      "items": [
+        {
+          "name": "爱情讯息",
+          "artist": "郭静",
+          "score": 0.441,
+          "from": "热歌榜",
+          "rank": 79
+        },
+        {
+          "name": "红",
+          "artist": "罗言",
+          "score": 0.426,
+          "from": "热歌榜",
+          "rank": 6
+        },
+        {
+          "name": "指纹",
+          "artist": "杜宣达",
+          "score": 0.252,
+          "from": "热歌榜",
+          "rank": 133
+        },
+        {
+          "name": "半句再见",
+          "artist": "孙燕姿",
+          "score": 0.251,
+          "from": "热歌榜",
+          "rank": 184
+        },
+        {
+          "name": "该怎么办",
+          "artist": "TC",
+          "score": 0.234,
+          "from": "热歌榜",
+          "rank": 192
+        }
+      ]
+    },
+    {
+      "i": 95,
+      "ok": true,
+      "ms": 7.5,
+      "pool": 302,
+      "cands": 100,
+      "items": [
+        {
+          "name": "空空如也",
+          "artist": "任然",
+          "score": 0.49,
+          "from": "",
+          "rank": 25,
+          "total": null
+        },
+        {
+          "name": "生如歌",
+          "artist": "周深",
+          "score": 0.309,
+          "from": "飙升榜",
+          "rank": 33
+        },
+        {
+          "name": "指纹",
+          "artist": "杜宣达",
+          "score": 0.252,
+          "from": "热歌榜",
+          "rank": 133
+        },
+        {
+          "name": "半句再见",
+          "artist": "孙燕姿",
+          "score": 0.251,
+          "from": "热歌榜",
+          "rank": 184
+        },
+        {
+          "name": "该怎么办",
+          "artist": "TC",
+          "score": 0.234,
+          "from": "热歌榜",
+          "rank": 192
+        }
+      ]
+    },
+    {
+      "i": 96,
+      "ok": true,
+      "ms": 10.4,
+      "pool": 302,
+      "cands": 100,
+      "items": [
+        {
+          "name": "就让风吹啊吹",
+          "artist": "ZT",
+          "score": 0.499,
+          "from": "",
+          "rank": 32,
+          "total": null
+        },
+        {
+          "name": "菊花夜行军",
+          "artist": "茉莉奶绿",
+          "score": 0.477,
+          "from": "",
+          "rank": 33,
+          "total": null
+        },
+        {
+          "name": "一个人想着一个人",
+          "artist": "曾沛慈",
+          "score": 0.444,
+          "from": "热歌榜",
+          "rank": 198
+        },
+        {
+          "name": "Lost",
+          "artist": "满舒克/Jony J",
+          "score": 0.406,
+          "from": "热歌榜",
+          "rank": 138
+        },
+        {
+          "name": "再次爱上你",
+          "artist": "金润吉",
+          "score": 0.406,
+          "from": "热歌榜",
+          "rank": 161
+        }
+      ]
+    },
+    {
+      "i": 97,
+      "ok": true,
+      "ms": 6.7,
+      "pool": 302,
+      "cands": 100,
+      "items": [
+        {
+          "name": "新地球",
+          "artist": "林俊杰",
+          "score": 0.474,
+          "from": "",
+          "rank": 58,
+          "total": null
+        },
+        {
+          "name": "把回忆拼好给你",
+          "artist": "王贰浪",
+          "score": 0.47,
+          "from": "热歌榜",
+          "rank": 34
+        },
+        {
+          "name": "张桂珍（窗外的桂花开）",
+          "artist": "SUS.",
+          "score": 0.467,
+          "from": "",
+          "rank": 63,
+          "total": null
+        },
+        {
+          "name": "一个人想着一个人",
+          "artist": "曾沛慈",
+          "score": 0.264,
+          "from": "热歌榜",
+          "rank": 198
+        },
+        {
+          "name": "该怎么办",
+          "artist": "TC",
+          "score": 0.234,
+          "from": "热歌榜",
+          "rank": 192
+        }
+      ]
+    },
+    {
+      "i": 98,
+      "ok": true,
+      "ms": 6,
+      "pool": 302,
+      "cands": 100,
+      "items": [
+        {
+          "name": "十二月的奇迹 (Miracles in December)",
+          "artist": "EXO",
+          "score": 0.459,
+          "from": "",
+          "rank": 21,
+          "total": null
+        },
+        {
+          "name": "Never Occurs To Me",
+          "artist": "Ruby Plume",
+          "score": 0.454,
+          "from": "",
+          "rank": 29,
+          "total": null
+        },
+        {
+          "name": "才二十三",
+          "artist": "方大同",
+          "score": 0.396,
+          "from": "热歌榜",
+          "rank": 147
+        },
+        {
+          "name": "一个人想着一个人",
+          "artist": "曾沛慈",
+          "score": 0.264,
+          "from": "热歌榜",
+          "rank": 198
+        },
+        {
+          "name": "该怎么办",
+          "artist": "TC",
+          "score": 0.234,
+          "from": "热歌榜",
+          "rank": 192
+        }
+      ]
+    },
+    {
+      "i": 99,
+      "ok": true,
+      "ms": 6.5,
+      "pool": 302,
+      "cands": 100,
+      "items": [
+        {
+          "name": "我曾诅咒你",
+          "artist": "槑槑MEIMEI乐队",
+          "score": 0.472,
+          "from": "热歌榜",
+          "rank": 34
+        },
+        {
+          "name": "明知故犯",
+          "artist": "Max李玄",
+          "score": 0.451,
+          "from": "热歌榜",
+          "rank": 22
+        },
+        {
+          "name": "一个人想着一个人",
+          "artist": "曾沛慈",
+          "score": 0.264,
+          "from": "热歌榜",
+          "rank": 198
+        },
+        {
+          "name": "该怎么办",
+          "artist": "TC",
+          "score": 0.234,
+          "from": "热歌榜",
+          "rank": 192
+        },
+        {
+          "name": "读心术",
+          "artist": "卓文萱",
+          "score": 0.229,
+          "from": "热歌榜",
+          "rank": 143
+        }
+      ]
+    },
+    {
+      "i": 100,
+      "ok": true,
+      "ms": 8.1,
+      "pool": 302,
+      "cands": 100,
+      "items": [
+        {
+          "name": "怪咖",
+          "artist": "薛之谦",
+          "score": 0.439,
+          "from": "",
+          "rank": 84,
+          "total": null
+        },
+        {
+          "name": "老男孩(DJ版1.1X)",
+          "artist": "DJ小楷",
+          "score": 0.43,
+          "from": "",
+          "rank": 65,
+          "total": null
+        },
+        {
+          "name": "一个人想着一个人",
+          "artist": "曾沛慈",
+          "score": 0.264,
+          "from": "热歌榜",
+          "rank": 198
+        },
+        {
+          "name": "该怎么办",
+          "artist": "TC",
+          "score": 0.234,
+          "from": "热歌榜",
+          "rank": 192
+        },
+        {
+          "name": "读心术",
+          "artist": "卓文萱",
+          "score": 0.229,
+          "from": "热歌榜",
+          "rank": 143
+        }
+      ]
+    }
+  ]
+}
