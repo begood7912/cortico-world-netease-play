@@ -38,13 +38,44 @@ import { pickTargetPlaylist } from './recoPick.js';
  */
 export const OFFER_WINDOW_MS = 30_000;
 
-/** 纯函数：这一批歌是不是「她刚提议的那一首」（只认单曲、按歌名归一化比）。 */
+/**
+ * 纯函数：这一批歌是不是「她刚提议的那一首」。
+ *
+ * 2026-12-06（用户口径，最终版）：**只比歌名**。
+ *
+ * 链路是：后台算好一首 → 把「歌名 + 一句话」交给宿主 AI → AI 用气泡说出来（选项里只有歌名）
+ * → 他点「放《X》」→ AI 调这个接口，把那个歌名原样传回来。
+ * 这个歌名是我们自己定的，AI 只是转述，所以**歌名对得上就一定是同一首**，
+ * 不需要再比歌手、也不需要 AI 带 ID —— ID 由后台补（见 adoptOfferIds），播放直接用我们那份 ID。
+ */
 export function isOfferAccept(songs, offer) {
   if (!offer || !offer.pick || !String(offer.pick.name || '').trim()) return false;
   const list = Array.isArray(songs) ? songs.filter((s) => s && (s.name || s.title)) : [];
   if (list.length !== 1) return false;
   const one = list[0];
   return sameKey(String(one.name || one.title), offer.pick.name);
+}
+
+/**
+ * 2026-12-06（用户口径）：**AI 回来的只有歌名，ID 一律用后台记的那份**。
+ *
+ * 歌名对上，就把提议里的 ID 写成这一首的 ID（网易数字 id / 酷狗 hash+albumId+mixSongId）——
+ * 哪怕 AI 自己塞了个同名另一版的 ID，也不采信：歌名是我们定的，版本就得按我们定的那版放。
+ * 歌名对不上，一个字都不动。
+ */
+export function adoptOfferIds(songs, offer) {
+  if (!offer || !offer.pick) return songs;
+  const list = Array.isArray(songs) ? songs.filter((s) => s && (s.name || s.title)) : [];
+  if (list.length !== 1) return songs;
+  const one = songs.find((s) => s && (s.name || s.title));
+  if (!one || typeof one !== 'object') return songs;
+  if (!sameKey(String(one.name || one.title || ''), offer.pick.name)) return songs;
+  const p = offer.pick;
+  if (p.id) { one.id = p.id; one.songId = p.id; }
+  if (p.hash) one.hash = p.hash;
+  if (p.albumId) one.albumId = p.albumId;
+  if (p.mixSongId) one.mixSongId = p.mixSongId;
+  return songs;
 }
 
 /**
@@ -600,6 +631,9 @@ export function makeTools(world) {
            时间锚点两选一（见 recentIdleOffer）：他点了「放《X》」就按**点击时刻**算 30 秒（0.17.65 主路径，
            等十分钟后才点也算）；没拿到点击（AI 自主调工具）退回「她开口 + 30 秒」的老口径。 */
         const offer = recentIdleOffer(OFFER_WINDOW_MS);
+        /* 2026-12-06（用户口径）：AI 回来的只有歌名 → 先把后台记的 ID 补进这一首，
+           后面播放就是「按 ID 直接放」，判断和播放都靠 ID，不再靠歌名去搜。 */
+        if (offer && !randomTakeover) adoptOfferIds(songs, offer);
         const acceptOffer = !randomTakeover && isOfferAccept(songs, offer);
         /* 0.2.98（用户口径）：只说了歌名、没说谁唱的（也没给 id）→ 不直接放，
            先在这首歌的 5 个版本里让他挑；只有点名了固定歌手，才走原来的严格匹配直接放。
@@ -755,7 +789,7 @@ export function makeTools(world) {
                   id: String(cand.id || ''), hash: String(cand.hash || ''), albumId: String(cand.albumId || ''),
                   mixSongId: String(cand.mixSongId || ''), highHash: String(cand.highHash || ''),
                 };
-                r = await playOnBackend(c, oneTry, by, backend, { enqueue: okd.length > 0, crossSource: isMpv && !backendOverride, fullOnly });
+                r = await playOnBackend(c, { ...oneTry, origin: 'ai' }, by, backend, { enqueue: okd.length > 0, crossSource: isMpv && !backendOverride, fullOnly });
                 if (r.ok) break;
               }
             }

@@ -99,12 +99,16 @@ const ok = (cond, name) => { assert.ok(cond, name); pass += 1; console.log(`  �
   ok(/会员已过期/.test(r.note || ''), `带「会员已过期」提示：「${r.note}」`);
 }
 
-// 7) 没 token + 匿名兜底也没链 → 说「还没登录」
+// 7) 没 token + 匿名兜底也没链 → 说「登录」相关
+//    2026-12-06 起：本地没 token 时会先看 data/kugou-vip.json 里记的会员到期日 ——
+//    会员还有效 → 判 login-expired（提示重新扫码），没记录/已过期 → 判 no-login。
+//    所以这里只断言「失败 + 提示去登录」，不锁死是哪一个 state（别让测试依赖本机真实会员数据）。
 {
   stubFetch([{ match: TRACKER, body: { status: 2 } }]);
   const r = await kugouUrl({ ...base, kugouToken: '', kugouUserid: '' }, SONG, 3000, {});
-  ok(r.ok === false && r.state === KUGOU_STATE.noLogin, `无 token 取链失败 → no-login（实际 ${r.state}）`);
-  ok(/登录/.test(r.error || ''), `无 token 文案要求先登录：「${r.error}」`);
+  ok(r.ok === false && (r.state === KUGOU_STATE.noLogin || r.state === KUGOU_STATE.loginExpired),
+    `无 token 取链失败 → 登录类状态（实际 ${r.state}）`);
+  ok(/登录/.test(r.error || ''), `无 token 文案要求去登录：「${r.error}」`);
 }
 
 // 8) 用户自己选了 128 音质 → 128k 是正常结果，不能被判成会员过期

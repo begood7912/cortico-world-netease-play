@@ -15,11 +15,11 @@ import { existsSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { detachOpts } from './detach.js';
 import { launchRecent, noteLaunch } from './launchgate.js';
-import { neteaseUrl, neteaseResolve, kugouUrl, kugouClientUrl, altAcross, tierLadder, softPair, rankCandidate } from './playlink.js';
+import { neteaseUrl, neteaseResolve, neteaseMetaById, kugouUrl, kugouClientUrl, altAcross, tierLadder, strictPair, rankCandidate } from './playlink.js';
 import { qqSearch, qqVkey, qqTierOf } from './qqpanel.js';
 import { rememberAlt, rememberBad, altLabel } from './songalts.js';
 import { resolveIdentity } from './identity.js';
-import { fillTrackDuration, getTrack } from './trackdb.js';
+import { fillTrackDuration, getTrack, purgeCrossSourceId, needsVerify } from './trackdb.js';
 import * as mpvio from './mpvio.js';
 import { markIdleAnswered } from './idle.js';
 import { clearQuiet } from './quiet.js';
@@ -125,6 +125,30 @@ async function openKugou(exe, url) {
 }
 
 /**
+ * 4.0.3（用户口径 2026-12-06）：清库前先定「这一首是谁放的、它在库里叫什么 ID」。
+ *
+ * 库里的主键各源不同：酷狗记 MixSongID（数字）、网易云记 songId（数字）、QQ 记 songmid（字母数字）。
+ * 这个函数只在这三点全部成立时才返回可扫的值，否则给空串（= 这次不扫）：
+ *   - 源必须是三源之一（backendSource 由实际后端推出，不接受前端传的 source）；
+ *   - 值必须是这个后端自己产出的（r.sid / r.songmid），**不拿调用方的 id/hash 兜底**；
+ *   - 值的形态要符合该源规矩：QQ 必须是含字母的 10~20 位 songmid；另两家必须是 4~12 位纯数字。
+ *     酷狗那边的 32 位 hash 故意不认 —— 库里酷狗的主键是 MixSongID，不是 hash。
+ */
+export function purgeKeyOf(backendSource, r, carried) {
+  const src = str(backendSource);
+  const pick = (v) => str(v);
+  if (src === 'qq') {
+    const m = pick(r && r.songmid) || pick(carried && carried.songmid);
+    return /^[0-9A-Za-z]{10,20}$/.test(m) && /[A-Za-z]/.test(m) ? m : '';
+  }
+  if (src === 'kugou' || src === 'netease') {
+    const v = pick(r && r.sid);
+    return /^\d{4,12}$/.test(v) ? v : '';
+  }
+  return '';
+}
+
+/**
  * 播一首。`s` 形状：{ name|title, artist, id, hash, albumId }。
  * 返回跟 playSong 同一套 {ok, message, title, artist, reason, ms}。
  */
@@ -134,13 +158,25 @@ export async function playOnce(cfg, s, by, backendId, opts = {}) {
   const enqueue = opts.enqueue === true;
   /* 0.2.84（用户口径）：只有面板「点时长格」传 true —— 降档降到底也不放 60 秒试听片段。
      点歌名、AI 点歌都不传，仍旧「该试听就试听」。 */
-  const fullOnly = opts.fullOnly === true;
+  const fullOnly = opts.fullOnly === true || s.fullOnly === true;
   /* 4.0.0（用户口径 2026-12-05）：「页面上的点歌都是固定记录，有明确的 ID，
      播放控制不该在这里生效，只按当前传入的 ID 确定」—— 前端从搜索页/记忆页/此刻页/
-     队列点歌时带 `direct: true`，这里就一条：**按 ID 放到底**，缺 ID 就直说缺，
-     绝不再拿歌名+歌手去搜一版回来（那套「版本对不上就回候选」只留给 AI 报名字）。 */
+     队列点歌时带 `direct: true`，优先按 ID 放。
+     2026-12-06（用户口径）补充：direct ≠ 只能按 ID 放。
+     这条记录若是别家入库的（网易云记的歌、当前源却是酷狗），当前源根本没有它的 ID ——
+     这时就去当前源正常搜一次，严格对得上才放，对不上报「当前源没有这首歌」。 */
   const direct = s.direct === true || opts.direct === true;
-  const wantDur = s.needDuration === true;
+  /* 2026-12-06（用户口径）：入口只有三条来源，进来就先定清楚，后面所有判断都按它走 ——
+       'ai'   = AI 报的歌名+歌手（没有可靠 ID，必须搜）
+       'live' = 此刻页/榜单/搜索页实时拉回来的数据（带 ID，绝对准，直接放、不核对）
+       'db'   = 我们自己库里攒的记录（带 ID，但可能被历史 bug 污染，放之前要对一眼）
+     老调用方没传 origin 时：带 direct 的按 'db' 处理（宁可多核对一次），不带按 'ai'。 */
+  const origin = (() => {
+    const o = str(s.origin || opts.origin || '').toLowerCase();
+    if (o === 'ai' || o === 'live' || o === 'db') return o;
+    return direct ? 'db' : 'ai';
+  })();
+  let wantDur = s.needDuration === true;
   /* 0.2.20：MPV 队列保留策略随每次播放传下去，mpvio 不直接读配置。 */
   const listOpts = {
     listMode: str(c.mpvListMode) || 'clear',
@@ -191,6 +227,18 @@ export async function playOnce(cfg, s, by, backendId, opts = {}) {
   }
   const song = { name: title, artist, id, hash, highHash, sqHash, albumId, mixSongId };
 
+  /* 4.0.5（用户口径 2026-12-06：「时间要立即补，不是二三十秒以后」）：
+     以前只有前端明确要（needDuration）才去取时长，普通点歌一律不带，
+     那一格就得等听歌流水下一轮采集才补上，实测二三十秒后才出现。
+     现在统一成：**库里记着这首歌多长就直接用（不请求）；没记过就当场查一次并存库**，
+     查过以后库里有了，下次播放直接命中，不再重复查。 */
+  if (!wantDur) {
+    try {
+      const rec = getTrack(backendSource, { id, hash: hash || highHash || sqHash, songmid: str(carried.songmid) });
+      if (!(rec && Number(rec.durationMs) > 0)) wantDur = true;
+    } catch { /* 查库失败就当不知道，照旧查一次 */ }
+  }
+
   if (!title) return { ok: false, message: '没给歌名' };
 
   const finish = (r) => {
@@ -199,12 +247,18 @@ export async function playOnce(cfg, s, by, backendId, opts = {}) {
       title: r.title || title,
       artist: r.artist || artist,
       reason: r.reason || '',
+      origin,
       message: r.message || (r.ok ? `正在放：${r.title || title}` : (r.error || '没放成')),
       ms: Date.now() - t0,
       backend: backendId,
       /* 0.2.62：失败时如果另一个音源能放，就把「换源」这条路一起带回去 ——
          前端把它画成提示框上的一个按钮，点一下就走 MPV 播，不用等客户端。 */
       ...(r.alt ? { alt: r.alt, altLabel: r.altLabel || altLabel(r.alt), altState: str(r.altState) } : {}),
+      /* 2026-12-06（用户口径）：登录失效/会员到期要一路带到面板上，前端靠 needLogin 出「重新登录」提示。 */
+      ...(r.needLogin ? { needLogin: true } : {}),
+      ...(r.authExpired ? { authExpired: true } : {}),
+      ...(r.state ? { state: str(r.state) } : {}),
+      ...(r.vipEnd ? { vipEnd: str(r.vipEnd) } : {}),
       ...(Array.isArray(r.candidates) && r.candidates.length ? {
         candidates: r.candidates.slice(0, 5).map((c) => ({
           name: str(c.name), artist: str(c.artist || c.singer), id: str(c.id), hash: str(c.hash),
@@ -217,7 +271,21 @@ export async function playOnce(cfg, s, by, backendId, opts = {}) {
       } : {}),
     };
     /* 0.2.44：只在榜单点歌要求补时长时带回；查不到就不带，前端保持原样。 */
-    const durMs = Number(r.durationMs) || 0;
+    let durMs = Number(r.durationMs) || 0;
+    /* 4.0.5（用户口径 2026-12-06：「时间补回不是及时的吗」）：
+       以前没要求补时长（或远端查时长超时）就不带 durationMs，这一格要等听歌流水
+       下一轮采集才补上，看着像「播了半天才把时间写回来」。
+       库里这条记录本来就记着自己多长 —— 直接用它，点完立刻把格子补好。 */
+    if (durMs <= 0 && r.ok === true) {
+      try {
+        const rec = getTrack(backendSource, {
+          id: str(r.sid) || id,
+          hash: hash || highHash || sqHash,
+          songmid: str(carried.songmid),
+        });
+        if (rec && Number(rec.durationMs) > 0) durMs = Number(rec.durationMs);
+      } catch { /* 查不到就保持原来的行为 */ }
+    }
     if (durMs > 0) {
       out.durationMs = Math.round(durMs);
       out.durationSource = str(r.durationSource) || (backendId === 'kugou-client' || backendId === 'mpv-kugou' ? 'kugou' : 'netease');
@@ -229,6 +297,21 @@ export async function playOnce(cfg, s, by, backendId, opts = {}) {
     }
     if (out.ok) {
       const pickedId = str(r.sid) || id || hash;
+      /* 4.0.3（用户口径 2026-12-06）：每播成一首，就拿这次的 ID 扫一遍全库，清掉跨源串号。
+         【前提，用户要求】必须先确认「这一首到底是谁放的」，源判错就会反向误清：
+           1. 源只认本次实际执行的后端（backendSource 由 backendId 推出来，不是前端传的）；
+           2. ID 只认这个后端自己产出的值 —— 绝不拿调用方的 id/hash 兜底（那可能正是脏值）；
+           3. QQ 要 songmid 不要 songid（库里按 songmid 做主键），形态不对一律不扫。
+         三点任一不满足就跳过，宁可这次不清，也不能清错。 */
+      const purgeId = purgeKeyOf(backendSource, r, carried);
+      if (purgeId) {
+        try {
+          const killed = purgeCrossSourceId(backendSource, purgeId, out.title || title);
+          /* 4.0.5：0 命中也要记一条 —— 以前「扫了没东西可删」和「压根没扫」在日志里长得一样，
+             排查时分不清到底执行没执行。 */
+          logPlay({ ev: 'purge', backend: backendId, by: purgeId, scanned: true, killed: killed.map((x) => `${x.source}:${x.id}${x.deleted ? '（重复，整条删）' : '（串号，只清 ID）'}`) });
+        } catch (e) { logPlay({ ev: 'purge', backend: backendId, by: purgeId, scanned: false, error: String((e && e.message) || e).slice(0, 160) }); }
+      }
       /* 4.0.0：账本记干净歌名 —— 试听片段会带「（试听 60 秒）」后缀，那是给人看的，
          记进账本就是一条永远对不上的名字。 */
       const bookTitle = stripPreviewTitle(out.title) || out.title;
@@ -239,18 +322,33 @@ export async function playOnce(cfg, s, by, backendId, opts = {}) {
       /* 4.0.0（用户口径）：「歌曲播放之后要补查一次，放的不对就重新核对歌名，防止数据库污染」。
          点歌那一刻账本记的是「请求的那条」，实际放出来的是不是同一首、歌名对不对，
          只有放起来之后才知道 —— 4.0.0 起改成轮询等到目标真起播再核对（见 playerctl.js）。 */
-      if (direct) {
-        schedulePlayVerify(c, backendId, {
-          title: bookTitle,
-          artist: out.artist,
+      /* 2026-12-06（用户口径）：只有「我们自己库」来的记录才需要事后核对 ——
+         页面实时数据（live）源头就是准的，不去打扰；AI 来的本来就没有固定 ID。 */
+      if (direct && origin === 'db') {
+        const vKeys = {
           id: pickedId,
           hash: hash || highHash || sqHash,
           songmid: str(r.songmid) || str(carried.songmid),
-          mixSongId: mixSongId || str(r.mixSongId),
-          source: backendSource,
-          client: backendId,
-          preview: r.preview === true,
-        });
+        };
+        /* 4.0.4（用户口径 2026-12-06）：不是每次都核 —— 核过的记时间，一周内跳过；
+           新入库的一样算「没核过」，第一次播放就核一次。 */
+        const chk = needsVerify(backendSource, vKeys);
+        if (chk.need) {
+          /* wantSec 是**这条记录自己声明的时长** —— 核对时的期望值。
+             库里没记时长时，退回这次远端给的时长。 */
+          const recSec = Math.round((Number(chk.rec && chk.rec.durationMs) || 0) / 1000);
+          const wantSec = recSec || Math.round((Number(r.durationMs) || 0) / 1000);
+          schedulePlayVerify(c, backendId, {
+            title: bookTitle,
+            artist: out.artist,
+            ...vKeys,
+            mixSongId: mixSongId || str(r.mixSongId),
+            source: backendSource,
+            client: backendId,
+            preview: r.preview === true,
+            wantSec,
+          });
+        }
       }
       markIdleAnswered();
       clearQuiet('played');
@@ -268,10 +366,9 @@ export async function playOnce(cfg, s, by, backendId, opts = {}) {
       let mid = mixSongId;
       let pick = null;
       let meta = null;
-      /* direct：这条记录里没有 hash 就是没有 —— 不拿歌名去搜一版顶上。 */
-      if (!h && direct) {
-        return finish({ ok: false, error: `这一版没有酷狗 hash，放不了：${title}`, durationMs: 0, durationSource: 'kugou' });
-      }
+      /* 2026-12-06（用户口径）：direct 只是「页面按记录点的」，不等于「只能按 ID 放」。
+         这条记录是别家入库的（比如网易云），当前源是酷狗、压根没有 hash ——
+         那就正常去当前源搜，搜到严格对得上就放；对不上自然落到下面的「没有这首歌」。 */
       if (!h) {
         meta = await kugouUrl(c, song, 10000, { tier: false });
         h = meta.hash || '';
@@ -284,7 +381,7 @@ export async function playOnce(cfg, s, by, backendId, opts = {}) {
         const dm = wantDur
           ? await fillTrackDuration(c, { source: 'kugou', id: mid, hash: '', title: nm, artist: ar, albumId: str(meta && meta.albumId) }, 5000)
           : 0;
-        return finish({ ok: false, error: '搜不到这首歌的 hash，酷狗放不了', candidates: meta && meta.candidates, durationMs: dm, durationSource: 'kugou' });
+        return finish({ ok: false, error: direct ? '酷狗没有这首歌' : '搜不到这首歌的 hash，酷狗放不了', candidates: meta && meta.candidates, durationMs: dm, durationSource: 'kugou' });
       }
       const exe = resolveKugouExe(c);
       const dm = wantDur
@@ -304,10 +401,8 @@ export async function playOnce(cfg, s, by, backendId, opts = {}) {
       /* 0.2.83（用户口径）：能显示出时长 = 以前在这家放整首过；现在放不了就一级一级往下试，
          试到最后（含只给试听片段）都放不成整首，才认失败并说明「VIP 到期只能试听」。 */
       const kgTiers = tierLadder(['sq', '320', '128'], str(c.kugouTier) || '320');
-      /* direct：这条记录三档 hash 一个都没有 —— 直接说缺 ID，别拿歌名去搜一版顶上。 */
-      if (direct && !hash && !highHash && !sqHash) {
-        return finish({ ok: false, error: `这一版没有酷狗 hash，放不了：${title}`, durationMs: 0, durationSource: 'kugou' });
-      }
+      /* 2026-12-06（用户口径）：三档 hash 全没有（这条记录是别家入库的）→ 去酷狗正常搜，
+         严格对得上才放；kugouUrl 在 hash 为空时自己会走 kugouLookup。 */
       let meta = null;
       let trial = null;
       for (const kgTier of kgTiers) {
@@ -345,15 +440,27 @@ export async function playOnce(cfg, s, by, backendId, opts = {}) {
            有按钮时提示语要短：框就那么大，原因一句、办法交给按钮。 */
         let alt = null;
         const st = str(meta.state);
-        if (!fullOnly && (st === 'paid' || st === 'unavailable' || st === 'need-vip')) {
+        /* 2026-12-06（用户口径）：页面上按记录点歌（direct）＝只问「当前源有没有这首歌」，
+           没有就是没有 —— 不许去别的源搜、也不给「换源」按钮。
+           跨源搜索只留给 AI 报名字那一路（crossSource）。 */
+        if (!direct && !fullOnly && (st === 'paid' || st === 'unavailable' || st === 'need-vip')) {
           try { alt = await altAcross(c, 'kugou', title, artist); } catch { alt = null; }
           try { rememberBad('kugou', title, artist, st); } catch { /* 记不上不影响这次提示 */ }
         }
-        const whyKg = st === 'paid' ? `《${title}》酷狗要单独购买 · 会员不含`
-          : st === 'need-vip' ? `《${title}》酷狗 VIP 到期，只能试听 60 秒`
-            : `酷狗没有《${title}》的可播资源`;
-        /* 0.2.84：strict（点时长格）没有按钮可给，但仍要说清是人话原因。 */
-        const shortNote = alt ? whyKg : (fullOnly ? whyKg : '');
+        /* 2026-12-06（用户口径）：登录态掉了要说清「登录失效，请重新扫码登录」，
+           不能笼统说「没有可播资源」—— 那会让人以为这首歌酷狗真没有。 */
+        const loginish = st === 'login-expired' || st === 'no-login';
+        /* 2026-12-06（用户口径）：页面上按记录点歌／点时长格，问的就是「当前源有没有这首歌」，
+           没有就直说「酷狗没有这首歌」，别用「没有可播资源」这种让人以为是下架/版权的说法。 */
+        const noSong = direct || fullOnly;
+        const whyKg = loginish && meta.error ? meta.error
+          : st === 'paid' ? `《${title}》酷狗要单独购买 · 会员不含`
+            : st === 'need-vip' ? `《${title}》酷狗 VIP 到期，只能试听 60 秒`
+              : st === 'vip-expired' ? `《${title}》酷狗会员已过期，只能试听 60 秒`
+                : noSong ? '酷狗没有这首歌'
+                  : `酷狗没有《${title}》的可播资源`;
+        /* 0.2.84：strict（点时长格）和页面点记录（direct）都没按钮可给，但仍要说清原因。 */
+        const shortNote = alt ? whyKg : (fullOnly || direct ? whyKg : '');
         return finish({
           ok: false, error: meta.error || '取不到酷狗的直链', pick: meta.pick, candidates: meta.candidates,
           message: shortNote || '', durationMs: dm, durationSource: 'kugou', alt, altState: st,
@@ -397,15 +504,13 @@ export async function playOnce(cfg, s, by, backendId, opts = {}) {
       let ar = artist;
       let pick = null;
       if (!/^\d{4,}$/.test(sid)) sid = await songidOf({ songid: sid, songmid: str(carried.songmid), id: str(carried.id) });
-      /* direct：记录里没有能用的 QQ songid —— 说清缺 ID，不按歌名去搜一版。 */
-      if (direct && !/^\d{4,}$/.test(sid)) {
-        return finish({ ok: false, error: `这一版没有 QQ 的 songid，放不了：${title}`, durationMs: 0, durationSource: 'qq' });
-      }
+      /* 2026-12-06（用户口径）：这条记录没有可用的 QQ songid（多半是别家入库的）→
+         去 QQ 正常搜，严格对得上才放，对不上报「当前源没有这首歌」。 */
       if (!/^\d{4,}$/.test(sid)) {
         const hit = await qqSearch(`${title} ${artist}`.trim(), { pagesize: 10, uin: c.qqUin, keyst: c.qqKeyst });
         const list = (hit && hit.list) || [];
         // 0.3.0：底名 + 歌手对得上即可选；版本词只影响排序（Live/伴奏不再一票否决）。
-        const cands = list.filter((x) => softPair(x.name, x.singer, title, artist));
+        const cands = list.filter((x) => strictPair(x.name, x.singer, title, artist));
         const best = cands.slice().sort((a, b) => rankCandidate(b, title) - rankCandidate(a, title))[0];
         if (!best) {
           const dm0 = wantDur
@@ -413,7 +518,7 @@ export async function playOnce(cfg, s, by, backendId, opts = {}) {
             : 0;
           return finish({
             ok: false,
-            error: `QQ 音乐没有完全对得上的版本：《${title}》${artist ? ` / ${artist}` : ''}`,
+            error: `QQ 音乐没有这首歌：《${title}》${artist ? ` / ${artist}` : ''}`,
             candidates: list, durationMs: dm0, durationSource: 'qq',
           });
         }
@@ -451,10 +556,8 @@ export async function playOnce(cfg, s, by, backendId, opts = {}) {
       let durMs0 = Number(s.durMs) || 0;
       // 裸传的 id 若是 songmid 形态（字母数字混排、非纯数字）也认
       if (!mid && /^[0-9A-Za-z]{10,16}$/.test(id) && !/^\d+$/.test(id)) mid = id;
-      /* direct：这一条记录没有 songmid —— 报缺 ID，不按歌名搜一版。 */
-      if (direct && !mid) {
-        return finish({ ok: false, error: `这一版没有 QQ 的 songmid，放不了：${title}`, durationMs: durMs0, durationSource: 'qq' });
-      }
+      /* 2026-12-06（用户口径）：这一条没有 QQ 的 songmid（别家入库的）→ 去 QQ 正常搜，
+         严格对得上才放；对不上报「当前源没有这首歌」。 */
       if (!mid) {
         const hit = await qqSearch(`${title} ${artist}`.trim(), { pagesize: 10, uin: c.qqUin, keyst: c.qqKeyst });
         const list = (hit && hit.list) || [];
@@ -465,11 +568,11 @@ export async function playOnce(cfg, s, by, backendId, opts = {}) {
            实测点《雪霁天光》放成了同一歌手的《重写宇宙》。宁可报候选，也不许换一首歌。 */
         /* 0.3.0（用户口径）：底名相同 + 歌手对得上就算这一首，版本不同只在排序上吃亏；
            有多版时按 rankCandidate（版本吻合 > 字面一致 > 时长）取一条。 */
-        const cands = list.filter((x) => softPair(x.name, x.singer, title, artist));
+        const cands = list.filter((x) => strictPair(x.name, x.singer, title, artist));
         if (!cands.length) {
           return finish({
             ok: false,
-            error: `QQ 音乐没有完全对得上的版本：《${title}》${artist ? ` / ${artist}` : ''}`,
+            error: `QQ 音乐没有这首歌：《${title}》${artist ? ` / ${artist}` : ''}`,
             candidates: list,
             durationMs: durMs0,
             durationSource: 'qq',
@@ -574,7 +677,25 @@ export async function playOnce(cfg, s, by, backendId, opts = {}) {
       // 0.2.51：光看「有没有带 hash/MixSongID」不够 —— 只传了一个裸 id 时也要用曲库验一下它是谁的
       /* direct：页面上点的就是网易云那一条，id 就是答案 —— 别因为携带了别家 hash 就丢掉它去搜。
          其余（AI 报名字）沿用老判据：带了别家 ID 或 id 不可信，就按歌名+歌手搜。 */
-      const foreign = direct ? !/^\d{4,}$/.test(str(id)) : (hash || mixSongId || !neteaseIdTrusted(id));
+      let foreign = direct ? !/^\d{4,}$/.test(str(id)) : (hash || mixSongId || !neteaseIdTrusted(id));
+      /* 4.0.5（用户报障：《光年之外》怎么点都不能播，而网易云明明有这首歌）：
+         纯数字也不等于「这是网易云的 ID」—— 酷狗 MixSongID 恰好也是 8 位数字（53214003），
+         从记录那一行点歌时被原样递过来，取链三档全空还误报「要 VIP」。
+         这里按 ID 在网易云曲库核一次：查回来的歌名跟我们要的不是同一首 → 丢掉这个 ID，按歌名+歌手重搜。
+         只比歌名，不比歌手（歌手写法各家不一）；含 Live 等后缀的版本原样保留，仍算两首歌。 */
+      if (!foreign && title) {
+        const info = await neteaseMetaById(str(id));
+        const norm = (x) => str(x).toLowerCase().replace(/[\s\-_·,.，。、()（）[\]【】「」'"]/g, '');
+        const a = norm(info && info.name);
+        const b = norm(title);
+        if (info && info.missing) {
+          logPlay({ ev: 'netease.reid', why: '网易云查无这个 ID', from: str(id), want: str(title) });
+          foreign = true;
+        } else if (info && a && b && !(a === b || a.includes(b) || b.includes(a))) {
+          logPlay({ ev: 'netease.reid', why: '这个 ID 是另一首歌', from: str(id), got: str(info.name), want: str(title) });
+          foreign = true;
+        }
+      }
       // 0.2.51：脏 id 不许进曲库（否则下次 neteaseIdTrusted 反而被自己写脏的记录骗过）
       const durId = foreign ? '' : str(id);
       const got = foreign ? { ok: true, id: '', via: 'search' } : await neteaseResolve(song);
@@ -585,28 +706,39 @@ export async function playOnce(cfg, s, by, backendId, opts = {}) {
         return finish({ ok: false, error: got.error || '搜不到这首歌', candidates: got.candidates, durationMs: dm, durationSource: 'netease' });
       }
       let sid = got.id;
-      /* direct 且没有可用的网易云 id —— 说清缺 ID，别拿歌名搜一版。 */
-      if (direct && !/^\d{4,}$/.test(str(sid))) {
-        return finish({ ok: false, error: `这一版没有网易云 id，放不了：${title}`, durationMs: 0, durationSource: 'netease' });
-      }
+      /* 2026-12-06（用户口径）：direct 但没有可用的网易云 id（这条记录是别家入库的）→
+         去网易云正常搜，严格对得上才放；对不上报「当前源没有这首歌」。 */
       if (!sid) {
         const hit = await neteaseResolve({ name: title, artist }, 8000);
         if (!hit.ok) {
           const dm = wantDur
             ? await fillTrackDuration(c, { source: 'netease', id: durId, hash: '', title, artist }, 5000)
             : 0;
-          return finish({ ok: false, error: hit.error || '搜不到这首歌', candidates: hit.candidates, durationMs: dm, durationSource: 'netease' });
+          return finish({ ok: false, error: direct ? '网易云没有这首歌' : (hit.error || '搜不到这首歌'), candidates: hit.candidates, durationMs: dm, durationSource: 'netease' });
         }
         sid = hit.id;
       }
 
       let meta = await neteaseUrl(c, sid);
+      /* 4.0.5（用户报障：光年之外怎么点都不能播，隔几秒又好了）：
+         网易云取链接口会偶发返回 code=200 但 url 为空（同一账号短时间多点几次就中），
+         代码原来把它当「要 VIP」，其实是接口这次没给链。
+         这里①把原始 error 记进事件（下次一眼看出是限流还是真没版权）②当场重试一次。 */
+      if (!meta.ok) {
+        logPlay({ ev: 'netease.fail', id: str(sid), inId: str((s && (s.id || s.songId)) || ''), title: str(title), artist: str(artist), direct: direct === true, origin, raw: String(meta.error || '').slice(0, 240) });
+        const again = await neteaseUrl(c, sid, 8000, { retried: true });
+        if (again.ok) meta = again;
+        else logPlay({ ev: 'netease.fail', id: str(sid), title: str(title), retry: true, raw: String(again.error || '').slice(0, 240) });
+      }
       let nm = str(got.name) || title;
       let ar2 = str(got.artist) || artist;
       let durMs = Number(got.duration) > 0 ? Number(got.duration) * 1000 : 0;
-      // 0.2.51（用户口径）：取链失败 → 用「已经确定的歌名+歌手」重查一次 id 再试一次。
-      // 名字带 (Live) 就必须搜到 (Live)，版本不同不算命中；重查还是失败就如实报错，绝不拿别的版本顶。
-      if (!meta.ok) {
+      /* 0.2.51（用户口径）：取链失败 → 用「已经确定的歌名+歌手」重查一次 id 再试一次。
+         名字带 (Live) 就必须搜到 (Live)，版本不同不算命中；重查还是失败就如实报错，绝不拿别的版本顶。
+         2026-12-06（重建取链判断）：direct（页面上点的固定记录）已经拿着确定的 id，
+         取链失败就是「这一条放不了」—— 不再拿歌名去搜一版顶上，那正是「点了这首、
+         放成别的版本」的来源。补搜只留给 AI 只报名字的场景。 */
+      if (!meta.ok && !direct) {
         const rn = normSongName(title || (song && song.name) || '');
         const ra = str(artist || (song && song.artist) || '');
         if (rn) {
@@ -631,17 +763,26 @@ export async function playOnce(cfg, s, by, backendId, opts = {}) {
            0.2.63：有按钮时提示语压成一句，说清「为什么」—— VIP 和没版权是两回事。 */
         /* 0.2.84：点时长格那一下不给「换源」候选 —— 就报这一家放不了，别在框里写「酷狗有这一版」却没按钮。 */
         let alt = null;
-        if (!fullOnly) {
+        /* 2026-12-06（用户口径）：页面按记录点歌（direct）只认当前源 —— 不放别的源、不给换源按钮。 */
+        if (!fullOnly && !direct) {
           try { alt = await altAcross(c, 'netease', title, artist); } catch { alt = null; }
         }
         try { rememberBad('netease', title, artist, 'unavailable'); } catch { /* 记不上不影响提示 */ }
         const raw = String(meta.error || '');
-        const why = /vip|会员|付费|code=200/i.test(raw) ? (fullOnly ? '网易云 VIP 到期，只能试听 60 秒' : '网易云要 VIP')
-          : /版权|copyright/i.test(raw) ? '网易云没这首歌的版权'
-            : '网易云取不到直链';
+        /* 2026-12-06（用户口径）：登录失效/会员到期的原话要照原样说出来
+           —— 「网易云登录已失效（会员到 X 仍有效），请重新登录」不能被压成「网易云要 VIP」。 */
+        const loginish = meta.needLogin === true || meta.authExpired === true;
+        /* 4.0.5（用户报障）：`code=200` 没给链 ≠ 要 VIP —— 那是接口这次没给（限流/风控），
+           以前一股脑压成「网易云要 VIP」，把人引到会员那边去了。现在分开说。 */
+        const noLink = /code=200/i.test(raw) && !/vip|会员|付费|版权|copyright/i.test(raw);
+        const why = loginish && raw ? raw
+          : noLink ? '网易云这次没给链接，稍等一下再点'
+            : /vip|会员|付费|code=200/i.test(raw) ? (fullOnly ? '网易云 VIP 到期，只能试听 60 秒' : '网易云要 VIP')
+              : /版权|copyright/i.test(raw) ? '网易云没这首歌的版权'
+                : '网易云取不到直链';
         return finish({
           ok: false, error: meta.error || '取不到网易云直链', sid,
-          message: alt ? `《${title}》${why} · 酷狗有这一版` : (fullOnly ? `《${title}》${why}` : ''),
+          message: alt ? `《${title}》${why} · 酷狗有这一版` : (fullOnly || direct ? (loginish ? why : `《${title}》${why}`) : ''),
           durationMs: dm, durationSource: 'netease', alt,
         });
       }
@@ -765,7 +906,7 @@ export async function playOnBackend(cfg, s, by, backendId, opts = {}) {
      搜索阶段那种「请按候选定准歌名/歌手」是给 AI 看的，不能念给用户听，落回通用句。 */
   const raw = String(out.message || '').trim().replace(/\s*·\s*(酷狗|网易云)有这一版\s*$/, '');
   const base = /^《/.test(raw) ? raw : '';
-  const head = base || `《${out.title || (s && (s.title || s.name)) || ''}》${from}没有对得上的版本`;
+  const head = base || `《${out.title || (s && (s.title || s.name)) || ''}》${from}没有这首歌`;
   return {
     ...r2,
     message: `${head} · 已用${to}放${base ? '' : `（${vip}）`}`,

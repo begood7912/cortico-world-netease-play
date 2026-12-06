@@ -12,3 +12,14 @@ _patch_*.mjs
 _bump_*.mjs
 _fix_*.mjs
 _search_samples.json
+# 临时产物：打包文件、截图、一次性探路脚本，都不进仓库
+*.tgz
+_*.png
+_hostshot.ps1
+_panelscreen.ps1
+_panelshot.ps1
+_mpvlook*.mjs
+_ntag.mjs
+_tagshot.mjs
+_testnetclick.mjs
+_t_mpv_err.txt

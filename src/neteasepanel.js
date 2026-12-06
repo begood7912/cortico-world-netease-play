@@ -795,6 +795,18 @@ let vipCache = null;
  * 会员到期：{ ok, vip, expireAt, level, annual, left }。
  * 60 秒内重复问就用缓存（卡片折叠/展开会连着问好几次）。
  */
+/* 2026-12-06（用户口径）：会员到期日要落盘。登录态掉了以后还能靠这份**历史记录**
+   分清「登录失效」和「会员过期」—— 不会把「会员还有效、只是要重新登录」说成没会员。 */
+const NET_VIP_FILE = join(DATA_DIR, 'netease-vip.json');
+
+/** 只读本地缓存，不发请求；没有就返回 null。 */
+export function neteaseVipCached() {
+  try {
+    const c = JSON.parse(readFileSync(NET_VIP_FILE, 'utf8'));
+    return c && c.ok ? c : null;
+  } catch { return null; }
+}
+
 export async function neteaseVip(cfg, opts = {}) {
   const now = Date.now();
   if (!opts.force && vipCache && now - vipCache.at < 60000) return vipCache.value;
@@ -847,6 +859,8 @@ export async function neteaseVip(cfg, opts = {}) {
     vipCode: Number(assoc.vipCode) || 0,
     left: ms ? Math.floor((ms - now) / 86400000) : null,
   };
+  /* 落盘一份历史会员时间（登录态失效后仍可读）。 */
+  try { writeFileSync(NET_VIP_FILE, JSON.stringify({ ...value, at: now }), 'utf8'); } catch { /* 写不上只影响提示精度 */ }
   vipCache = { at: now, value };
   return value;
 }

@@ -67,10 +67,11 @@ try {
   const o6 = recentIdleOffer(OFFER_WINDOW_MS);
   check('点了放（窗口内）但歌名不一致 → 不接', isOfferAccept([{ name: '十年' }], o6), false);
 
-  // ⑦ 没点过放，但她刚开口 5 秒（AI 自主调工具）→ 退回旧口径仍算
+  // ⑦ 没点过放，她刚开口 5 秒 —— 2026-12-06 用户口径改过：
+  //    「以前那个触发的气泡不点的话是绝对不会放的，不用接受提议。」
+  //    所以没有点击就一律不认，不能再退回「开口起 30 秒内算」的旧兜底。
   setIdle(offer(T - 5_000));
-  const o7 = recentIdleOffer(OFFER_WINDOW_MS);
-  check('刚开口 5 秒、没点击（AI 自主调）→ 仍算', !!(o7 && o7.via === 'ask'), true);
+  check('刚开口 5 秒、没点击（AI 自主调）→ 不认', recentIdleOffer(OFFER_WINDOW_MS), null);
 
   // ⑧ 提议超过 ASK_HOLD（8 小时）→ 点击也不认，防「天荒地老」
   setIdle(offer(T - 8 * 3600 * 1000 - 60_000));

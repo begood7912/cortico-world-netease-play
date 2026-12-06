@@ -15,6 +15,7 @@
  *   { "kugou|失眠了|吴琳珂moske": { sec: 254, at: "2026-12-01T...", id: "842804525" } }
  */
 import { state, readJson, writeJson, songKey } from './store.js';
+import { isDurKilled } from './durkill.js';
 
 const FILE = process.env.NCM_TRACKDUR_FILE || state('track-dur.json');
 /** 上限：听歌这件事一年也就几千首，超了按时间丢最旧的（文件别无限长）。 */
@@ -36,6 +37,8 @@ export function rememberTrackDur(kind, title, artist, sec, extra = {}) {
   const k = String(kind || '').trim();
   const s = Math.round(Number(sec) || 0);
   if (!k || !String(title || '').trim() || !(s > 0)) return false;
+  /* 4.0.3（用户口径）：这一格已经被判为串号抹掉过，就别再写回来。 */
+  try { if (isDurKilled(k, title, artist, extra.id)) return false; } catch { /* 名单读不到就照写 */ }
   const map = load();
   map[keyOf(k, title, artist)] = {
     sec: s,
@@ -57,19 +60,38 @@ export function rememberTrackDur(kind, title, artist, sec, extra = {}) {
 /** 查一条，没有给 0。 */
 export function trackDurOf(kind, title, artist) {
   if (!kind || !title) return 0;
+  try { if (isDurKilled(kind, title, artist)) return 0; } catch { /* 名单读不到就照读 */ }
   const rec = load()[keyOf(kind, title, artist)];
   return rec && Number(rec.sec) > 0 ? Number(rec.sec) : 0;
 }
 
-/** 把缺的那几列补进 `durByClient`；已有的不动（流水里的更权威，带 at）。 */
+/** 查一条（完整记录），没有给 null。 */
+export function trackDurRecOf(kind, title, artist) {  if (!kind || !title) return null;
+  try { if (isDurKilled(kind, title, artist)) return null; } catch { /* 名单读不到就照读 */ }
+  const rec = load()[keyOf(kind, title, artist)];
+  return rec && Number(rec.sec) > 0 ? rec : null;
+}
+
+/** 4.0.5（用户口径 2026-12-06）：整张表打开后不再自动刷新，时长格子单独刷。
+ *  这里把整份时长表给前端（几 KB），它按「源|歌名|歌手」找回对应格子改文字。 */
+export function trackDurMap() {
+  try { return { ...load() }; } catch { return {}; }
+}
+
+/** 把缺的那几列补进 `durByClient`；已有的不动（流水里的更权威，带 at）。
+ *  2026-12-06（用户口径）：补进来的这一格要带该源的 id —— 点时间标签就按它直放。
+ *  4.0.3：被作废的那一格先删掉（流水里存着的也要删），再按名单补 —— 抹掉就是点不了。 */
 export function fillDurByClient(item, kinds = ['netease', 'kugou', 'qq']) {
   if (!item || !item.title) return item;
   const have = item.durByClient || {};
   const out = { ...have };
   for (const kind of kinds) {
+    if (out[kind] && isDurKilled(kind, item.title, item.artist, out[kind].id)) delete out[kind];
+  }
+  for (const kind of kinds) {
     if (out[kind] && Number(out[kind].sec) > 0) continue;
-    const sec = trackDurOf(kind, item.title, item.artist);
-    if (sec > 0) out[kind] = { sec, at: '' };
+    const rec = trackDurRecOf(kind, item.title, item.artist);
+    if (rec) out[kind] = { sec: Number(rec.sec), at: rec.at || '', id: String(rec.id || '') };
   }
   item.durByClient = out;
   return item;

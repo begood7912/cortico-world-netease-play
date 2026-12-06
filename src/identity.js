@@ -1,12 +1,12 @@
 /**
- * 播放记录的身份校验（0.2.40）。
+ * 播放前的身份核对（0.2.40）—— 只用于「取链之前」。
  *
- * 实测问题：MPV 切歌瞬间会把上一首的 hash 带进下一首的流水，
- * 例如《斑马，斑马》那条记录里的 sid 其实是《永夜》的 hash。
- * 这里只做一件事：发现 hash 属于另一首歌时，不再相信旧的歌手，
- * 按歌名自动找一次正式原唱；结果落缓存，读取/播放时套用。
+ * 实测问题：MPV 切歌瞬间会把上一首的 hash 带进下一首。
+ * 这里只做一件事：发现 hash 属于另一首歌时，不信旧歌手，按歌名找一次正式原唱，
+ * 拿歌名+歌手重搜，**绝不拿可疑的 hash 去取链**。
  *
- * 不直接改 listening.jsonl；修正只发生在本轮显示和下一次播放。
+ * 2026-12-06（用户口径）：这套只留在播放前防串号。
+ * 记录侧（写流水 / 读流水 / 曲库）不再按它改歌名、改歌手、清 ID —— 远端给什么就记什么。
  */
 import { getTrack } from './trackdb.js';
 import { kugouSearch } from './kugoupanel.js';
@@ -14,10 +14,6 @@ import { state, readJson, writeJson } from './store.js';
 
 const FILE = state('identity-fixes.json');
 let cache = null;
-const pending = new Set();
-const attempted = new Set();
-const queue = [];
-let active = 0;
 
 const str = (v) => String(v == null ? '' : v).trim();
 const HASH_RE = /^[0-9A-F]{32}$/i;
@@ -78,19 +74,6 @@ export function identitySuspect(title, hash) {
   return normTitle(baseTitle(known.title)) !== t;
 }
 
-/**
- * 读取流水用：suspect 时先套缓存；没缓存就返回空歌手并排一次后台反查。
- * 返回 null 表示这条不用改。
- */
-export function applyIdentityFix(title, hash) {
-  if (!identitySuspect(title, hash)) return null;
-  const key = cacheKey(title, hash);
-  const rec = load().items[key];
-  if (rec) return { artist: str(rec.artist), clearId: true };
-  ensureIdentityFix(title, hash);
-  return { artist: '', clearId: true, pending: true };
-}
-
 function pickCanonical(list, q) {
   const base = cleanTitle({ name: q });
   if (!base) return '';
@@ -127,32 +110,6 @@ function remember(title, hash, res) {
     at: new Date().toISOString(),
   };
   save();
-}
-
-function pump() {
-  while (active < 2 && queue.length) {
-    const job = queue.shift();
-    active += 1;
-    lookup(job.title).then((res) => {
-      if (!res || !res.ok) return; // 网络失败不写负缓存，下次还能再试
-      remember(job.title, job.hash, { ...res, via: 'identity' });
-    }).catch(() => { /* 静默 */ }).finally(() => {
-      pending.delete(cacheKey(job.title, job.hash));
-      active -= 1;
-      void pump();
-    });
-  }
-}
-
-/** 后台排一次；已有结果 / 正在查 / 查过都跳过。 */
-export function ensureIdentityFix(title, hash) {
-  if (!identitySuspect(title, hash)) return;
-  const key = cacheKey(title, hash);
-  if (load().items[key] || pending.has(key) || attempted.has(key)) return;
-  pending.add(key);
-  attempted.add(key);
-  queue.push({ title: str(title), hash: str(hash).toUpperCase() });
-  void pump();
 }
 
 /**

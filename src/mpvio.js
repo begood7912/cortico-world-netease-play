@@ -273,6 +273,20 @@ export function cleanMpvTitle(v) {
 }
 
 const urlKey = (u) => String(u == null ? '' : u).trim();
+
+/** MPV 当前项**实际加载**的地址。
+    2026-12-06：队列里记的 url 可能已经换成新签名，MPV 内部那份还是旧的；
+    要判断「这条链是不是真的装进去了」，只能问 MPV 的 playlist 当前项 filename。 */
+async function currentLoadedUrl() {
+  try {
+    const pl = await prop('playlist');
+    if (!Array.isArray(pl)) return '';
+    const cur = pl.find((e) => e && e.current === true);
+    return cur ? String(cur.filename || '') : '';
+  } catch {
+    return '';
+  }
+}
 const hashFromUrl = (u) => {
   const m = String(u || '').match(/\/v3\/([0-9a-f]{32})\//i);
   return m ? m[1].toUpperCase() : '';
@@ -746,6 +760,12 @@ async function ensureRunning(volume, restore = true, alignQueue = false) {
     // 起播音量给个下限：传 0 会让 mpv 静音启动，看起来像"没声"的 bug（真静音走 mute）
     `--volume=${Math.max(5, Math.min(100, Number(volume) || state.volume))}`,
     '--ytdl=no',
+    /* 2026-12-06（用户报障：点《十年》《永夜》「怎么都放不出来」）：
+       网易云/酷狗直链是长连接渐进的流，中间被 CDN 断一次就 `EOF reached`，
+       mpv 以为这首放完了，接着播队列里的下一首 —— 界面上就是「点了这首，响的是别的歌」。
+       lavf 自带重连，打开它（同一 URL 重连，不会换成别的歌）。 */
+    '--stream-lavf-o=reconnect=1,reconnect_streamed=1,reconnect_delay_max=2',
+    '--demuxer-lavf-o=reconnect=1',
     `--input-ipc-server=${MPV_PIPE}`,
     '--msg-level=all=error',
     `--log-file=${logPath('mpv.log')}`,
@@ -815,7 +835,7 @@ export async function playUrl(url, meta = {}) {
     if (!state.queue.length) state.queue = readList();
     /* 和窗口对齐用同一套认法（URL → hash → id → 同名唯一），
        直链签名换了、甚至换了音源，也认得出是同一首。 */
-    const dupQ = findQByUrl(url, null, item.title);
+    const dupQ = findQByUrl(url, null, item.title, item.id || item.mixSongId || '');
     if (dupQ >= 0) {
       /* 同一首、但直链/来源换了（换音源、签名过期）：就地更新这一条，
          不能因为 URL 变了就再攒一份副本 —— 那正是队列涨到 111 首的来源。 */
@@ -829,19 +849,34 @@ export async function playUrl(url, meta = {}) {
       state.queue[dupQ] = merged;
       state.win = state.win.map((w) => (w.q === dupQ ? { ...w, url } : w));
       saveList();
-      /* 正在放的就是这一首：等同「再点一遍」——从头重放，不去动队列。 */
-      if (dupQ === state.index && state.win.some((w) => w.q === dupQ)) {
+      /* 2026-12-06（重建，用户口径：「把这个判断重建一次，不合理的地方去掉」）：
+         判断标准只留一条 —— **MPV 现在加载的是不是这条地址**。
+         以前这里按我们自己的账判断（urlAt/队列里的 url），可队列里更新过、MPV 内部
+         那份还是旧签名：切过去放的是过期链，拉不动就静默跳下一首（《十年》实测跳到
+         《街角的晚风》、《永夜》跳到《平凡之路》）。直接问 MPV 的当前项 filename，
+         一致才算「已经在放」：
+           · 一致 → 从头重放（等同再点一遍）
+           · 不一致 / 根本不在放 → 用这次的新地址 replace 重放 */
+      const curUrl = await currentLoadedUrl();
+      if (curUrl && urlKey(curUrl) === urlKey(url) && dupQ === state.index) {
         await ipc(['set_property', 'pause', false], 2000);
         try { await ipc(['seek', 0, 'absolute'], 2000); } catch { /* 认不出就算了，接着往下走 */ }
         if (meta.volume) await ipc(['set_property', 'volume', Number(meta.volume)]);
         state.startedAt = Date.now();
         return { ok: true, index: dupQ, reused: true, restart: true };
       }
-      const jr = await jumpToIndexNew(dupQ);
-      if (jr && jr.ok) {
+      const rr = await ipc(['loadfile', String(url), 'replace'], 5000);
+      if (rr && (!rr.error || rr.error === 'success')) {
+        state.index = dupQ;
+        state.win = [];
+        await rebuildWin();
+        await ensureNext();
         if (meta.volume) await ipc(['set_property', 'volume', Number(meta.volume)]);
+        /* MPV 冷启动时是 pause=true（ensureRunning 先按暂停拉起），
+           这条路径提前 return，必须显式开播，否则界面显示「正在放」而进度是 0。 */
+        try { await ipc(['set_property', 'pause', false], 2000); } catch { /* 开播失败留给上层核对 */ }
         state.startedAt = Date.now();
-        return { ok: true, index: Number(jr.index), reused: true };
+        return { ok: true, index: dupQ, reused: true };
       }
     }
   }
@@ -1361,7 +1396,7 @@ async function urlFor(q) {
 
 /* ---------------- 窗口 ---------------- */
 
-function findQByUrl(url, skip = null, title = '') {
+function findQByUrl(url, skip = null, title = '', wantId = '') {
   const u = urlKey(url);
   if (!u) return -1;
   /* 2026-12-05（用户报障：酷狗模式下每首都要点几次才播）：
@@ -1388,6 +1423,20 @@ function findQByUrl(url, skip = null, title = '') {
   }
   if (byHash >= 0) return byHash;
   if (byId >= 0) return byId;
+  /* 2026-12-06（用户报障 2026-12-06：点《十年》「怎么都放不出来」）：
+     网易云直链是 `m701.music.126.net/<时间>/<hex>/ymusic/...`，URL 里既没有 id= 也没有
+     32 位 hash，前三层全认不出来；一旦队列里同名攒了两条以上，「同名唯一」也不命中，
+     于是每点一次就再 append 一条（实测队列里同一首攒了 7 条），旧条目那条过期的
+     直链又被 MPV 拿去放，播不动就自动跳下一首。
+     调用方手里有 meta id（网易 songId / 酷狗 MixSongID）时，直接按 id 认。 */
+  const wid = String(wantId == null ? '' : wantId).trim();
+  if (wid) {
+    for (let i = 0; i < state.queue.length; i += 1) {
+      if (skip && skip.has(i)) continue;
+      const it = state.queue[i] || {};
+      if (String(it.id || '') === wid || String(it.mixSongId || '') === wid) return i;
+    }
+  }
   /* 最后一级：同名且队列里只此一条，就认它。
      典型场景是「同一首歌换了音源」——队列里是网易的晴天，MPV 放的是酷狗的晴天，
      直链、hash、id 全都不一样，只有歌名能对上；要求唯一命中，同名多版本不猜。 */

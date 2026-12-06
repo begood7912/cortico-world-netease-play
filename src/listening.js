@@ -19,7 +19,7 @@
  *   - 单曲循环会被 SEG_MAX_SEC 切开：听满 5 分钟开新段，等于又听了一遍。
  *   - 每次间隔按 3×采样周期封顶：机器休眠回来时间戳会跳很远，不封顶会凭空多记几小时。
  */
-import { appendFile, mkdir, readFile } from 'node:fs/promises';
+import { appendFile, mkdir, stat, open } from 'node:fs/promises';
 import { state, ensureDir, STATE_DIR } from './store.js';
 import { join } from 'node:path';
 import { PKG_ROOT } from './python.js';
@@ -36,10 +36,9 @@ import { ctlState } from './playerctl.js';
 import { playerNeeds } from './playerpanel.js';
 // 0.1.39（测试1）：酷狗 SMTC 不给 MixSongID，段落开始时按歌名+歌手补一次
 import { kugouResolve } from './playlink.js';
-import { ensureTrack, getTrack, getTrackByName, putTrack } from './trackdb.js';
+import { bumpPlayCount, ensureTrack, getTrack, getTrackByName, putTrack } from './trackdb.js';
 // 0.2.39：未知歌手反查 —— 只对空歌手按歌名查一次，结果落 artist-fixes.json
 import { applyArtistFix, ensureArtistFix } from './artistfix.js';
-import { applyIdentityFix } from './identity.js';
 // 0.2.41：系统输出端点探测 —— 有任何声卡在出声就不算安静（输入/麦克风不参与）
 import { audioOutput } from './audioout.js';
 
@@ -268,13 +267,11 @@ async function emit(seconds, target = seg) {
   if (!target) return;
   const n = Math.round(seconds);
   if (n <= 0) return;
-  /* 0.2.40：hash 和歌名对不上时（切歌串 ID），旧歌手不可信。
-     只改这一轮的显示/播放，原始流水仍按当时写入；读取时再由 identity 缓存修正。 */
-  const identity = applyIdentityFix(target.title, target.sid || target.id || '');
-  if (identity) target.artist = identity.artist;
+  /* 2026-12-06（用户口径）：远端给什么就记什么。
+     歌名/歌手一律照当前这一段写入，不再按「hash 串歌」反过来改歌手。 */
   /* 0.2.39：歌手为空时异步反查一次；查到了以后读流水时用修正映射补上，
      原始这行仍保持空歌手，不事后改历史文件。 */
-  if (!String(target.artist || '').trim() && target.title && !identity) {
+  if (!String(target.artist || '').trim() && target.title) {
     try { ensureArtistFix(target.title); } catch { /* 反查失败不影响记时 */ }
   }
   await append({
@@ -293,6 +290,23 @@ async function emit(seconds, target = seg) {
     ...(target.songmid ? { qmid: String(target.songmid) } : {}),
     ...(target.mediaMid ? { qmmid: String(target.mediaMid) } : {}),
   });
+  /* 2026-12-06：曲库计数只在这一段第一次真写进流水时加一次。
+     已有这条 → +1 且名字不动；没有 → 按远端这次给的名字新建一条。 */
+  if (!target.counted) {
+    target.counted = true;
+    try {
+      bumpPlayCount({
+        source: clientKindOf(target.client),
+        id: target.id || target.sid || '',
+        hash: target.hash || '',
+        title: target.title,
+        artist: target.artist,
+        songmid: target.songmid,
+        mediaMid: target.mediaMid,
+        durationMs: Math.max(0, Math.round(Number(target.d) || 0)) * 1000,
+      });
+    } catch { /* 计数失败不影响记时 */ }
+  }
   target.sec += seconds;
 }
 
@@ -538,14 +552,14 @@ async function tick() {
     }
 
     /* 0.2.29：MPV 已经给出的字段不能被迟到反查反盖。
-       只补：MPV 没给的歌手、MPV 没给的歌名、迟到的 ID。 */
+       只补：MPV 没给的歌手、MPV 没给的歌名、还没有的 ID。 */
     const fixTitle = String((tr && tr.title) || '').trim();
     const fixArtist = String((tr && tr.artist) || '').trim();
     const fixId = String((tr && tr.id) || '').trim();
     const needFix = !!seg && (
       (!seg.titleFromMpv && fixTitle) ||
       (!seg.artistFromMpv && fixArtist) ||
-      (fixId && fixId !== seg.id)
+      (fixId && !seg.id)
     );
     if (
       seg && seg.pendingIdentity && needFix &&
@@ -553,7 +567,9 @@ async function tick() {
     ) {
       if (!seg.titleFromMpv && fixTitle) seg.title = fixTitle;
       if (!seg.artistFromMpv && fixArtist) seg.artist = fixArtist;
-      if (fixId) {
+      // 2026-12-06：已经有 ID 就不再改写。迟到的反查只允许补空位，
+      // 以前这里会把下一首的 ID 覆盖进来，造成「歌名是这首、ID 是那首」。
+      if (fixId && !seg.id) {
         seg.id = fixId;
         seg.sid = fixId;
       }
@@ -596,6 +612,8 @@ async function tick() {
       seg = {
         title, artist, key, startAt: t, sec: 0, t0: pt, lastT: pt, d: pd,
         id: segId,
+        // 2026-12-06：曲库按「源 + ID」记，酷狗的 hash 也带上，ID 缺失时还能认。
+        hash: String((tr && (tr.hash || tr.sqHash)) || ''),
         client,
         sid: segId || '',
         // 0.2.71：QQ 的两个 mid 跟着这一段走，落流水时写进 qmid / qmmid
@@ -864,6 +882,12 @@ export async function stopSampler() {
  */
 let listensCache = { at: 0, data: null };
 
+/** 把两层缓存都清掉，下一次一定从文件头重算（文件被外部替换/自检用）。 */
+export function resetListensCache() {
+  listensCache = { at: 0, data: null };
+  inc = null;
+}
+
 export async function readListens() {
   if (listensCache.data && Date.now() - listensCache.at < 5000) return listensCache.data;
   const data = await readListensRaw();
@@ -871,147 +895,196 @@ export async function readListens() {
   return data;
 }
 
-async function readListensRaw() {
-  let text = '';
+/* 4.0.2（用户口径 2026-12-06）：听歌流水改成「字节偏移增量读」。
+   以前每次快照都把整份 listening.jsonl 重新 split + JSON.parse（现在 3.5MB / 2.7 万行），
+   只靠外面 5 秒缓存挡一下；行数只会越来越多，迟早拖到几百毫秒。
+   现在只解析上次之后**新增的完整行**；已经结算过的段直接折进 frozen 汇总，
+   内存也不随流水增长（只留「最新那个 at」附近、还在长的几段在 tail 里）。 */
+let inc = null;
+
+function incReset(file) {
+  inc = { file, offset: 0, frozen: new Map(), frozenListens: 0, frozenSec: 0, tail: new Map() };
+}
+
+/** 把客户端后端归到「网易云 / 酷狗 / QQ」三列；前端只认这三个来源。 */
+export const clientKindOf = (client) => {
+  const c = String(client || '');
+  if (c === 'kugou-client' || c === 'mpv-kugou') return 'kugou';
+  /* 0.2.79：QQ 客户端也记在 QQ 账下 */
+  if (c === 'qq-client' || c === 'mpv-qq') return 'qq';
+  if (c === 'netease-client' || c === 'mpv-netease') return 'netease';
+  return '';
+};
+
+/** 这一行对应的歌曲时长（秒）：优先流水里的 dur，再查自己的曲库。 */
+function rowTrackDurOf(it, kind) {
+  if (it.dur > 0) return Math.round(it.dur);
+  const known = kind
+    ? (getTrack(kind, { id: it.id, hash: it.sid }) || getTrackByName(kind, it.title, it.artist))
+    : null;
+  const ms = Number(known && known.durationMs) || 0;
+  return ms > 0 ? Math.round(ms / 1000) : 0;
+}
+
+/** 一行流水 → 结构化；坏行/半行返回 null。 */
+function parseListenLine(line) {
+  const s = String(line || '').trim();
+  if (!s) return null;
   try {
-    text = await readFile(FILE, 'utf8');
-  } catch {
-    return { ok: true, exists: false, items: [], totalListens: 0, totalSec: 0, rawSegments: 0 };
-  }
-
-  const rows = [];
-  for (const line of text.split(/\r?\n/)) {
-    const s = line.trim();
-    if (!s) continue;
-    try {
-      const r = JSON.parse(s);
-      if (!r || !r.t) continue;
-      const title = String(r.t);
-      const rawArtist = String(r.a || '').trim();
-      const rawSid = String(r.sid || r.id || '');
-      // 0.2.40：先看 hash 是不是上一首带过来的；串 ID 时旧歌手和旧 id 都不能信。
-      const identity = applyIdentityFix(title, rawSid);
-      // 0.2.39：空歌手先套「歌名 → 正确歌手」修正；还没有修正就排一次异步反查。
-      let artist = applyArtistFix(title, rawArtist);
-      if (identity) artist = identity.artist;
-      if (!rawArtist && !identity) {
-        try { ensureArtistFix(title); } catch { /* 反查失败不影响读取 */ }
-      }
-      const clearId = !!(identity && identity.clearId);
-      rows.push({
-        title,
-        artist,
-        // #40：旧行没有 client 一律按 netease-client 读；sid 取 sid，再退回老 id
-        client: String(r.client || 'netease-client'),
-        sid: clearId ? '' : rawSid,
-        id: clearId ? '' : String(r.id || r.sid || ''),
-        at: String(r.at || ''),
-        sec: Number(r.sec) || 0,
-        // 0.2.28：新流水带 dur（歌曲时长，不是听歌时长）；旧行没有就回退查曲库
-        dur: Number(r.dur) || 0,
-        // 0.2.71：QQ 专用字段（songmid / media_mid），老行没有就是空
-        qmid: String(r.qmid || ''),
-        qmmid: String(r.qmmid || ''),
-      });
-    } catch {
-      /* 半行 / 坏行跳过 */
+    const r = JSON.parse(s);
+    if (!r || !r.t) return null;
+    const title = String(r.t);
+    const rawArtist = String(r.a || '').trim();
+    const rawSid = String(r.sid || r.id || '');
+    // 2026-12-06：不再按「hash 串歌」反查改歌手、也不再清掉 ID —— 远端记了什么就读什么。
+    // 0.2.39：空歌手先套「歌名 → 正确歌手」修正；还没有修正就排一次异步反查。
+    const artist = applyArtistFix(title, rawArtist);
+    if (!rawArtist) {
+      try { ensureArtistFix(title); } catch { /* 反查失败不影响读取 */ }
     }
+    return {
+      title,
+      artist,
+      // #40：旧行没有 client 一律按 netease-client 读；sid 取 sid，再退回老 id
+      client: String(r.client || 'netease-client'),
+      sid: rawSid,
+      id: String(r.id || r.sid || ''),
+      at: String(r.at || ''),
+      sec: Number(r.sec) || 0,
+      // 0.2.28：新流水带 dur（歌曲时长，不是听歌时长）；旧行没有就回退查曲库
+      dur: Number(r.dur) || 0,
+      // 0.2.71：QQ 专用字段（songmid / media_mid），老行没有就是空
+      qmid: String(r.qmid || ''),
+      qmmid: String(r.qmmid || ''),
+    };
+  } catch {
+    return null;   /* 半行 / 坏行跳过 */
   }
+}
 
-  /** 把客户端后端归到「网易云 / 酷狗」两列；前端只认这两个来源。 */
-  const clientKind = (client) => {
-    const c = String(client || '');
-    if (c === 'kugou-client' || c === 'mpv-kugou') return 'kugou';
-    /* 0.2.79：QQ 客户端也记在 QQ 账下 */
-    if (c === 'qq-client' || c === 'mpv-qq') return 'qq';
-    if (c === 'netease-client' || c === 'mpv-netease') return 'netease';
-    return '';
-  };
-
-  /** 这一行对应的歌曲时长（秒）：优先流水里的 dur，再查自己的曲库。 */
-  const rowTrackDur = (it, kind) => {
-    if (it.dur > 0) return Math.round(it.dur);
-    const known = kind
-      ? (getTrack(kind, { id: it.id, hash: it.sid }) || getTrackByName(kind, it.title, it.artist))
-      : null;
-    const ms = Number(known && known.durationMs) || 0;
-    return ms > 0 ? Math.round(ms / 1000) : 0;
-  };
-
-  // 同一段合并
-  const segMap = new Map();
-  for (const it of rows) {
-    const k = `${keyOf(it.title, it.artist)}#${it.at}`;
-    const kind = clientKind(it.client);
-    const trackDur = rowTrackDur(it, kind);
-    const cell = segMap.get(k);
-    if (cell) {
-      cell.sec += it.sec;
-      // 同一段里越靠后的行越可能已经查到 id（段刚开时可能还没查到）
-      if (!cell.id && it.id) cell.id = it.id;
-      if (!cell.sid && it.sid) cell.sid = it.sid;
-      if (!cell.client) cell.client = it.client;
-      cell.clients = cell.clients || new Set();
-      cell.clients.add(it.client);
-      if (!cell.qmid && it.qmid) cell.qmid = it.qmid;
-      if (!cell.qmmid && it.qmmid) cell.qmmid = it.qmmid;
-      cell.byClient = cell.byClient || {};
-      cell.byClient[it.client] = (Number(cell.byClient[it.client]) || 0) + it.sec;
-      cell.durByClient = cell.durByClient || {};
-      if (kind && trackDur > 0) {
-        const old = cell.durByClient[kind];
-        if (!old || it.at >= old.at) cell.durByClient[kind] = { sec: trackDur, at: it.at };
+/** 同一段（歌名#歌手#at）合并进 tail —— 段还没长完之前只有它会变。 */
+function mergeTail(it) {
+  const k = `${keyOf(it.title, it.artist)}#${it.at}`;
+  const kind = clientKindOf(it.client);
+  const trackDur = rowTrackDurOf(it, kind);
+  const cell = inc.tail.get(k);
+  if (cell) {
+    cell.sec += it.sec;
+    // 同一段里越靠后的行越可能已经查到 id（段刚开时可能还没查到）
+    if (!cell.id && it.id) cell.id = it.id;
+    if (!cell.sid && it.sid) cell.sid = it.sid;
+    if (!cell.client) cell.client = it.client;
+    cell.clients.add(it.client);
+    if (!cell.qmid && it.qmid) cell.qmid = it.qmid;
+    if (!cell.qmmid && it.qmmid) cell.qmmid = it.qmmid;
+    cell.byClient[it.client] = (Number(cell.byClient[it.client]) || 0) + it.sec;
+    if (kind && trackDur > 0) {
+      const old = cell.durByClient[kind];
+      if (!old || it.at >= old.at) {
+        /* 2026-12-06（用户口径）：时长格要能直接换链 —— 记时长时顺手把**这一路自己的 ID**带上
+           （酷狗 hash/MixSongID、网易云 id、QQ songmid）。点时间标签就靠它直放，不再按名字搜。 */
+        cell.durByClient[kind] = {
+          sec: trackDur, at: it.at,
+          id: it.id || '', sid: it.sid || '', qmid: it.qmid || '', qmmid: it.qmmid || '',
+        };
       }
-    } else segMap.set(k, {
-      title: it.title, artist: it.artist, client: it.client, clients: new Set([it.client]),
-      id: it.id, sid: it.sid, at: it.at, sec: it.sec,
-      qmid: it.qmid || '', qmmid: it.qmmid || '',
-      byClient: { [it.client]: it.sec },
-      durByClient: kind && trackDur > 0 ? { [kind]: { sec: trackDur, at: it.at } } : {},
+    }
+    return;
+  }
+  inc.tail.set(k, {
+    title: it.title, artist: it.artist, client: it.client, clients: new Set([it.client]),
+    id: it.id, sid: it.sid, at: it.at, sec: it.sec,
+    qmid: it.qmid || '', qmmid: it.qmmid || '',
+    byClient: { [it.client]: it.sec },
+    durByClient: kind && trackDur > 0
+      ? { [kind]: { sec: trackDur, at: it.at, id: it.id || '', sid: it.sid || '', qmid: it.qmid || '', qmmid: it.qmmid || '' } }
+      : {},
+  });
+}
+
+/** 一个段并进汇总表；返回它对「收听次数 / 秒数」的贡献。 */
+function addSegTo(map, s) {
+  const k = keyOf(s.title, s.artist);
+  const good = s.sec >= MIN_SEC;
+  const cell = map.get(k);
+  if (cell) {
+    if (good) { cell.listens += 1; cell.sec += s.sec; }
+    if (!cell.id && s.id) cell.id = s.id;
+    /* 2026-12-06：酷狗那一路的 `sid` 是 32 位 hash，比 id（MixSongID）更能直接换直链，
+       排名页「在酷狗那一栏点歌」要靠它直放，别在段合并时丢掉。 */
+    if (!cell.sid && s.sid) cell.sid = s.sid;
+    if (!cell.qmid && s.qmid) cell.qmid = s.qmid;
+    if (!cell.qmmid && s.qmmid) cell.qmmid = s.qmmid;
+    if (s.at > cell.lastAt) cell.lastAt = s.at;
+    for (const c of (s.clients || [s.client])) if (c) cell.clients.add(c);
+    for (const [c, sec] of Object.entries(s.byClient || {})) {
+      if (!c) continue;
+      cell.byClient[c] = (Number(cell.byClient[c]) || 0) + (Number(sec) || 0);
+    }
+    for (const [kind, d] of Object.entries(s.durByClient || {})) {
+      if (!d || !(d.sec > 0)) continue;
+      const old = cell.durByClient[kind];
+      if (!old || d.at >= old.at) cell.durByClient[kind] = { ...d };
+    }
+    return good ? { listens: 1, sec: s.sec } : { listens: 0, sec: 0 };
+  }
+  map.set(k, {
+    title: s.title, artist: s.artist, id: s.id || '', sid: s.sid || '',
+    qmid: s.qmid || '', qmmid: s.qmmid || '',
+    clients: new Set(s.clients || [s.client]),
+    listens: good ? 1 : 0,
+    sec: good ? s.sec : 0,
+    lastAt: s.at,
+    byClient: { ...(s.byClient || {}) },
+    durByClient: { ...(s.durByClient || {}) },
+  });
+  return good ? { listens: 1, sec: s.sec } : { listens: 0, sec: 0 };
+}
+
+/* 只有「不会再长」的段才冻结：比最新那段旧，而且已经过了 30 分钟。
+   采样器是顺序追加的，30 分钟内同一段还可能被继续写；过了就一定能结了。 */
+const FREEZE_AGE_MS = 30 * 60 * 1000;
+function freezeTail() {
+  if (inc.tail.size <= 1) return;
+  let maxAt = '';
+  for (const s of inc.tail.values()) if (s.at > maxAt) maxAt = s.at;
+  const now = Date.now();
+  for (const [k, s] of [...inc.tail]) {
+    if (s.at >= maxAt) continue;
+    const t = Date.parse(s.at);
+    if (Number.isFinite(t) && now - t < FREEZE_AGE_MS) continue;
+    const d = addSegTo(inc.frozen, s);
+    inc.frozenListens += d.listens;
+    inc.frozenSec += d.sec;
+    inc.tail.delete(k);
+  }
+}
+
+function emptyListens() {
+  return { ok: true, exists: false, items: [], totalListens: 0, totalSec: 0, rawSegments: 0 };
+}
+
+/** 汇总成前端要的形状：frozen 打一份副本，再并入还没冻结的 tail。 */
+function buildListens() {
+  const map = new Map();
+  for (const [k, c] of inc.frozen) {
+    map.set(k, {
+      ...c,
+      clients: new Set(c.clients || []),
+      byClient: { ...(c.byClient || {}) },
+      durByClient: { ...(c.durByClient || {}) },
     });
   }
-
-  // 按曲目汇总，只收听过瘾的段
-  const bySong = new Map();
-  let totalListens = 0;
-  let totalSec = 0;
-  for (const s of segMap.values()) {
-    if (s.sec < MIN_SEC) continue;
-    totalListens += 1;
-    totalSec += s.sec;
-    const k = keyOf(s.title, s.artist);
-    const cell = bySong.get(k);
-    if (cell) {
-      cell.listens += 1;
-      cell.sec += s.sec;
-      if (!cell.id && s.id) cell.id = s.id;
-      if (!cell.qmid && s.qmid) cell.qmid = s.qmid;
-      if (!cell.qmmid && s.qmmid) cell.qmmid = s.qmmid;
-      if (s.at > cell.lastAt) cell.lastAt = s.at;
-      for (const c of (s.clients || [s.client])) if (c) cell.clients.add(c);
-      for (const [c, sec] of Object.entries(s.byClient || {})) {
-        if (!c) continue;
-        cell.byClient[c] = (Number(cell.byClient[c]) || 0) + (Number(sec) || 0);
-      }
-      for (const [kind, d] of Object.entries(s.durByClient || {})) {
-        if (!d || !(d.sec > 0)) continue;
-        const old = cell.durByClient[kind];
-        if (!old || d.at >= old.at) cell.durByClient[kind] = { ...d };
-      }
-    } else {
-      bySong.set(k, {
-        title: s.title, artist: s.artist, id: s.id || '',
-        qmid: s.qmid || '', qmmid: s.qmmid || '',
-        clients: new Set(s.clients || [s.client]),
-        listens: 1, sec: s.sec, lastAt: s.at,
-        byClient: { ...(s.byClient || {}) },
-        durByClient: { ...(s.durByClient || {}) },
-      });
-    }
+  let totalListens = inc.frozenListens;
+  let totalSec = inc.frozenSec;
+  for (const s of inc.tail.values()) {
+    const d = addSegTo(map, s);
+    totalListens += d.listens;
+    totalSec += d.sec;
   }
-
   // Set 不能直出 JSON：排名页每条记录都带一个 client 小标记（#34）
-  const out = [...bySong.values()]
+  const out = [...map.values()]
+    .filter((x) => x.listens > 0)
     .map((x) => ({
       ...x,
       clients: [...(x.clients || [])].filter(Boolean),
@@ -1025,8 +1098,39 @@ async function readListensRaw() {
     items: out,
     totalListens,
     totalSec,
-    rawSegments: segMap.size,
+    rawSegments: inc.frozen.size + inc.tail.size,
   };
+}
+
+async function readListensRaw() {
+  let size = -1;
+  try { size = (await stat(FILE)).size; } catch { return emptyListens(); }
+  if (!inc || inc.file !== FILE || size < inc.offset) incReset(FILE);
+  if (size > inc.offset) {
+    let text = '';
+    try {
+      const fh = await open(FILE, 'r');
+      try {
+        const len = size - inc.offset;
+        const buf = Buffer.allocUnsafe(len);
+        await fh.read(buf, 0, len, inc.offset);
+        /* 只吃到最后一个换行：采样器可能正写着一半，剩下的留到下次 */
+        const cut = buf.lastIndexOf(0x0a);
+        if (cut >= 0) {
+          text = buf.subarray(0, cut + 1).toString('utf8');
+          inc.offset += cut + 1;
+        }
+      } finally { await fh.close(); }
+    } catch { return buildListens(); }
+    if (text) {
+      for (const line of text.split('\n')) {
+        const it = parseListenLine(line);
+        if (it) mergeTail(it);
+      }
+      freezeTail();
+    }
+  }
+  return buildListens();
 }
 
 export const PATHS = { FILE, MIN_SEC, SAMPLE_MS, SEG_MAX_SEC };

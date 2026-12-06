@@ -1739,12 +1739,12 @@
   color: var(--npr-sub);
   border-bottom: 1px solid var(--npr-line);
 }
-.npr-th { padding: 0 8px; }
+.npr-th { padding: 0 8px; white-space: nowrap; }
 .npr-th.r { text-align: right; font-variant-numeric: tabular-nums; }
 .npr-thead .npr-th:nth-child(1) { flex: 0 0 34px; }
 .npr-thead .npr-th:nth-child(2) { flex: 1 1 auto; }
 .npr-thead .npr-th:nth-child(3) { flex: 0 0 62px; }
-.npr-thead .npr-th:nth-child(4) { flex: 0 0 62px; }
+.npr-thead .npr-th:nth-child(4) { flex: 0 0 78px; }   /* 时长列：文案带源名（「时长 · 酷狗」）要一行放得下 */
 .npr-thead .npr-th:nth-child(5) { flex: 0 0 58px; }
 
 .npr-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
@@ -1794,6 +1794,9 @@
   font-variant-numeric: tabular-nums;
 }
 .npr-dt { flex: 0 0 58px; }
+/* 单列模式：行里的时长格跟表头「时长 · XX」同宽（78px），右边缘才对得齐；
+   dur3 三列模式由下面 .npr-duk 的 54px 覆盖。 */
+.npr-row .npr-du { flex: 0 0 78px; }
 
 /* 2026-12-05（用户口径）：网页版把「时长」拆成 网易云 / 酷狗 / QQ 三列。
    面板里只有一列（.npr-du，按当前音源取、缺就留空）；
@@ -1901,7 +1904,7 @@
   border-top: 1px solid var(--npr-line);
   background: #fff;
 }
-.npr-pleft { flex: 0 0 248px; display: flex; align-items: center; gap: 12px; min-width: 0; }
+.npr-pleft { flex: 0 0 316px; display: flex; align-items: center; gap: 12px; min-width: 0; }
 .npr-pcv {
   flex: 0 0 54px;
   width: 54px;
@@ -1920,9 +1923,12 @@
 .npr-player .npr-icobtn { width: 34px; height: 34px; border-radius: 17px; }
 .npr-pmeta { display: flex; flex-direction: column; min-width: 0; gap: 3px; }
 .npr-pnm { font-size: 14.5px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+/* 2026-12-06（用户口径）：歌名和歌手同一行（歌名 歌手），歌手不再跟播放器标签混在一起 */
+.npr-pnmrow { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
+.npr-pnmrow .npr-pnm { flex: 1 1 auto; min-width: 0; }
 /* 歌手 + 当前播放器小标签同一行（2026-12-05 用户口径：旁边要看得出现在用的是哪个播放器） */
 .npr-psub { display: flex; align-items: center; gap: 7px; min-width: 0; }
-.npr-par { font-size: 12.5px; color: var(--npr-sub); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; min-width: 0; }
+.npr-par { font-size: 12.5px; color: var(--npr-sub); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; min-width: 0; flex: 0 1 auto; max-width: 55%; }
 .npr-psrc {
   flex: 0 0 auto;
   font-size: 11px;
@@ -2385,8 +2391,7 @@ async function playAltFromToast(r, invoke, zh) {
 /** 0.2.92：把底层原始报错（尤其 `signal is aborted without reason`）翻成一句人话。 */
 function friendlyErr(msg, zh) {
   const s = String(msg == null ? '' : msg).trim();
-  if (!s) return zh ? '没成功，再试一次' : 'Failed — try again';
-  if (/abort|aborted/i.test(s)) {
+  if (!s) return zh ? '没成功，再试一次' : 'Failed — try again';  if (/abort|aborted/i.test(s)) {
     return zh ? '这次请求被中断了（可能是刚切页/重连），再点一次' : 'Request interrupted — try again';
   }
   if (/ETIMEDOUT|timeout/i.test(s)) return zh ? '等太久超时了，再点一次' : 'Timed out — try again';
@@ -2398,10 +2403,27 @@ function friendlyErr(msg, zh) {
   return s;
 }
 
+/** 2026-12-06（用户口径）：在「网易云 / 酷狗 / QQ」某一栏点歌失败时，别把后端的原始报错
+ *  （「这一版没有酷狗 hash，放不了」）念给用户听，直接说清两件事：
+ *  这个源没有这首歌 / 这个源要 VIP，然后让他换其他源。 */
+const FAIL_SRC_NAME = { netease: '网易云', kugou: '酷狗', qq: 'QQ音乐' };
+function explainFail(msg, srcWant, zh) {
+  const s = String(msg == null ? '' : msg).trim();
+  if (!srcWant || !FAIL_SRC_NAME[srcWant]) return friendlyErr(s, zh);
+  const nm = FAIL_SRC_NAME[srcWant];
+  if (/VIP|会员|版权|试听|付费|不能播|无法播放/i.test(s)) {
+    return zh ? `${nm}这个源要 VIP / 版权受限，请选其他源播放` : `${nm} needs VIP / is restricted — pick another source`;
+  }
+  if (/没有|搜不到|缺|放不了|不存在|no such|not found/i.test(s)) {
+    return zh ? `${nm}没有这首歌，请选其他源播放` : `${nm} has no such track — pick another source`;
+  }
+  return friendlyErr(s, zh);
+}
+
 /** 点歌结果统一出口：失败且另一源能放 → 提示框上挂「换源放」按钮。
  *  `via`（4.0.0 用户口径）：这一首是用什么放起来的，如 `MPV · 酷狗`。
  *  给了就用它当成功文案 —— 点歌后弹一条「正在用 MPV · 酷狗 播放」，3 秒即走。 */
-function showPlayResult(r, invoke, zh, via) {
+function showPlayResult(r, invoke, zh, via, srcWant) {
   const ok = !!(r && r.ok);
   const viaName = String(via == null ? '' : via).trim();
   const msg = (ok && viaName)
@@ -2413,14 +2435,16 @@ function showPlayResult(r, invoke, zh, via) {
   if (r && r.notice && r.notice.text) {
     setTimeout(() => toast(String(r.notice.text), 'bad'), 80);
   }
+  /* 在某一栏点歌失败 → 统一说「本源没有这首歌 / 要 VIP，请选其他源播放」 */
+  const failText = (m) => (srcWant ? explainFail(m, srcWant, zh) : friendlyErr(m, zh));
   if (!ok && r && r.alt) {
-    toast(friendlyErr(msg, zh), 'bad', {
+    toast(failText((r && (r.error || r.message)) || msg), 'bad', {
       label: r.altLabel || (zh ? `换${SOURCE_NAME[String(r.alt.kind || '')] || '源'}放` : 'Switch source'),
       onClick: () => { void playAltFromToast(r, invoke, zh); },
     });
     return;
   }
-  toast(ok ? msg : friendlyErr(msg, zh), ok ? 'ok' : 'bad');
+  toast(ok ? msg : failText(msg), ok ? 'ok' : 'bad');
 }
 
 globalThis.__NPR_PANELS__ = {
@@ -2478,6 +2502,11 @@ globalThis.__NPR_PANELS__ = {
         const coverTried = new Set();   // 已经问过后端（含失败）
         const coverKeyCache = new Map();// '歌名|歌手' -> dataUrl（按歌名现搜出来的）
         const coverKeyTried = new Set();
+        /* 4.0.2（用户口径 2026-12-06）：歌手头像「一次取终身」——
+           后端 data/artist-covers.json 记着谁已经有图、谁取过但没图，
+           这里只负责把这次要显示的一批问一次；取到就画，没取到就永远首字色块。 */
+        const artistCache = new Map();  // 歌手名 -> dataUrl
+        const artistTried = new Set();  // 本轮已经问过后端的（含没取到的）
         let coverBusy = false;
         const keyOfBox = (n) => `${(n.dataset && n.dataset.ct) || ''}|${(n.dataset && n.dataset.ca) || ''}`;
         /* 缓存封顶（条数）：页面滚到底会不停加行，不封顶内存能顶到几百 MB。
@@ -2580,15 +2609,26 @@ globalThis.__NPR_PANELS__ = {
           if (coverBusy) { setTimeout(() => { void flushCovers(); }, 120); return; }
           const rootEl = ctx.root;
           const nodes = rootEl && rootEl.querySelectorAll
-            ? [...rootEl.querySelectorAll('[data-cover],[data-ct]')] : [];
+            ? [...rootEl.querySelectorAll('[data-cover],[data-ct],[data-an]')] : [];
           if (!nodes.length) return;
           const needFast = [];  // 本地磁盘上已有 → 一次并行读，几十毫秒全画上
           const needNet = [];   // 本地没有、得联网取（慢，小批）
           const needKeys = [];  // 连地址都没有 → 按歌名现搜（最慢，1 次一批）
+          const needArtists = []; // 歌手头像：后端按「记录端优先」取，一个歌手只取一次
           for (const n of nodes) {
             /* 滚远了、图被摘掉的先不管，等它回到视野再取 */
             if (n.dataset && n.dataset.unloaded === '1') continue;
             if (!nearView(n)) continue;
+            /* 歌手卡：没有现成地址、也没判过「没图」的，才问一次 */
+            const an = n.dataset && n.dataset.an;
+            if (an) {
+              if (artistCache.has(an)) { setCoverImg(n, artistCache.get(an)); continue; }
+              if (!artistTried.has(an) && needArtists.length < 6) {
+                artistTried.add(an);
+                needArtists.push({ name: an, src: (n.dataset && n.dataset.as) || '' });
+              }
+              continue;
+            }
             const u = n.dataset && n.dataset.cover;
             if (u) {
               if (coverCache.has(u)) { setCoverImg(n, coverCache.get(u)); continue; }
@@ -2616,6 +2656,8 @@ globalThis.__NPR_PANELS__ = {
           }
           const paint = () => {
             for (const n of nodes) {
+              const an = n.dataset && n.dataset.an;
+              if (an) { if (artistCache.has(an)) setCoverImg(n, artistCache.get(an)); continue; }
               const u = n.dataset && n.dataset.cover;
               if (u) { if (coverCache.has(u)) setCoverImg(n, coverCache.get(u)); continue; }
               const t = n.dataset && n.dataset.ct;
@@ -2624,7 +2666,7 @@ globalThis.__NPR_PANELS__ = {
               if (coverKeyCache.has(k)) setCoverImg(n, coverKeyCache.get(k));
             }
           };
-          if (!needFast.length && !needNet.length && !needKeys.length) return;
+          if (!needFast.length && !needNet.length && !needKeys.length && !needArtists.length) return;
           coverBusy = true;
           try {
             /* ① 本地已有：走 coverLocal，只读磁盘，不联网不限速 */
@@ -2646,12 +2688,22 @@ globalThis.__NPR_PANELS__ = {
               for (const [k, d] of Object.entries(bk)) noteCover(coverKeyCache, coverKeyTried, k, d);
               paint();
             }
+            /* ④ 歌手头像：后端按「先记录的那一端」去找，找到就落盘并存进索引，
+               以后这个歌手永远直接读本地那张（用户口径：只取一次，不再刷新）。 */
+            if (needArtists.length) {
+              const r = await ctx.invoke('artistCover', [{ items: needArtists }]);
+              for (const [k, d] of Object.entries((r && r.map) || {})) noteCover(artistCache, null, k, d);
+              paint();
+            }
           } catch { /* 图不是必需品，失败就首字 */ }
           coverBusy = false;
           /* 一屏太多（三栏 180 行）就接着把剩下的取完 */
           const more = (wantFast) => nodes.some((n) => {
             if (n.dataset && n.dataset.unloaded === '1') return false;
             if (!nearView(n)) return false;
+            /* 歌手卡：还没试过的接着取（一批 6 个，取完这一批再来下一批） */
+            const an = n.dataset && n.dataset.an;
+            if (an) return !artistCache.has(an) && !artistTried.has(an);
             const u = n.dataset && n.dataset.cover;
             const fast = Boolean(n.dataset && n.dataset.cl === '1');
             if (wantFast !== fast) return false;
@@ -2727,14 +2779,24 @@ globalThis.__NPR_PANELS__ = {
           if (s === nowDurSrc() && curPlayerLabel) return curPlayerLabel;
           return `MPV · ${DUR_TAG[s] || s}`;
         };
+        /* 左栏那三栏（网易云 / 酷狗 / QQ音乐）对应的完整源名。
+           2026-12-06（用户口径）：点了哪一栏，栏里的歌就用哪一家的源放，
+           时长列也只显示这一家记到的；不再跟着「播放器」卡里选的档位走。 */
+        const NAV_SRC = { ne: 'netease', kg: 'kugou', qq: 'qq' };
         const durSec = (x, k) => Number((x && x.durByClient && x.durByClient[k] && x.durByClient[k].sec) || 0);
         const nowDurSrc = () => {
           const s = String((snap && snap.playerSource) || '');
           return DUR_SRC.includes(s) ? s : 'netease';
         };
-        /* 记忆页口径：按当前音源取，没记到这首的时长就留空 */
+        /* 2026-12-06（用户口径）：「我把源换成酷狗了，点播放它先跳一个用网易云播放」——
+           在听歌排名页，主人此刻选的栏 / 播放器那一档才是要用的源；
+           记录自己身上存的老源（item.source）只在前面都拿不到时兜底。 */
+        const srcWantDefault = () => (NAV_SRC[nav] || nowDurSrc() || '');
+        /* 记忆页口径：按「当前选中的那一栏的音源」取时长 —— 2026-12-06（用户口径）
+           「点了源以后，只显示当前选的那个记录的时间」。不在三栏里（点击/最近播放/本地）
+           就还是跟播放器那档。没记到这首的时长就留空。 */
         const durOf = (x) => {
-          const s = durSec(x, nowDurSrc());
+          const s = durSec(x, NAV_SRC[nav] || nowDurSrc());
           return s ? fmtClock(s) : '';
         };
         const sourceOf = (t) => {
@@ -2744,6 +2806,17 @@ globalThis.__NPR_PANELS__ = {
           if (cs.includes('ne')) return 'netease';
           if (cs.includes('kg')) return 'kugou';
           return 'qq';
+        };
+        /* 这一栏的源手上有没有能直放的 ID（规则照抄后端 playerplay 的判定）：
+           网易云认数字 songId；酷狗只认 32 位 hash；QQ 认 songmid。
+           没有就别标 direct —— 让后端按歌名去那一家搜一版，总比回「缺 ID」强。 */
+        const idReadyFor = (item, src) => {
+          const a = item || {};
+          const sid = String(a.songId || a.id || '');
+          if (src === 'netease') return /^\d{4,}$/.test(sid);
+          if (src === 'kugou') return /^[0-9a-f]{32}$/i.test(sid) || /^[0-9a-f]{32}$/i.test(String(a.hash || ''));
+          if (src === 'qq') return /^[0-9A-Za-z]{10,}$/.test(String(a.songmid || a.qmid || ''));
+          return false;
         };
         const songs = () => (snap && snap.tracksByListen) || [];
         const reqs = () => (snap && snap.tracks) || [];
@@ -2926,8 +2999,12 @@ globalThis.__NPR_PANELS__ = {
            前一条是播放器卡里选的档位（可能和实际不一致），这一条只认 ctlState.trackSource。 */
         const pSrcTag2 = el('span', 'npr-psrc2', '');
         const pSub = el('div', 'npr-psub');
-        pSub.append(pAr, pSrcTag, pSrcTag2);
-        pMeta.append(pNm, pSub);
+        /* 2026-12-06（用户口径）：「位置显示到歌曲后面，不要和播放器混一起」——
+           歌手挪到歌名那一行（歌名 + 歌手），第二行只留播放器 / 实际音源两颗标签。 */
+        const pNmRow = el('div', 'npr-pnmrow');
+        pNmRow.append(pNm, pAr);
+        pSub.append(pSrcTag, pSrcTag2);
+        pMeta.append(pNmRow, pSub);
         pLeft.append(pCv, pMeta);
 
         const pMid = el('div', 'npr-pmid');
@@ -3066,7 +3143,16 @@ globalThis.__NPR_PANELS__ = {
           pFill.style.width = `${pct * 100}%`;
           pDot.style.left = `${pct * 100}%`;
         };
-        const paintCtl = (n) => {
+        const paintCtl = (nIn) => {
+          /* 2026-12-06（用户口径「以前显示歌手的」）：ctlState 有时只给歌名、不给歌手
+             （MPV 报的标签本身没带歌手，碎碎念这类就是）。整包覆盖会把点歌时记下的歌手抹掉，
+             播放条上就只剩歌名 —— 同一首就沿用上一份的歌手，宁可留旧值也不清空。 */
+          let n = nIn;
+          const prevC = cur;
+          if (n && !String(n.artist || '').trim() && prevC && String(prevC.artist || '').trim()
+              && String(n.title || '') === String(prevC.title || '')) {
+            n = { ...n, artist: prevC.artist };
+          }
           cur = n || null;
           const title = String((n && n.title) || '');
           const artist = String((n && (n.artist || n.via)) || '');
@@ -3176,8 +3262,13 @@ globalThis.__NPR_PANELS__ = {
             mid.append(tg);
           }
           row.append(mid);
-          row.append(el('span', 'npr-n', opts.n == null ? '' : String(opts.n)));
-          row.append(el('span', 'npr-du', opts.d || ''));
+          const nSpan = el('span', 'npr-n', opts.n == null ? '' : String(opts.n));
+          row.append(nSpan);
+          const dSpan = el('span', 'npr-du', opts.d || '');
+          /* 4.0.5：整表不刷了，格子靠这组键单独刷（源在 dataset.k，单列用当前音源） */
+          dSpan.dataset.title = item.title || '';
+          dSpan.dataset.artist = item.artist || '';
+          row.append(dSpan);
           /* 网页版：同一行再挂三端时长（面板那边不建这几颗，样式上也不显示）。
              点任意一个时间 → 用当前音源把这首放起来（用户 2026-12-05 口径）。 */
           if (Array.isArray(opts.dur3)) {
@@ -3186,12 +3277,15 @@ globalThis.__NPR_PANELS__ = {
               const k = DUR_SRC[j];
               const cell = el('span', `npr-du npr-duk${k === on ? ' on' : ''}`, opts.dur3[j] || '');
               cell.dataset.k = k;
-              cell.title = zh ? `点一下：用当前音源（${DUR_TAG[on]}）放这首` : 'Click to play with the current source';
+              cell.dataset.title = item.title || '';
+              cell.dataset.artist = item.artist || '';
+              cell.title = zh ? `点一下：用${DUR_TAG[k]}放这首` : `Click to play with ${DUR_TAG[k]}`;
               cell.addEventListener('click', (ev) => {
                 ev.stopPropagation();
                 row.classList.add('tap');
                 setTimeout(() => row.classList.remove('tap'), 320);
-                void play(item, on);
+                /* 2026-12-06（用户口径）：点哪一列就用哪一家放，不能再退回「当前音源」。 */
+                void play(item, k);
               });
               row.append(cell);
             }
@@ -3216,29 +3310,71 @@ globalThis.__NPR_PANELS__ = {
           return row;
         };
 
+        /** 4.0.5：点完歌立刻把这一行的时长格子写上（整表已经不自动刷了，不能让格子干等流水）。
+         *  kind 就是刚点的这一家；三列格子按 dataset.k 认，单列格子就是当前音源这一格。 */
+        const paintRowDur = (title, artist, kind, sec) => {
+          if (!root || !root.querySelectorAll) return;
+          const s = Math.round(Number(sec) || 0);
+          if (!(s > 0)) return;
+          const ti0 = String(title || '');
+          const ar0 = String(artist || '');
+          const want = fmtClock(s);
+          for (const cell of root.querySelectorAll('.npr-du')) {
+            if ((cell.dataset.title || '') !== ti0) continue;
+            if ((cell.dataset.artist || '') !== ar0) continue;
+            const k = cell.dataset.k || kind;
+            if (k !== kind) continue;
+            if ((cell.textContent || '') !== want) cell.textContent = want;
+          }
+        };
+
         const play = async (item, srcWant) => {
           if (busyPlay) return;
           if (!item || !item.title) return;
           busyPlay = true;
           try {
-            const srcNow = String(srcWant || sourceOf(item) || '');
+            const srcNow = String(srcWant || srcWantDefault() || sourceOf(item) || '');
             /* 2026-12-05（用户口径）：点的是哪一栏，就用那一家的 MPV 后端放 ——
                只把 source 传下去是不够的（后端只认 forceBackend），
                否则点网易云的记录会拿网易云 id 去当前那档（酷狗）找，直接报「没有这个源」。 */
             const FB = { netease: 'mpv-netease', kugou: 'mpv-kugou', qq: 'mpv-qq' };
             const fb = (srcWant && FB[srcWant]) ? FB[srcWant] : '';
+            /* 2026-12-06（用户口径）：在网易云 / 酷狗 / QQ 某一栏里点歌，就用那一栏的源放。
+               但那一栏要是没有自己的 ID（比如这首只在网易云听过，却在酷狗栏里点到），
+               direct 会直接回「这一版没有酷狗 hash，放不了」—— 这种情况改成让后端按歌名
+               去那一家搜一版，宁可多花一次搜索也要按选的源放起来。 */
+            const canDirect = !srcWant || idReadyFor(item, srcWant);
             const r = await ctx.invoke('play', [playArgsOf(item, {
               source: srcNow,
               ...(fb ? { forceBackend: fb } : {}),
               /* 4.0.0（用户口径 2026-12-05）：页面上的点歌都是固定记录、有明确 ID ——
                  标成 direct，后端就只按这个 ID 放，不再拿歌名去搜一版、更不会回「请按候选定准歌名」。 */
-              direct: true,
+              direct: canDirect,
+              /* 2026-12-06（用户口径）：陪听记忆页 = 我们自己库里攒的记录 → db（放之前要核对）。 */
+              origin: 'db',
               ...(item.qmid ? { songmid: item.qmid } : {}),
               /* 带上封面地址：后端会记进 data/covers.json，之后队列/播放条/历史都靠它出图 */
               ...(item.cover ? { cover: item.cover } : {}),
             })]);
-            showPlayResult(r, (m, args) => ctx.invoke(m, args), zh, r && r.ok ? viaLabelOf(srcNow) : '');
+            showPlayResult(r, (m, args) => ctx.invoke(m, args), zh, r && r.ok ? viaLabelOf(srcNow) : '', srcNow);
+            if (!r || !r.ok) {
+              /* 2026-12-06（用户口径）：「这一家没有这首歌就停在那儿，不要拿别的歌顶上」——
+                 点歌失败立刻停掉当前播放，别让上一首/队列里的别的歌继续放着冒充。 */
+              try { await ctx.invoke('ctl', [{ action: 'stop' }]); } catch { /* 客户端源停不了就算了 */ }
+              setTimeout(() => void tickCtl(), 300);
+              return;
+            }
             if (r && r.ok) {
+              /* 4.0.5（用户口径 2026-12-06）：「时间不要二三十秒以后才出现」——
+                 后端这次点歌已经把时长带回来了（库里有就直接用、没有就当场查一次），
+                 点完就把这一格写上，不等下一轮流水采集。 */
+              const gotMs = Number(r.durationMs) || 0;
+              if (gotMs > 0 && (!r.durationSource || r.durationSource === srcNow || !srcNow)) {
+                const sec = Math.round(gotMs / 1000);
+                item.durByClient = item.durByClient || {};
+                item.durByClient[srcNow] = { sec, at: new Date().toISOString(), id: String((item.songId || item.id) || '') };
+                paintRowDur(item.title, item.artist, srcNow, sec);
+              }
               /* 点了就把播放条先切到这首（歌名 / 歌手 / 封面），不等 1.6 秒后那次核对。
                  封面地址先挂上，命中本地文件秒出，没命中后端会现下到本地再回。 */
               try {
@@ -3274,8 +3410,22 @@ globalThis.__NPR_PANELS__ = {
                   paintCtl(st);
                   const got = String((st && st.title) || '').trim();
                   if (want && got && !got.includes(want.slice(0, 4)) && !want.includes(got.slice(0, 4))) {
-                    toast(zh ? `这首没放成：《${want}》——多半是 VIP / 版权受限，换别的源试试`
+                    /* 2026-12-06（用户口径）：在某一栏点歌没放成，直接说「这个源放不了，选其他源」，
+                       并且立刻停 —— 不许继续放别的歌冒充这首。 */
+                    const nm = FAIL_SRC_NAME[srcNow] || '';
+                    try { await ctx.invoke('ctl', [{ action: 'stop' }]); } catch { /* 停不了就算了 */ }
+                    toast(zh
+                      ? (nm ? `${nm}这个源没放成：《${want}》——请选其他源播放` : `这首没放成：《${want}》——多半是 VIP / 版权受限，换别的源试试`)
                       : `Did not start: ${want}`, 'bad');
+                    setTimeout(() => void tickCtl(), 300);
+                  } else if (got && /试听|preview/i.test(got)) {
+                    /* 是这一首，但只给到试听片段（票据没被认 / 版权受限）—— 说清，别当成整首在放。 */
+                    const nm2 = FAIL_SRC_NAME[srcNow] || '';
+                    toast(zh
+                      ? (nm2
+                        ? `${nm2}这个源只给到试听片段（要 VIP / 版权受限）—— 要听整首请选其他源`
+                        : '这首只给到试听片段（要 VIP / 版权受限）—— 要听整首请选其他源')
+                      : 'Only a preview segment — pick another source for the full song', 'bad');
                   }
                 } catch { /* 读不到就不打扰 */ }
               }, 1600);
@@ -3341,8 +3491,18 @@ globalThis.__NPR_PANELS__ = {
             if (a.name === curArtist) card.classList.add('on');
             const [bg, fg] = colorOf(a.name || '?');
             /* 4.0.0：第 4 参是 artist（补图键「歌名|歌手」里那半），歌手卡没有歌名 ——
-               以前传的是歌手名，键永远对不上；传空串就走 a.cover 自带地址/首字色块。 */
-            const cv = coverBox('npr-acv', a.name, a.cover, '');
+               以前传的是歌手名，键永远对不上；传空串就走 a.cover 自带地址/首字色块。
+               4.0.2（用户口径 2026-12-06）：歌手头像由后端「先记录的那一端」取一次，
+               取到就永久用本地那张；这里挂 data-an 只是告诉后端「这个歌手还没定过」。 */
+            const cv = coverBox('npr-acv', a.name, a.cover, '', a.coverLocal);
+            if (!a.cover && cv.dataset) {
+              delete cv.dataset.ct;
+              delete cv.dataset.ca;
+              if (!a.coverMiss) {
+                cv.dataset.an = String(a.name || '');
+                cv.dataset.as = String(a.src || '');
+              }
+            }
             const box = el('span', 'npr-at');
             box.append(el('span', 'npr-anm', a.name || ''));
             box.append(el('span', 'npr-asub', `${a.tracks || 0} ${zh ? '首' : 'songs'} · ${a.listens || 0} ${zh ? '次' : 'x'}`));
@@ -3571,7 +3731,11 @@ globalThis.__NPR_PANELS__ = {
 
           vTitle.textContent = TITLES[nav] || '';
           thN.textContent = nav === 'count' ? (zh ? '点歌' : 'Req') : (nav === 'local' ? (zh ? '大小' : 'Size') : (zh ? '听歌' : 'Plays'));
-          thD.textContent = nav === 'local' ? (zh ? '格式' : 'Type') : (zh ? '时长' : 'Time');
+          thD.textContent = nav === 'local'
+            ? (zh ? '格式' : 'Type')
+            : (NAV_SRC[nav]
+              ? (zh ? `时长 · ${DUR_TAG[NAV_SRC[nav]]}` : `Time · ${DUR_TAG[NAV_SRC[nav]]}`)
+              : (zh ? '时长' : 'Time'));
           thT.textContent = zh ? '最近' : 'Last';
           /* 网页版：歌曲页摆三端时长三列；「本地和下载」那页是文件大小/格式，退回单列 */
           wrap.classList.toggle('dur3', isWeb && nav !== 'local');
@@ -3605,6 +3769,7 @@ globalThis.__NPR_PANELS__ = {
               }));
               return;
             }
+            const navSrc = NAV_SRC[nav] || '';
             listBox.append(rowOf(x, i, {
               n: nav === 'count' ? (x.count || 0) : (x.listens || 0),
               d: durOf(x),
@@ -3612,6 +3777,8 @@ globalThis.__NPR_PANELS__ = {
                 ? DUR_SRC.map((k) => { const s = durSec(x, k); return s ? fmtClock(s) : ''; })
                 : null,
               at: md(x.lastListenAt || x.lastAt),
+              /* 在网易云 / 酷狗 / QQ 某一栏里点歌 → 就用那一栏的源放（含 forceBackend） */
+              ...(navSrc ? { onClick: () => void play(x, navSrc) } : {}),
             }));
           });
           if (rows.length > shown.length) {
@@ -3987,8 +4154,48 @@ globalThis.__NPR_PANELS__ = {
           try { localList = await ctx.invoke('local', [{}]); } catch (e) { localList = { ok: false, list: [], error: String(e) }; }
           render();
         }
+        /* 4.0.5（用户口径 2026-12-06）：「整张表打开以后就不刷新了，头像单独刷、时间单独刷，
+           其他地方不要整体刷新 —— 整体刷新太耗资源。」
+           所以整表只在打开 / 重新可见时取一次；这里只取 track-dur 这一份小表（几 KB），
+           按「源|歌名|歌手」找到对应格子，改个文字，不动行序、不动其他列。 */
+        const skDur = (x) => String(x || '').trim().toLowerCase();
+        /* 4.0.5（用户口径）：整张表打开后不再定时重拉，只有时长格子单独刷。
+           后端按增量读听歌流水，只回「哪个格子变了」，这里照着改那几个格子的字。 */
+        let durVer = 0;
+        async function tickDurs() {
+          if (!root || !root.querySelectorAll) return;
+          let r = null;
+          try { r = await ctx.invoke('durDelta', [{ since: durVer }]); } catch { return; }
+          if (!r) return;
+          if (Number(r.v) < durVer) durVer = 0; else durVer = Number(r.v) || 0;
+          const items = r.changes || [];
+          if (!items.length) return;
+          const byKey = new Map();
+          for (const it of items) byKey.set(it.k, Math.round(Number(it.sec) || 0));
+          const cur = nowDurSrc();
+          const cells = root.querySelectorAll('.npr-du');
+          let titled = 0;
+          let hit = 0;
+          let painted = 0;
+          for (const cell of cells) {
+            const ti = cell.dataset.title || '';
+            if (!ti) continue;
+            titled++;
+            const kind = cell.dataset.k || cur;
+            if (!kind) continue;
+            const next = byKey.get(`${kind}|${skDur(ti)}|${skDur(cell.dataset.artist || '')}`) || 0;
+            if (!(next > 0)) continue;
+            hit++;
+            const want = fmtClock(next);
+            if ((cell.textContent || '') !== want) { cell.textContent = want; painted++; }
+          }
+          /* 排错用：后端把它记进 data/log/panel-durs.log（看它是跑了没命中，还是压根没跑） */
+          try { await ctx.invoke('durDelta', [{ since: durVer, probe: { cells: cells.length, titled, hit, painted } }]); } catch { /* 记不上不影响 */ }
+        }
 
         renderHist();
+        /* 排错用：面板一挂载就留一行痕（判断「新前端到底加载了没有」） */
+        try { void ctx.invoke('durDelta', [{ probe: { mounted: 1 } }]); } catch { /* 记不上不影响 */ }
         render();
         void tick();
         void tickLocal();
@@ -4000,7 +4207,9 @@ globalThis.__NPR_PANELS__ = {
           wasVisible = nowVisible;
         }, 2000);
         ctx.interval(() => { if (visible()) void tickCtl(); }, 3000);
-        ctx.interval(() => { if (visible()) void tick(); }, 20000);
+        /* 4.0.5（用户口径）：整张表不再定时重拉（20 秒一次全量快照太耗资源），
+           只有时长格子单独刷 —— 只取几 KB 的 track-dur，改文字，不动别的。 */
+        ctx.interval(() => { if (visible()) void tickDurs(); }, 8000);
       },
 
       /** 3.x 的表格版：不再注册，留一份对着改（排错时很有用）。 */
@@ -4265,6 +4474,9 @@ globalThis.__NPR_PANELS__ = {
               source: sourceOf(item),
               /* 4.0.0（用户口径 2026-12-05）：列表/歌手页这一行是记录里读出来的，ID 就是答案。 */
               direct: true,
+              /* 2026-12-06（用户口径）：听歌记录（我们自己库）= db，要核对；
+                 当前榜单（实时拉的源）= live，源头就是准的，不核对。 */
+              origin: inListen ? 'db' : 'live',
               // 0.2.71：QQ 的直链会过期，重播要凭 songmid 重新取链（记录行里这个字段叫 qmid）
               ...(item.qmid ? { songmid: item.qmid } : {}),
               needDuration,
@@ -4272,11 +4484,18 @@ globalThis.__NPR_PANELS__ = {
             })]);
             // 0.2.62：点歌结果统一出口 —— 失败且另一源能放时，提示框上挂「换源放」按钮（只走 MPV）
             showPlayResult(r, (m, args) => ctx.invoke(m, args), zh);
-            // 只补这一格：不 tick、不清表、不重排、不动滚动位置。
-            if (needDuration && Number(r.durationMs) > 0 && (r.durationSource === kind || !r.durationSource)) {
+            /* 只补这一格：不 tick、不清表、不重排、不动滚动位置。
+               4.0.5（用户口径 2026-12-06）：「时间不要二三十秒以后才补」——
+               整张表是 20 秒才刷一次，以前只有 needDuration（这一列原本空）才就地补，
+               其余都得等下一轮 tick 才看见。现在只要后端带回了时长，点完立刻把这一格画上。 */
+            if (Number(r.durationMs) > 0 && (r.durationSource === kind || !r.durationSource)) {
               setClientDurCell(row, kind, Number(r.durationMs));
               item.durByClient = item.durByClient || {};
-              item.durByClient[kind] = { sec: Math.round(Number(r.durationMs) / 1000), at: new Date().toISOString() };
+              item.durByClient[kind] = {
+                sec: Math.round(Number(r.durationMs) / 1000),
+                at: new Date().toISOString(),
+                id: String((item.songId || item.id) || ''),
+              };
             }
           } catch (e) {
             toast(e instanceof Error ? e.message : String(e), 'bad');
@@ -4421,6 +4640,7 @@ globalThis.__NPR_PANELS__ = {
           const d = Math.round(Number(sec) || 0);
           cell.textContent = d > 0 ? dur(d) : '—';
           cell.__live = d > 0;
+          if (cell.__dur) cell.__dur.sec = d;
           cell.classList.toggle('np-playable', d > 0);
           const kind = cell.dataset.kind || '';
           if (d > 0 && t) {
@@ -4451,6 +4671,9 @@ globalThis.__NPR_PANELS__ = {
           const cell = document.createElement('span');
           cell.className = 'np-dur';
           cell.dataset.kind = kind;
+          /* 4.0.5：格子单独刷新时靠这两个值反查（整张表不再自动重绘）。 */
+          cell.dataset.title = String((t && t.title) || '');
+          cell.dataset.artist = String((t && t.artist) || '');
           bindDur(cell, t, kind);
           durPaint(cell, sec, t);
           return cell;
@@ -4466,15 +4689,33 @@ globalThis.__NPR_PANELS__ = {
           }
           busyPlay = true;
           target.classList.add('np-busy');
+          /* 2026-12-06（用户口径）：点时间标签＝这一列那一版以前真播过、真找到过，
+             那就**直接用这一列的源、这一列的 ID** 放，不再按名字核对、不再跨源。
+             这一格的 ID 由 listening 记时长时顺手存进 durByClient（hash/MixSongID/网易云 id/songmid）。 */
+          const col = (t && t.durByClient && t.durByClient[kind]) || {};
+          const colIds = {};
+          if (col.sid) colIds.hash = col.sid;
+          if (col.id) {
+            if (kind === 'kugou') colIds.mixSongId = col.id;
+            else if (kind === 'netease') { colIds.id = col.id; colIds.songId = col.id; }
+            else if (kind === 'qq') colIds.songmid = col.id;
+          }
+          if (col.qmid) colIds.songmid = col.qmid;
+          if (col.qmmid) colIds.mediaMid = col.qmmid;
           try {
             const r = await ctx.invoke('play', [playArgsOf(t, {
               source: backend,
+              /* 点哪一列就真的切到那一列的 MPV 后端（playSong 只认 forceBackend）。 */
+              forceBackend: backend,
               /* 4.0.0（用户口径 2026-12-05）：点时长格 = 点这一行那条记录，只按它的 ID 放。 */
               direct: true,
+              /* 2026-12-06（用户口径）：榜单/排名页点时长，数据是实时榜单 → live。 */
+              origin: 'live',
               /* 0.2.84（用户口径）：只有点时长这一下要严格 —— 降档降到只剩 60 秒试听就不放，只报一句。
                  点歌名、AI 点歌那些地方不传这个，仍旧「该试听就试听」。 */
               fullOnly: true,
               ...(t && t.qmid ? { songmid: t.qmid } : {}),
+              ...colIds,
             })]);
             showPlayResult(r, (m, args) => ctx.invoke(m, args), zh);
           } catch (e) {
@@ -4948,6 +5189,11 @@ globalThis.__NPR_PANELS__ = {
         };
 
         /* ---------- 点一行：用这一栏的 MPV 后端放，ID 直传 ---------- */
+        const SR_NAME = {
+          netease: zh ? '网易云' : 'NetEase',
+          kugou: zh ? '酷狗' : 'Kugou',
+          qq: zh ? 'QQ 音乐' : 'QQ Music',
+        };
         const playRow = async (c, it, row) => {
           if (state.busy) {
             toast(zh ? '上一首还在起播，等它一下' : 'Still starting the last one', 'bad');
@@ -4967,6 +5213,8 @@ globalThis.__NPR_PANELS__ = {
               /* 4.0.0（用户口径 2026-12-05）：搜索结果里点的这一条就是「定好的那一版」，
                  标成 direct —— 后端只按这一条的 ID 放，不再按歌名重搜、不再弹「请按候选定准歌名」。 */
               direct: true,
+              /* 2026-12-06（用户口径）：搜索页数据是实时从源拉的 → live，不核对。 */
+              origin: 'live',
               /* 4.0.0（用户口径，2026-12-05）：搜索页点的歌**两边都记** ——
                  既进听歌流水（本来就记），也进点歌账本。
                  以前这里带 `noCount: true`（只记播放、不记点歌），现在去掉了。
@@ -4974,7 +5222,36 @@ globalThis.__NPR_PANELS__ = {
                  仍带 noCount，那是程序挑的，不算你点的。 */
             });
             const r = await ctx.invoke('play', [payload]);
-            showPlayResult(r, (m, args) => ctx.invoke(m, args), zh);
+            /* 2026-12-06（用户口径）：搜索页点下去只有两种结局 —— 放起来（弹
+               「正在用 MPV · 网易云 播放」），或者「这一家没有 / 要 VIP，请选其他源播放」，
+               并且**当场停住**，绝不拿别的歌顶上。 */
+            const nm = SR_NAME[c] || String(c);
+            showPlayResult(r, (m, args) => ctx.invoke(m, args), zh, r && r.ok ? `MPV · ${nm}` : '', c);
+            if (!r || !r.ok) {
+              try { await ctx.invoke('ctl', [{ action: 'stop' }]); } catch { /* 客户端源停不了就算了 */ }
+              return;
+            }
+            /* 后端说 ok 只代表「命令被收了」——VIP / 版权受限的直链 mpv 根本解不开。
+               1.6 秒后回头看一眼到底在放什么，不是这一首就停住并说清。 */
+            const want = String(it.name || it.title || '').trim();
+            setTimeout(async () => {
+              try {
+                const st = await ctx.invoke('ctlState', []);
+                const got = String((st && st.title) || '').trim();
+                if (want && got && !got.includes(want.slice(0, 4)) && !want.includes(got.slice(0, 4))) {
+                  try { await ctx.invoke('ctl', [{ action: 'stop' }]); } catch { /* 停不了就算了 */ }
+                  toast(zh
+                    ? `${nm}这个源没放成：《${want}》——请选其他源播放`
+                    : `Did not start: ${want}`, 'bad');
+                } else if (got && /试听|preview/i.test(got)) {
+                  /* 歌是这一首，但只给到试听片段（票据没被认 / 版权受限）——
+                     得说清，不然会以为整首在放。 */
+                  toast(zh
+                    ? `${nm}这个源只给到试听片段（要 VIP / 版权受限）—— 要听整首请选其他源`
+                    : `${nm} only gave a preview segment — pick another source for the full song`, 'bad');
+                }
+              } catch { /* 读不到就不打扰 */ }
+            }, 1600);
           } catch (e) {
             toast(e instanceof Error ? e.message : String(e), 'bad');
           } finally {
@@ -5462,6 +5739,8 @@ globalThis.__NPR_PANELS__ = {
               source: source || '',
               /* 4.0.0（用户口径 2026-12-05）：卡片里这一首来自榜单/歌单记录，自带 ID —— 只按 ID 放。 */
               direct: true,
+              /* 2026-12-06（用户口径）：此刻页推荐卡/天气卡是抓回来的实时榜单 → live。 */
+              origin: 'live',
             })]);
             // 0.2.62：统一出口 —— 这首放不了但另一源能放时，提示框上挂「换源放」按钮
             showPlayResult(r, (m, args) => ctx.invoke(m, args), zh);
@@ -9722,9 +10001,6 @@ globalThis.__NPR_PANELS__ = {
     },
   },
 };
-
-
-
 </script>
 <script type="module">
 const LOCAL = /^(127\.0\.0\.1|localhost|\[::1\])$/.test(location.hostname || '');

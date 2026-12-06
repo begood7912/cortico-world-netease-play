@@ -392,6 +392,50 @@ export async function qqRefreshLogin(cfg, opts = {}) {
  * 换直链。cfg 里必须已经有 uin + qm_keyst（登录时存下的那两个）。
  * 返回里 mpv 只吃 url；其余字段留给排查用（出问题时能一眼看出是「没登录」还是「没版权」）。
  */
+/**
+ * 按 songmid 查官方歌名/歌手/时长（2026-12-06，数据库核对用）。
+ * 走 musicu.fcg 的 pf_song_detail_svr，匿名可读，不需要登录。
+ * 返回 { ok, source:'qq', songmid, title, artist, durationMs } 或 { ok:false, error }
+ */
+export async function qqMeta(mid, timeoutMs = 6000) {
+  const m = str(mid);
+  if (!m) return { ok: false, error: '缺 songmid' };
+  const body = {
+    comm: { ct: 24, cv: 0, format: 'json' },
+    req_1: {
+      module: 'music.pf_song_detail_svr',
+      method: 'get_song_detail',
+      param: { song_mid: m },
+    },
+  };
+  try {
+    const r = await fetch(MUSICU, {
+      method: 'POST',
+      headers: {
+        'User-Agent': NET_UA,
+        Referer: 'https://y.qq.com/',
+        Origin: 'https://y.qq.com',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    const j = await r.json();
+    const ti = (j && j.req_1 && j.req_1.data && j.req_1.data.track_info) || null;
+    if (!ti || !str(ti.name)) return { ok: false, error: `QQ 详情无数据（${str(j && j.req_1 && j.req_1.code) || '空'}）` };
+    return {
+      ok: true,
+      source: 'qq',
+      songmid: m,
+      title: str(ti.name),
+      artist: (ti.singer || []).map((s) => str(s && s.name)).filter(Boolean).join('/'),
+      durationMs: Number(ti.interval) > 0 ? Number(ti.interval) * 1000 : 0,
+    };
+  } catch (e) {
+    return { ok: false, error: String((e && e.message) || e) };
+  }
+}
+
 export async function qqVkey(cfg, mid, opts = {}) {
   const m = str(mid);
   if (!m) return { ok: false, error: '缺 songmid' };
@@ -557,7 +601,10 @@ export async function qqVkey(cfg, mid, opts = {}) {
     tried: attempts.map((x) => x.filename),
   };
   if (!base.purl && (!first || !first.uin || /invalidq/i.test(base.msg) || base.code === 104009)) {
-    return { ...base, state: QQ_STATE.expired, error: qqStateText(QQ_STATE.expired) };
+    /* 2026-12-06（用户口径）：登录失效要带上会员有效期 ——
+       会员还写着有效却取不到链，那问题就是登录态掉了，不是没会员。 */
+    const h = qqLoginExpiredHint(cfg);
+    return { ...base, state: h.state, needLogin: true, vipEnd: h.vipEnd, error: h.text };
   }
   return { ...base, state: QQ_STATE.ok, error: '这首没给直链（没版权、地区限制或要单独购买）' };
 }
@@ -587,6 +634,35 @@ async function qqSongMediaMid(mid) {
   } catch {
     return '';
   }
+}
+
+/**
+ * 2026-12-06（用户口径）：QQ 登录失效时该说什么 —— 带上**历史会员到期日**，
+ * 让人一眼看出是「只是登录掉了」还是「会员也没了」。opts.vip 可注入（自测用）。
+ */
+export function qqLoginExpiredHint(cfg, opts = {}) {
+  let v = opts.vip || null;
+  if (!v) {
+    try { v = qqVipCached(qqUin(cfg || {})); } catch { /* 读不到缓存就按原来的提示 */ }
+  }
+  const endDate = v && v.ok && v.endDate ? String(v.endDate) : '';
+  const live = Boolean(endDate) && v.expired !== true && endDate >= new Date().toISOString().slice(0, 10);
+  if (live) {
+    return {
+      state: QQ_STATE.expired,
+      needLogin: true,
+      vipEnd: endDate,
+      live: true,
+      text: `QQ 音乐登录已失效（会员到 ${endDate} 仍有效）：cookie 过期或换设备了，重新点「登录并获取」`,
+    };
+  }
+  return {
+    state: QQ_STATE.expired,
+    needLogin: true,
+    vipEnd: endDate,
+    live: false,
+    text: qqStateText(QQ_STATE.expired),
+  };
 }
 
 /**

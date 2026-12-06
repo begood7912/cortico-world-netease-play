@@ -153,9 +153,12 @@ export function markIdlePlayClick({ at = 0, name = '' } = {}) {
  * 「这是不是她刚才提议的那首」。是 → 按 her-offer 处理（接力接得上、歌单走推荐歌单）；
  * 不是 → 仍按用户点歌（user-ask，不接）。
  *
- * 两个窗口，满足一个就算「刚问的」：
- *   - `now - clickAt ≤ withinMs`：他点了「放《X》」，从**点击**起算（0.17.65 主路径，晚点也算）
- *   - `now - at ≤ withinMs`：没拿到点击（AI 自主调工具）时退回原口径
+ * 2026-12-06（用户口径，改）：**只认「他亲手点了气泡里的『放《X》』」这一条**。
+ * 用户原话：「以前那个触发的气泡不点的话是绝对不会放的，这个你放心，不用接受提议。」
+ * 所以原先那条「她开口起 30 秒内，AI 自主调工具放同名歌也算接受」的兜底整条删掉 ——
+ * 没有点击就一律不认，AI 自己放的一律走 user-ask（不接力）。
+ *
+ * 唯一的窗口：`now - clickAt ≤ withinMs`，从**点击那一刻**起算（他隔十分钟才回头点也算）。
  * `answeredAt` 非 0 说明这次提议已经被回应过（面板确认条/「等一会」），不再认领。
  */
 export function recentIdleOffer(withinMs = 30_000, now = Date.now()) {
@@ -169,16 +172,26 @@ export function recentIdleOffer(withinMs = 30_000, now = Date.now()) {
   const clickAt = Number(c.clickAt || 0);
   const sinceClick = clickAt ? now - clickAt : Infinity;
   const byClick = clickAt > 0 && clickAt >= Number(c.at) && sinceClick >= 0 && sinceClick <= Number(withinMs);
-  const byAsk = age >= 0 && age <= Number(withinMs);
-  if (!byClick && !byAsk) return null;
+  if (!byClick) return null;
   return {
-    pick: { name: String(c.pick.name), artist: String(c.pick.artist || ''), id: String(c.pick.id || '') },
+    /* 2026-12-06（用户口径）：**提议这里是我们唯一的权威底账** ——
+       给宿主 AI 的气泡选项只带歌名，AI 回传时也只回歌名；
+       所以 ID 必须原样留在这儿（网易 id / 酷狗 hash+albumId+mixSongId），
+       AI 回同名时后台直接拿这份 ID 去放，不再拿歌名去搜一遍。 */
+    pick: {
+      name: String(c.pick.name),
+      artist: String(c.pick.artist || ''),
+      id: String(c.pick.id || ''),
+      hash: String(c.pick.hash || ''),
+      albumId: String(c.pick.albumId || ''),
+      mixSongId: String(c.pick.mixSongId || ''),
+    },
     at: Number(c.at),
     ageMs: age,
     clickAt,
     clickName: String(c.clickName || ''),
-    via: byClick ? 'click' : 'ask',
-    sinceMs: byClick ? sinceClick : age,
+    via: 'click',
+    sinceMs: sinceClick,
     spoken: String(c.spoken || ''),
   };
 }

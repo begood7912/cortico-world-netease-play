@@ -20,8 +20,8 @@ import { playOnBackend } from './playerplay.js';
 import { takeKugouQueue } from './kgqueue.js';
 import { qqState, qqControl, qqSeek, qqVolume, qqMute } from './qqclient.js';
 import { neteaseResolve, kugouResolve } from './playlink.js';
-import { getTrack, ensureTrack, putTrack } from './trackdb.js';
-import { fixPick } from './fastplay.js';
+import { getTrack, ensureTrack, putTrack, markTrackInvalid, markVerifyOk, retargetTrack } from './trackdb.js';
+import { rememberTrackDur } from './trackdur.js';
 import { state, ensureDir } from './store.js';
 import { event } from './log.js';
 import { cachedCover } from './covers.js';
@@ -627,11 +627,11 @@ export function ctlLabel(cfg) {
        歌名对不对，只有放起来之后才知道；
      · direct 之后更是如此：页面点歌只认 ID，ID 万一指错，账本和曲库就跟着错。
 
-   核对口径完全沿用 0.2.33（不另立新规）：
+   核对口径（2026-12-06 更新，旧标准已删除）：
      先用 ID/hash/songmid 查曲库，没有才查官方（ensureTrack，查到写回曲库）；
      再对歌手、按时长（按秒取整，±1 秒）、最后回判歌名 ——
-     只有歌名对不上、歌手和时长都对 → 认定「库里这条 ID 的歌名记错了」，
-     用实际播放的标题纠正曲库 + 点歌账本（fixPick 只改名、不加次数）；
+     歌名对不上但歌手、时长都对 → 只写 verify.name-diff 日志，**不改曲库、不改账本**
+     （曲库的名字第一次入库就定稿）；
      歌手或时长也对不上 → 保留当前标题，只写 identity-errors，一律不动曲库。
    ID 都对不上（放出来的是另一条）→ 只记现场，曲库和账本都不碰。
    --------------------------------------------------------------------------- */
@@ -661,6 +661,9 @@ export function schedulePlayVerify(cfg, backendId, want = {}, delayMs = VERIFY_D
     source: str(want && want.source),
     client: str(want && want.client) || str(backendId),
     preview: !!(want && want.preview),
+    /* 4.0.4（用户口径）：这条记录**自己声明的**时长与歌手，才是核对时的期望值 ——
+       不能拿「按 ID 查回来的官方信息」当期望（那等于拿错 ID 查到的那首歌自证清白）。 */
+    wantSec: Number(want && want.wantSec) || 0,
   };
   if (!w.title) return;
   const my = (verifyToken += 1);
@@ -743,6 +746,119 @@ async function verifyAfterPlay(cfg, w, token) {
   }
 }
 
+/**
+ * 4.0.4（用户口径 2026-12-06）：串号自修复。
+ *
+ * 触发场景：库里有这条记录（有 ID、有时长、有时间格子），点它播放，放出来的却是另一首歌。
+ * 用户定的四步，顺序不能变：
+ *   ① 立即停 —— 不能让错的歌继续放；
+ *   ② 同源按「记录里的歌名 + 歌手」硬准入找回（底名一致 + 歌手对得上才算）；
+ *   ③ 播起来 —— 先让他听到对的那首；
+ *   ④ 改库 —— 旧 ID 抹掉、新 ID 写回**同一条**记录、时长换成新版本的（retargetTrack），
+ *      时间格子按新 ID + 新时长覆盖写一格。
+ * 找不到正确版本：停在原地，只记一条现场，不放任何别的版本顶替。
+ */
+async function healIdMismatch(cfg, w, now, src) {
+  const backendId = str(w.client) || '';
+  const wantTitle = str(w.title);
+  const wantArtist = str(w.artist);
+  const wrong = {
+    id: str(w.id), hash: str(w.hash), mixSongId: str(w.mixSongId), songmid: str(w.songmid),
+    sawTitle: str(now && now.title), sawArtist: str(now && now.artist),
+    sawId: str(now && (now.id || now.songmid || now.hash)),
+    sawSec: Number(now && now.durSec) || 0,
+    wantSec: Number(w.wantSec) || 0,
+  };
+
+  /* ① 立即停 */
+  try { await ctlDo(cfg, 'stop'); } catch { try { await mpvio.stop(); } catch { /* 停不了也往下走 */ } }
+
+  /* ② 同源按名字找正确版本（硬准入：底名一致 + 歌手对得上） */
+  let found = null;
+  try {
+    if (src === 'netease') {
+      const r = await neteaseResolve({ name: wantTitle, artist: wantArtist });
+      if (r && r.ok && /^\d{4,}$/.test(str(r.id))) {
+        found = {
+          source: 'netease', id: str(r.id), title: str(r.name) || wantTitle, artist: str(r.artist) || wantArtist,
+          durationSec: Number(r.duration) || 0,
+        };
+      }
+    } else if (src === 'kugou') {
+      const r = await kugouResolve(wantTitle, wantArtist);
+      if (r && r.ok && (str(r.mixSongId) || str(r.hash))) {
+        found = {
+          source: 'kugou', id: str(r.mixSongId), hash: str(r.hash),
+          title: str(r.name) || wantTitle, artist: str(r.artist) || wantArtist,
+          durationSec: Number(r.duration) || 0,
+        };
+      }
+    } else if (src === 'qq') {
+      const { qqSearch } = await import('./qqpanel.js');
+      const r = await qqSearch(`${wantTitle} ${wantArtist}`.trim(), { pagesize: 20 });
+      const hit = ((r && r.list) || []).find((x) => titleHit(str(x.name), wantTitle)
+        && sameArtist(str(x.singer || x.artist), wantArtist));
+      if (hit && str(hit.songmid)) {
+        found = {
+          source: 'qq', songmid: str(hit.songmid), id: str(hit.songid || ''),
+          title: str(hit.name) || wantTitle, artist: str(hit.singer || hit.artist) || wantArtist,
+          durationSec: Number(hit.duration) || 0,
+        };
+      }
+    }
+  } catch (e) {
+    return { ok: false, why: 'search-error', error: String((e && e.message) || e), wrong };
+  }
+  if (!found) {
+    event('heal.id-mismatch', { ok: false, reason: 'not-found', source: src, backend: backendId, ...wrong });
+    return { ok: false, why: 'not-found', wrong };
+  }
+
+  /* ③ 播起来（先让用户听上，库的事放后面） */
+  let out = null;
+  try {
+    out = await playOnBackend(cfg, {
+      ...found,
+      title: found.title,
+      artist: found.artist,
+      source: found.source,
+      id: str(found.id),
+      hash: str(found.hash),
+      songmid: str(found.songmid),
+      mixSongId: found.source === 'kugou' ? str(found.id) : '',
+      direct: true,
+    }, 'heal', backendId, {});
+  } catch (e) {
+    out = { ok: false, error: String((e && e.message) || e) };
+  }
+
+  /* ④ 改库：旧 ID 抹掉、新 ID 写回同一条、时长换成新版本的；时间格子按新 ID 覆盖写一格。 */
+  let fixed = null;
+  try {
+    const sec = Number(found.durationSec) > 0
+      ? Number(found.durationSec)
+      : (Number(now && now.durSec) > 0 ? Number(now.durSec) : 0);
+    fixed = retargetTrack(src, {
+      id: wrong.id, hash: wrong.hash, songmid: wrong.songmid, mixSongId: wrong.mixSongId,
+    }, {
+      id: str(found.id), hash: str(found.hash), songmid: str(found.songmid),
+      title: found.title, artist: found.artist,
+      durationMs: sec > 0 ? Math.round(sec * 1000) : 0,
+    });
+    if (sec > 0) {
+      rememberTrackDur(src, wantTitle, wantArtist, sec, { id: str(found.id || found.songmid) });
+    }
+  } catch { /* 改库/改格子失败不影响已经播起来的正确版本 */ }
+
+  event('heal.id-mismatch', {
+    ok: !!(out && out.ok), source: src, backend: backendId,
+    ...wrong, newId: str(found.id || found.songmid || found.hash), newTitle: found.title,
+    newSec: Number(found.durationSec) || 0,
+    oldKey: fixed && fixed.oldKey, newKey: fixed && fixed.newKey,
+  });
+  return { ok: !!(out && out.ok), why: (out && out.ok) ? 'healed' : 'play-failed', found, wrong, fixed };
+}
+
 export async function verifyPlayed(cfg, w, token = null) {
   if (token != null && token !== verifyToken) return { ok: false, why: 'superseded' };
   const now = await currentRaw(cfg);
@@ -758,8 +874,8 @@ export async function verifyPlayed(cfg, w, token = null) {
   const idHit = idKnown && actualIds.some((a) => wantIds.some((b) => idEq(a, b)));
   const sameSongName = titleHit(aTitle, w.title);
 
-  /* ① 放出来的是另一条 ID：就是「点歌说放成了，实际放的是别的一首」—— 必记现场。
-     （连点两首的情况已由 verifyToken 挡掉，这里看到的一定是最后那次点歌的结果。） */
+  /* ① 放出来的是另一条 ID：点了 A 放成 B，同样是 ID 指错 → 走同一条修复。
+     （连点两首的误报已由 verifyToken 挡掉，这里看到的一定是最后那次点歌的结果。） */
   if (idKnown && !idHit) {
     logIdentityError({
       phase: 'verify', source: src,
@@ -771,63 +887,40 @@ export async function verifyPlayed(cfg, w, token = null) {
       mpvDurationSec: now.durSec, officialDurationSec: 0,
       mismatch: ['id'],
     });
-    return { ok: false, why: 'id-mismatch' };
+    return healIdMismatch(cfg, w, now, src);
   }
   /* 拿不到 ID 的后端只能按歌名认；不是同一首就不归这次核对管。 */
   if (!idKnown && !sameSongName) return { ok: false, why: 'other-track' };
 
-  /* ② 同一条：查曲库（没有才查官方），按老规矩核歌手 → 时长 → 歌名。 */
-  const key = { id: now.id, hash: now.hash, songmid: now.songmid };
-  let db = getTrack(src, key) || getTrack(src, { id: w.id, hash: w.hash, songmid: w.songmid });
-  if (!db) {
-    db = await ensureTrack(cfg, {
-      source: src, id: key.id || w.id, hash: key.hash || w.hash,
-      title: aTitle, artist: aArtist, timeoutMs: 3000,
-    });
-  }
-  if (!db || !str(db.title)) return { ok: false, why: 'no-official' };
-
-  const officialTitle = str(db.title);
-  const officialArtist = str(db.artist);
-  const officialSec = Number(db.durationMs) > 0 ? Math.round(Number(db.durationMs) / 1000) : 0;
+  /* ② 期望值只用「这条记录自己声明的」：歌名 w.title、歌手 w.artist、时长 w.wantSec。
+     4.0.4 改这一点：以前拿「按 ID 查回来的官方」当期望 —— ID 一旦指错，
+     官方就是错的那首歌，两边一比对反而判成完全正确（实测放《平凡之路》被判 match）。 */
   const nowSec = Number(now.durSec) > 0 ? Math.round(Number(now.durSec)) : 0;
-  const artistBad = !!(officialArtist && aArtist && !sameArtist(officialArtist, aArtist));
-  /* 试听片段只有 60 秒，跟全曲时长天然对不上 —— 这是已知口径，不算「时长不符」。 */
-  const durBad = !!(officialSec && nowSec && !w.preview && Math.abs(officialSec - nowSec) > 1);
-  const titleBad = !titleHit(officialTitle, aTitle);
+  const wantSec = Number(w.wantSec) || 0;
+  /* MPV 读出来的 ID3 歌手可能是乱码（实测 `ზულ÷`），那不是判据，只当「读不到歌手」。 */
+  const artistReadable = (v) => /[\u4e00-\u9fa5A-Za-z]/.test(str(v));
+  const titleBadQ = !!(aTitle && !titleHit(aTitle, w.title));
+  const artistBadQ = !!(w.artist && artistReadable(aArtist) && !sameArtist(w.artist, aArtist));
+  const durBadQ = !!(wantSec > 0 && nowSec > 0 && !w.preview && Math.abs(wantSec - nowSec) > 1);
 
-  if (!titleBad && !artistBad && !durBad) return { ok: true, why: 'match' };
-
-  /* ③ 歌名不对，但歌手和时长都对 → 库里这条 ID 的歌名记错了：改正，不加新条目。 */
-  if (titleBad && !artistBad && !durBad) {
-    putTrack({
-      source: src,
-      id: str(db.id) || key.id,
-      hash: str(db.hash) || key.hash,
-      songmid: str(db.songmid) || key.songmid,
-      mediaMid: now.mediaMid,
-      title: aTitle,
-      artist: aArtist,
-      durationMs: nowSec ? nowSec * 1000 : 0,
-    });
-    try {
-      fixPick({
-        ids: [key.id, key.hash, key.songmid, w.id, w.hash, w.mixSongId, w.songmid],
-        name: aTitle, artist: aArtist, client: w.client,
-      });
-    } catch { /* 账本纠正失败不影响播放 */ }
-    return { ok: true, why: 'fixed', from: officialTitle, to: aTitle };
+  if (!titleBadQ && !artistBadQ && !durBadQ) {
+    /* 核过 → 记时间，一周内不再核（用户口径）。 */
+    try { markVerifyOk(src, { id: now.id || w.id, hash: now.hash || w.hash, songmid: now.songmid || w.songmid }); } catch { /* 记不上不影响播放 */ }
+    /* 一项都判不了（没时长、ID3 也读不到）就不算核过，下次播放再试 —— 不写标记。 */
+    if (!wantSec) return { ok: false, why: 'no-baseline' };
+    return { ok: true, why: 'match' };
   }
 
-  /* ④ 歌手或时长也对不上 → 不可能是同一个录音：保留当前标题，只留现场。 */
+  /* ③ 对不上 = 这条记录指的 ID 不是这首歌：立即停、同源找回、播对、改库。 */
   logIdentityError({
     phase: 'verify', source: src,
-    id: key.id, hash: key.hash, songmid: key.songmid,
+    id: now.id, hash: now.hash, songmid: now.songmid,
+    wantId: w.id, wantHash: w.hash, wantMixSongId: w.mixSongId,
     mpvTitle: aTitle, mpvArtist: aArtist,
     queueTitle: w.title, queueArtist: w.artist,
-    officialTitle, officialArtist,
-    mpvDurationSec: nowSec, officialDurationSec: officialSec,
-    mismatch: [titleBad ? 'title' : '', artistBad ? 'artist' : '', durBad ? 'duration' : ''].filter(Boolean),
+    officialTitle: '', officialArtist: '',
+    mpvDurationSec: nowSec, officialDurationSec: wantSec,
+    mismatch: [titleBadQ ? 'title' : '', artistBadQ ? 'artist' : '', durBadQ ? 'duration' : ''].filter(Boolean),
   });
-  return { ok: false, why: 'mismatch' };
+  return healIdMismatch(cfg, w, now, src);
 }

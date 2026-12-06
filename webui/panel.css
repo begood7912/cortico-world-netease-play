@@ -1733,12 +1733,12 @@
   color: var(--npr-sub);
   border-bottom: 1px solid var(--npr-line);
 }
-.npr-th { padding: 0 8px; }
+.npr-th { padding: 0 8px; white-space: nowrap; }
 .npr-th.r { text-align: right; font-variant-numeric: tabular-nums; }
 .npr-thead .npr-th:nth-child(1) { flex: 0 0 34px; }
 .npr-thead .npr-th:nth-child(2) { flex: 1 1 auto; }
 .npr-thead .npr-th:nth-child(3) { flex: 0 0 62px; }
-.npr-thead .npr-th:nth-child(4) { flex: 0 0 62px; }
+.npr-thead .npr-th:nth-child(4) { flex: 0 0 78px; }   /* 时长列：文案带源名（「时长 · 酷狗」）要一行放得下 */
 .npr-thead .npr-th:nth-child(5) { flex: 0 0 58px; }
 
 .npr-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
@@ -1788,6 +1788,9 @@
   font-variant-numeric: tabular-nums;
 }
 .npr-dt { flex: 0 0 58px; }
+/* 单列模式：行里的时长格跟表头「时长 · XX」同宽（78px），右边缘才对得齐；
+   dur3 三列模式由下面 .npr-duk 的 54px 覆盖。 */
+.npr-row .npr-du { flex: 0 0 78px; }
 
 /* 2026-12-05（用户口径）：网页版把「时长」拆成 网易云 / 酷狗 / QQ 三列。
    面板里只有一列（.npr-du，按当前音源取、缺就留空）；
@@ -1895,7 +1898,7 @@
   border-top: 1px solid var(--npr-line);
   background: #fff;
 }
-.npr-pleft { flex: 0 0 248px; display: flex; align-items: center; gap: 12px; min-width: 0; }
+.npr-pleft { flex: 0 0 316px; display: flex; align-items: center; gap: 12px; min-width: 0; }
 .npr-pcv {
   flex: 0 0 54px;
   width: 54px;
@@ -1914,9 +1917,12 @@
 .npr-player .npr-icobtn { width: 34px; height: 34px; border-radius: 17px; }
 .npr-pmeta { display: flex; flex-direction: column; min-width: 0; gap: 3px; }
 .npr-pnm { font-size: 14.5px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+/* 2026-12-06（用户口径）：歌名和歌手同一行（歌名 歌手），歌手不再跟播放器标签混在一起 */
+.npr-pnmrow { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
+.npr-pnmrow .npr-pnm { flex: 1 1 auto; min-width: 0; }
 /* 歌手 + 当前播放器小标签同一行（2026-12-05 用户口径：旁边要看得出现在用的是哪个播放器） */
 .npr-psub { display: flex; align-items: center; gap: 7px; min-width: 0; }
-.npr-par { font-size: 12.5px; color: var(--npr-sub); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; min-width: 0; }
+.npr-par { font-size: 12.5px; color: var(--npr-sub); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; min-width: 0; flex: 0 1 auto; max-width: 55%; }
 .npr-psrc {
   flex: 0 0 auto;
   font-size: 11px;

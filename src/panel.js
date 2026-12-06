@@ -46,6 +46,9 @@ import { searchAll, searchOne, historyOf, pushHistory, clearHistory } from './se
 import { dlStart, dlStatus, dlOpen, dlDirOf } from './download.js';
 /* 4.0.0 收尾第二步：封面落本地（下载目录/封面），按 URL 哈希去重，再转 data URL 给面板 */
 import { coverBatch, coverDataUrl, coverLookupTracks, coversDirOf, rememberCover, cachedCover, coverOnDisk, localCovers } from './covers.js';
+/* 4.0.2（用户口径 2026-12-06）：歌手头像 —— 一次取终身，记录在 data/artist-covers.json。
+   哪端的歌先记录这个歌手，就先问哪端；拿到就永久用本地那张，取不到记 miss 不再重试。 */
+import { artistCoverRec, artistCoverLookup } from './artistcover.js';
 import { settingsSnapshot, settingsSet, settingsSetMany, aboutInfo, weatherSnapshot } from './settingspanel.js';
 // 0.1.36：播放器卡 —— 歌从哪来（网易云 / 酷狗）× 谁来放（客户端 / MPV）
 import { playerSnapshot, playerSet, playerSetCharts, playerNeeds } from './playerpanel.js';
@@ -371,6 +374,9 @@ async function rankSnapshot(limits = { rankTracks: 100, rankArtists: 30 }, cfg =
     /* 0.2.71：QQ 的歌重播要靠 songmid（直链过期），流水里带的就跟着这一行走。 */
     if (hit && hit.qmid) s.qmid = String(hit.qmid);
     if (hit && hit.qmmid) s.qmmid = String(hit.qmmid);
+    /* 2026-12-06（用户口径）：在「酷狗」那一栏点歌要按酷狗放 —— 流水里那 32 位 hash
+       比 MixSongID 更能直接换直链，带上它前端就能标 direct 直放，不用再搜一版。 */
+    if (hit && hit.sid && /^[0-9a-f]{32}$/i.test(String(hit.sid))) s.hash = String(hit.sid);
     s.clients = [...new Set([...(s.clients || []), ...((hit && hit.clients) || [])])];
   }
   for (const it of rest.values()) {
@@ -378,6 +384,8 @@ async function rankSnapshot(limits = { rankTracks: 100, rankArtists: 30 }, cfg =
     if (bySong.has(key)) continue;
     bySong.set(key, {
       songId: String(it.id || cachedId(it.title, it.artist) || ''),
+      /* 只听过没点过的歌也带上酷狗 hash：这一栏点歌直接按 hash 放（同上面的账本分支）。 */
+      hash: /^[0-9a-f]{32}$/i.test(String(it.sid || '')) ? String(it.sid) : '',
       title: it.title,
       artist: it.artist,
       artists: artistParts(it.artist),
@@ -400,6 +408,21 @@ async function rankSnapshot(limits = { rankTracks: 100, rankArtists: 30 }, cfg =
   for (const s of bySong.values()) fillDurByClient(s);
 
   const songs = [...bySong.values()];
+
+  /* 2026-12-06（用户口径）：在「酷狗」那一栏点歌要按酷狗放 —— 把流水里记到的
+     32 位酷狗 hash 按「歌名|歌手」补到每一行（账本那条可能压根没和流水配上对，
+     以前只在 takeFor 里贴，漏掉的比贴上的多）。前端拿到 hash 就标 direct 直放。 */
+  const kgHashOf = new Map();
+  for (const it of listens.items) {
+    if (!/^[0-9a-f]{32}$/i.test(String(it.sid || ''))) continue;
+    const k = `${it.title}|${it.artist}`.toLowerCase();
+    if (!kgHashOf.has(k)) kgHashOf.set(k, String(it.sid));
+  }
+  for (const s of songs) {
+    if (s.hash) continue;
+    const h = kgHashOf.get(`${s.title}|${s.artist}`.toLowerCase());
+    if (h && (s.clients || []).some((c) => String(c).includes('kugou'))) s.hash = h;
+  }
 
   // 账本里的行本来就有 id；只听没点过的行上面已查缓存。还差的（老流水、从没查过）
   // 后台慢慢查，查到进缓存，下一次快照自然就有了 —— 这里不 await，排名页不能等上百次网络往返。
@@ -424,6 +447,28 @@ async function rankSnapshot(limits = { rankTracks: 100, rankArtists: 30 }, cfg =
     .sort(byListen).slice(0, limits.rankTracks).map(trackView);
 
   // 歌手聚合：点歌次数、听歌次数分别相加，最近时间取最大。
+  /* 4.0.2（用户口径）：歌手卡要头像。规矩是「哪端的歌先记录这个歌手，就去哪端取图」——
+     songs 的顺序就是账本写入顺序，所以第一次见到这个歌手时那首歌的客户端就是「先记录的那一端」。 */
+  const srcOfClient = (c) => {
+    const s = String(c || '').toLowerCase();
+    if (s.includes('kugou') || s === 'kg') return 'kugou';
+    if (s.includes('qq')) return 'qq';
+    if (s.includes('netease') || s.includes('ncm')) return 'netease';
+    return '';
+  };
+  const srcOfSong = (s) => {
+    const list = Array.isArray(s && s.clients) ? s.clients : [];
+    for (const c of list) {
+      const k = srcOfClient(c);
+      if (k) return k;
+    }
+    const keys = Object.keys((s && s.byClient) || {});
+    for (const c of keys) {
+      const k = srcOfClient(c);
+      if (k) return k;
+    }
+    return '';
+  };
   const aggArtists = (sortFn) => {
     const byArtist = new Map();
     for (const s of songs) {
@@ -437,6 +482,8 @@ async function rankSnapshot(limits = { rankTracks: 100, rankArtists: 30 }, cfg =
       } else {
         byArtist.set(name, {
           name, artists: artistParts(name), count: s.count, listens: s.listens, lastAt: s.lastAt, tracks: 1,
+          /* 第一次遇到这个歌手时记下来源端，之后不再改 —— 头像只按这一端去取。 */
+          src: srcOfSong(s),
         });
       }
     }
@@ -444,8 +491,20 @@ async function rankSnapshot(limits = { rankTracks: 100, rankArtists: 30 }, cfg =
       .map((a, i) => ({ rank: i + 1, ...a }));
   };
 
-  const artists = aggArtists(byCount);
-  const artistsByListen = aggArtists(byListen).filter((a) => a.listens > 0);
+  /* 歌手头像：索引里有就带上（有图给 URL、本地已落盘标一下；取过但没取到标 miss，前端不再问）。 */
+  const withArtistCovers = (arr) => arr.map((a) => {
+    const rec = artistCoverRec(a.name);
+    const url = String((rec && rec.url) || '');
+    return {
+      ...a,
+      cover: url,
+      coverLocal: url ? coverOnDisk(cfg || {}, url) : false,
+      coverMiss: Boolean(rec && rec.miss),
+    };
+  });
+
+  const artists = withArtistCovers(aggArtists(byCount));
+  const artistsByListen = withArtistCovers(aggArtists(byListen).filter((a) => a.listens > 0));
 
   /* 封面：点过歌的曲目在 data/covers.json 里有记录，按 歌名|歌手 补到每一行，
      「点击 / 最近播放 / 按音源」列表就有图了；没记录过的仍是首字色块。 */
@@ -497,6 +556,10 @@ function weatherLiveSummary() {
 /** 上一轮快照看到的是哪首 —— 换歌时缓存里那句是上一次听的答案，不能拿来显示。 */
 let lastNowKey = '';// 0.17.54：上一遍看到的「世代号」—— 换歌/重播都算新的一遍，卡②③④ 只在它变的时候重算
 let lastGen = null;
+/* 4.0.5：单独刷时长格子 —— 听歌流水读到哪个字节、每个格子最新秒数（按版本号补齐） */
+let durDeltaOff = -1;
+const durCells = new Map();
+let durCellsVer = 0;
 
 /** 此刻：在放什么 + 她怎么听这首 + 她喜不喜欢 + 想听清单。 */
 async function nowSnapshot(cfg, ctx, fresh = true) {
@@ -1302,6 +1365,16 @@ export async function panelInvoke(cfg, panel, method, args, ctx, worldIn) {
     const map = await localCovers(c, (a && a.urls) || []);
     return { ok: true, map, dir: coversDirOf(c) };
   }
+  /* 4.0.2（用户口径 2026-12-06）：歌手头像 —— 一个歌手只取一次，取到就记进
+     data/artist-covers.json 并落到「封面」目录，以后走 coverLocal/cover 直接读盘。
+     取不到的记 miss，之后再来问也立刻返回，不再联网。 */
+  if (method === 'artistCover') {
+    const items = (Array.isArray(a && a.items) ? a.items : [])
+      .filter((x) => x && String(x.name || '').trim())
+      .slice(0, 12);
+    const r = await artistCoverLookup(c, items);
+    return { ok: true, map: r.map, rec: r.rec };
+  }
 
   /* 3.0.14（真凶）：下载这三个方法以前只写在 `panel === 'now'` 分支里。
      搜索页点「下载」时 panel 是 'search'，先走到上面 search 那段就被当成
@@ -1373,6 +1446,20 @@ export async function panelInvoke(cfg, panel, method, args, ctx, worldIn) {
       if (a && a.src) return searchOne(c, { kw: a.kw, page: a.page, src: a.src });
       return searchAll(c, { kw: a.kw, page: a.page });
     }
+    /* 2026-12-06（用户口径）：「全网搜索点下去放不了，就要说清是哪个源没给，并当场停住」——
+       停住和 1.6 秒核对都要读播放器，所以 ctl / ctlState 在这里也开一条。
+       以前只有 rank 有这两个方法，搜索页调过来直接「search 没有 ctl 这个方法」，停不了。 */
+    if (method === 'ctl') {
+      const r = await ctlDo(c, String(a.action || ''), a);
+      return { ...r, ctl: await ctlState(c) };
+    }
+    if (method === 'ctlState') {
+      const st = await ctlState(c);
+      try {
+        if (st && st.title && !st.cover) st.cover = cachedCover(st.title, st.artist);
+      } catch { /* 补不上就用首字 */ }
+      return st;
+    }
     if (method === 'history' || method === 'snapshot') return { list: historyOf(c) };
     if (method === 'histPush') return { list: pushHistory(c, a.kw, ctx && ctx.persist) };
     if (method === 'histClear') return { list: clearHistory(c, ctx && ctx.persist) };
@@ -1380,6 +1467,70 @@ export async function panelInvoke(cfg, panel, method, args, ctx, worldIn) {
   }
 
   if (panel === 'rank') {
+    /* 4.0.5（用户口径）：整表打开后不再定时重拉，只有时间格子单独刷。
+       格子里那个秒数的唯一出处就是听歌流水（data/listening.jsonl）——
+       快照里的 durByClient 本身就是从它算的，拿别的表去补只会跟它打架（实测两套数字对不上 76%）。
+       所以这里按**增量**读：记住读到第几个字节，只解析新写的行，
+       同一个「源|歌名|歌手」只留最新一次，前端带 since 版本号来补齐。 */
+    if (method === 'durDelta') {
+      const [{ clientKindOf }, { state }] = await Promise.all([import('./listening.js'), import('./store.js')]);
+      const fs = await import('node:fs');
+      const file = state('listening.jsonl');
+      let size = 0;
+      try { size = fs.statSync(file).size; } catch { size = 0; }
+      /* 首次（或文件被清空/换过）只记当前位置，不补历史 —— 历史快照里已经有了 */
+      if (durDeltaOff < 0 || durDeltaOff > size) durDeltaOff = size;
+      if (size > durDeltaOff) {
+        const len = size - durDeltaOff;
+        const fd = fs.openSync(file, 'r');
+        const buf = Buffer.alloc(len);
+        fs.readSync(fd, buf, 0, len, durDeltaOff);
+        fs.closeSync(fd);
+        const text = buf.toString('utf8');
+        const cut = text.lastIndexOf('\n');
+        if (cut >= 0) {
+          const use = text.slice(0, cut + 1);
+          durDeltaOff += Buffer.byteLength(use, 'utf8');
+          for (const line of use.split('\n')) {
+            if (!line.trim()) continue;
+            let o = null;
+            try { o = JSON.parse(line); } catch { continue; }
+            const dur = Math.round(Number(o.dur) || 0);
+            const kind = clientKindOf(o.client);
+            if (!(dur > 0) || !o.t || !kind) continue;
+            const key = `${kind}|${String(o.t).trim().toLowerCase()}|${String(o.a || '').trim().toLowerCase()}`;
+            const prev = durCells.get(key);
+            if (prev && prev.sec === dur) continue;
+            durCellsVer++;
+            durCells.set(key, { sec: dur, ver: durCellsVer });
+          }
+        }
+      }
+      const a0 = (args && args[0]) || {};
+      const since = Number(a0.since) || 0;
+      const changes = [];
+      for (const [k, v] of durCells) if (v.ver > since) changes.push({ k, sec: v.sec });
+      const probe = a0.probe;
+      if (probe) {
+        try {
+          const f = new URL('../data/log/panel-durs.log', import.meta.url);
+          if (fs.existsSync(f) && fs.statSync(f).size > 512 * 1024) fs.writeFileSync(f, '');
+          fs.appendFileSync(f, `${JSON.stringify({ at: new Date().toISOString(), v: durCellsVer, since, changes: changes.length, roff: durDeltaOff, ...probe })}\n`);
+        } catch { /* 记不上不影响刷新 */ }
+      }
+      return { v: durCellsVer, changes };
+    }
+    /* 2026-12-06（用户口径）：数据库核对 —— 拿库里记的 ID 去问源头，确认是不是这首歌。
+       只读，不改库。which = queue | db | all；limit 只跑前 N 条（分批试探用）。 */
+    if (method === 'dbCheck') {
+      const { verifyAll } = await import('./dbverify.js');
+      const r = await verifyAll(c, {
+        which: String(a.which || 'queue'),
+        intervalMs: Number(a.intervalMs) || 300,
+        limit: Number(a.limit) || 0,
+      });
+      return r;
+    }
     if (method === 'snapshot') {
       return rankSnapshot({
         rankTracks: Number(a.rankTracks) > 0 ? Number(a.rankTracks) : 100,

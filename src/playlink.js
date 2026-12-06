@@ -14,8 +14,8 @@
  *   · 匿名兜底 `trackercdn.kugou.com/i/v2` 只覆盖约六成；
  *   · 酷狗客户端那条路不用取链，直接给 `kugou://play/?p=<base64>` 让它自己放。
  */
-import { kugouSign, kugouSearch, kugouToken, kugouUserid, kugouAutoRefresh, KUGOU_STATE, kugouStateText, kugouLastState, kugouEnsureProbe, noteKugouEvidence } from './kugoupanel.js';
-import { getNeteaseCookie, refreshNeteaseCookie, neteaseTierOf, neteaseTierParams } from './neteasepanel.js';
+import { kugouSign, kugouSearch, kugouToken, kugouUserid, kugouAutoRefresh, KUGOU_STATE, kugouStateText, kugouLastState, kugouEnsureProbe, noteKugouEvidence, kugouVipCached } from './kugoupanel.js';
+import { getNeteaseCookie, refreshNeteaseCookie, neteaseTierOf, neteaseTierParams, neteaseVipCached } from './neteasepanel.js';
 import { altFromRecords, rememberAlt, forgetAlt, forgetBad, badOf } from './songalts.js';
 import { cachedId } from './songid.js';
 
@@ -38,12 +38,17 @@ const NETEASE_CDN_HOST_RE = /^(https?:\/\/)(m\d+)\.music\.126\.net\//i;
 
 /** 把网易云 CDN 直链的主机换到当前网络可用的节点；path/query/authSecret 全部保留。
     节点可用性和码率有关：320k/无损走 m701 系（m704/m804 会 403），
-    128k 只能走 m7/m8（m701 对 128k 会 400）。 */
+    128k 只能走 m7/m8（m701 对 128k 会 400）。
+    2026-12-06（用户报障：点《十年》「怎么都放不出来」）：新版会员链带 `vuutv=` 签名，
+    签名和节点绑在一起 —— m1x 系（m10）的链换到 m701 一律 403，
+    而 m70x/m80x 系的链换到 m701 照旧 206。所以 m1x 原样保留，其余照旧改写。 */
 export function neteaseFastCdnUrl(raw, bitrate = 0) {
   const u = str(raw);
   const m = u.match(NETEASE_CDN_HOST_RE);
   if (!m) return u;
   const host = String(m[2] || '').toLowerCase();
+  /* m10 / m101 / m102 … 这一族链的签名只在自己的节点上有效 */
+  if (/^m1\d*$/.test(host)) return u;
   const br = Number(bitrate) || (host === 'm7' || host === 'm8' ? 128000 : 320000);
   if (br <= 192000) {
     if (NETEASE_CDN_128_HOSTS.has(host)) return u;
@@ -51,6 +56,33 @@ export function neteaseFastCdnUrl(raw, bitrate = 0) {
   }
   if (NETEASE_CDN_HIGH_HOSTS.has(host)) return u;
   return u.replace(NETEASE_CDN_HOST_RE, (_, proto) => `${proto}${NETEASE_CDN_PREFERRED_HOST}.music.126.net/`);
+}
+
+/** 探一条会员直链能不能真拉到音频。
+    2026-12-06（重建取链判断）：坏节点很会装 —— m701 对过期签名会回
+    **HTTP 403 + `content-type: audio/mpeg` + 150 字节 HTML**，只看 content-type 会被骗。
+    所以这里要看**头几个字节**：`ID3` 或 MP3 frame sync（0xFF 0xEx）才算真音频，
+    以 `<`（HTML）开头的一律判死。坏链在 MPV 那边表现为「打不开 → 立刻 EOF → 静默跳下一首」，
+    用户看到的是「点了这首，放出来的是另一首」，所以取链时必须先探。 */
+export async function neteaseLinkAlive(url, timeoutMs = 3500) {
+  if (!url) return false;
+  try {
+    const r = await fetch(String(url), {
+      method: 'GET',
+      headers: { 'User-Agent': UA, Referer: 'https://music.163.com/', Range: 'bytes=0-3' },
+      signal: AbortSignal.timeout(Math.max(1200, Math.min(Number(timeoutMs) || 3500, 3500))),
+    });
+    if (!r.ok) return false;
+    if (!/audio\//.test(str(r.headers.get('content-type')).toLowerCase())) return false;
+    const b = Buffer.from(await r.arrayBuffer());
+    if (b.length < 2) return false;
+    if (b[0] === 0x3C) return false;                       // '<' → HTML 错误页
+    if (b[0] === 0x49 && b[1] === 0x44 && b[2] === 0x33) return true;   // "ID3"
+    if (b[0] === 0xFF && (b[1] & 0xE0) === 0xE0) return true;           // MP3 frame sync
+    return false;
+  } catch {
+    return false;
+  }
 }
 
 
@@ -65,12 +97,28 @@ export const EARLY_STOP_SCORE = 75;
 function normArtist(text) {
   return str(text).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
 }
+
+/* 2026-12-06（用户口径）：多歌手按「重叠率」判，不按整串字面对。
+   三个歌手对得上两个（66.7%）→ 同一首；只对一个（33%）→ 不是。
+   分母取双方较大的歌手数，所以「周杰伦」对不上「周杰伦/李硕/张鑫」。 */
+const ARTIST_SEP = /[\/\\、,，&＆丨|×]+|\b(?:feat|ft|vs)\.?\s*/i;
+
+function artistNames(text) {
+  return str(text)
+    .split(ARTIST_SEP)
+    .map((x) => normArtist(x))
+    .filter(Boolean);
+}
+
 function artistHit(candArtist, wantArtist) {
-  const c = normArtist(candArtist);
-  const w = normArtist(wantArtist);
-  if (!w) return true;
-  if (!c) return false;
-  return c === w || c.includes(w) || w.includes(c);
+  const w = artistNames(wantArtist);
+  const c = artistNames(candArtist);
+  if (!w.length) return true;      // 我们这边没歌手，无从比，不拦
+  if (!c.length) return false;
+  const set = new Set(c);
+  const hit = w.filter((a) => set.has(a)).length;
+  const max = Math.max(w.length, c.length);
+  return hit / max > 0.6;
 }
 /**
  * 0.2.85（用户口径）：点歌名必须**歌名完全一致 + 歌手对得上**才算这一首。
@@ -98,15 +146,9 @@ export function versionTags(text) {
   return out;
 }
 
-/**
- * 版本词不硬判：底名（去括号、去 Live/现场标记）相同 + 歌手对得上，就算这一首。
- * 用它取代 strictPair 之后，Live/伴奏/氛围版不再是"放不了"，只是排序上的偏好。
- */
-export function softPair(candName, candArtist, wantName, wantArtist) {
-  const cb = liveBaseTitle(candName);
-  const wb = liveBaseTitle(wantName);
-  return !!cb && cb === wb && artistHit(candArtist, wantArtist);
-}
+/* 2026-12-06（用户口径）：版本词不再是「同一首」的理由。
+   歌名去空格后必须完全相等（`消愁` ≠ `消愁 (Live)`），歌手按重叠率 > 60% 判。
+   以前那套「剥掉括号和 Live 标记再比」（softPair）已删除。 */
 
 /** 同一首里挑最优的那条：版本词吻合 > 字面完全一致 > 时长更长。 */
 export function rankCandidate(cand, wantName) {
@@ -118,9 +160,10 @@ export function rankCandidate(cand, wantName) {
 }
 
 function exactTitle(candName, wantName) {
-  // 只去空白，不剥括号：`蜉蝣志 (DJ版)` 不是 `蜉蝣志`，不能当原唱放。
-  const c = str(candName).toLowerCase().replace(/\s+/g, '');
-  const w = str(wantName).toLowerCase().replace(/\s+/g, '');
+  // 只归「写法」（全角括号、全角空格），不剥括号里的内容：
+  // `蜉蝣志 (DJ版)` 不是 `蜉蝣志`，两者仍是两首歌。
+  const c = normTitleText(candName).toLowerCase().replace(/\s+/g, '');
+  const w = normTitleText(wantName).toLowerCase().replace(/\s+/g, '');
   return !!c && c === w;
 }
 const BAD_WORDS = ['cover', '翻唱', '翻自', '片段', '伴奏', '钢琴', '纯音乐', '吉他', '口琴',
@@ -128,15 +171,6 @@ const BAD_WORDS = ['cover', '翻唱', '翻自', '片段', '伴奏', '钢琴', '�
   '铃声', '消音', '和声', '八音盒', '童声', '变调', '加速', '电音', '抖音',
   'acoustic', 'instrumental', 'karaoke', 'demo', '伴奏版', '纯享'];
 const OTHER_VERSION_WORDS = BAD_WORDS.filter((w) => w !== 'live' && w !== '现场');
-
-/** 去掉括号、空格和 LIVE/现场标记，得到可用于同名比较的底名。 */
-function liveBaseTitle(text) {
-  return str(text).toLowerCase()
-    .replace(/[\(\（\[\【].*?[\)\）\]\】]/g, '')
-    .replace(/(?:^|[^a-z])live(?:[^a-z]|$)/g, '')
-    .replace(/现场|演唱会|livehouse|live\s*版|live版/g, '')
-    .replace(/[^\p{L}\p{N}]+/gu, '');
-}
 
 /** 歌名里除 Live/现场外还带 DJ、翻唱、伴奏等版本词。 */
 function hasOtherVersionWord(text) {
@@ -231,6 +265,35 @@ export function tierLadder(order, start) {
   return i < 0 ? list.slice() : list.slice(i);
 }
 
+/**
+ * 2026-12-06（用户口径）：网易云登录失效时该说什么。
+ * 靠**历史会员到期日**（data/netease-vip.json）分清是「只是登录掉了」还是「会员真过期」，
+ * 别把「会员还有效、只是要重新登录」说成没会员。opts.vip 可注入（自测用）。
+ */
+export function neteaseLoginHint(cfg, opts = {}) {
+  let vip = opts.vip || null;
+  if (!vip) {
+    try { vip = neteaseVipCached(); } catch { /* 读不到缓存 */ }
+  }
+  const today = new Date().toISOString().slice(0, 10);
+  const endDate = vip && vip.expireAt ? String(vip.expireAt).slice(0, 10) : '';
+  const live = Boolean(vip && vip.vip === true) || (endDate ? endDate >= today : false);
+  if (live) {
+    return {
+      needLogin: true,
+      vipEnd: endDate,
+      live: true,
+      text: `网易云登录已失效（会员到 ${endDate || '未过期'} 仍有效）：直链拿不到了，请重新登录（设置 → 网易云账号）`,
+    };
+  }
+  return {
+    needLogin: true,
+    vipEnd: endDate,
+    live: false,
+    text: '网易云登录已失效，请重新登录（设置 → 网易云账号）',
+  };
+}
+
 export async function neteaseUrl(cfg, songId, timeoutMs = 8000, opts = {}) {
   const id = str(songId);
   if (!/^\d{4,}$/.test(id)) return { ok: false, error: `不是网易云歌曲 id：${id || '(空)'}` };
@@ -265,16 +328,35 @@ export async function neteaseUrl(cfg, songId, timeoutMs = 8000, opts = {}) {
         const d = (j && j.data && j.data[0]) || null;
         if (j && j.code === 200 && d && str(d.url)) {
           /* 0.2.50：API 返回的主机节点可能 403（m704/m804 实测），直接换成可用节点。
-             `d.size` 已经是完整文件大小（实测和 m701 返回的 Content-Range 一致），
-             不再对原链接做 HEAD，避免白等约 80ms。 */
+             2026-12-06（用户报障：点《十年》怎么都放不出来）：光按节点名猜不够 ——
+             新版链的签名和节点绑定，换错就是 403 + 150 字节 HTML，MPV 打不开就静默跳下一首。
+             这里改成「候选链先探一下，能拉到 audio 才用」，全都不行就降一档继续试。 */
           const rawUrl = str(d.url);
-          const url = neteaseFastCdnUrl(rawUrl, Number(d.br) || 0);
+          const bitrate = Number(d.br) || 0;
+          const fast = neteaseFastCdnUrl(rawUrl, bitrate);
+          const cands = [];
+          const push = (u) => { if (u && !cands.includes(u)) cands.push(u); };
+          push(fast);
+          push(rawUrl);
+          /* 兜底：同一串 path/query 换两个最常可用的节点再试。
+             （有的签名跨节点有效；全都不行就是这一家真放不了，交给上层提示「请选其他源」。） */
+          for (const h of ['m10', 'm701']) {
+            push(rawUrl.replace(NETEASE_CDN_HOST_RE, (_, proto) => `${proto}${h}.music.126.net/`));
+          }
+          let picked = '';
+          for (const c of cands) {
+            if (await neteaseLinkAlive(c, timeoutMs)) { picked = c; break; }
+          }
+          if (!picked) {
+            memberError = `会员接口给了链，但节点拉不到音频（403，试到 ${params.tier}）`;
+            continue;
+          }
           return {
             ok: true,
-            url,
+            url: picked,
             rawUrl,
             bytes: Number(d.size) || 0,
-            bitrate: Number(d.br) || 0,
+            bitrate,
             level: str(d.level) || params.level,
             tier: params.tier,
             via: 'member',
@@ -304,6 +386,12 @@ export async function neteaseUrl(cfg, songId, timeoutMs = 8000, opts = {}) {
     memberError = '没有本地网易云 MUSIC_U';
   }
 
+  /* 2026-12-06（用户口径）：网易云跟酷狗同一套口径 —— 登录态失效（-110/-460/301、或根本没有 MUSIC_U）
+     时，先用**历史会员到期日**（data/netease-vip.json，以前查过就一直在）分清：
+     会员还有效 = 只是登录掉了（重新登录）；会员确实过期 = 续费。 */
+  const authDead = !cookie || /-110|-460|301|MUSIC_U 已失效|没有本地网易云 MUSIC_U/.test(memberError || '');
+  const authHint = async () => neteaseLoginHint(cfg);
+
   const url = `https://music.163.com/song/media/outer/url?id=${id}.mp3`;
   try {
     const r = await fetch(url, {
@@ -319,14 +407,36 @@ export async function neteaseUrl(cfg, songId, timeoutMs = 8000, opts = {}) {
        HEAD 里没有 content-length；以前先判 type，只会报「拿到的是 text/html」，看不出是 VIP。 */
     const htmlBlocked = /text\/html/.test(type) || /\/404(?:\?|$)/.test(r.url);
     if (htmlBlocked || len === BAD_BODY_SIZE) {
+      if (authDead) {
+        const h = await authHint();
+        return { ok: false, vip: true, needLogin: h.needLogin, vipEnd: h.vipEnd, error: h.text };
+      }
+      /* 4.0.5（用户报障：《光年之外》怎么点都不能播，隔十几秒又能播）：
+         会员档逐档都返回 code=200 但没给链 → 这是接口这次限流没给，不是没会员、也不是没版权。
+         标 retryable 让上层退避重试；别压成「要 VIP」把人引去会员那边。 */
+      if (/code=200/.test(memberError || '')) {
+        return { ok: false, retryable: true, error: '网易云这次没给链（接口 code=200 未返回直链，多半是限流）' };
+      }
       return {
         ok: false,
         vip: true,
         error: `这首是 VIP / 版权受限：网易云直链只返回试听页/404${memberError ? `（${memberError}）` : ''}`,
       };
     }
-    if (!r.ok) return { ok: false, error: `HTTP ${r.status}` };
-    if (!/audio\//.test(type)) return { ok: false, error: `拿到的是 ${type || '未知类型'}` };
+    if (!r.ok) {
+      if (authDead) {
+        const h = await authHint();
+        return { ok: false, needLogin: h.needLogin, vipEnd: h.vipEnd, error: h.text };
+      }
+      return { ok: false, error: `HTTP ${r.status}` };
+    }
+    if (!/audio\//.test(type)) {
+      if (authDead) {
+        const h = await authHint();
+        return { ok: false, needLogin: h.needLogin, vipEnd: h.vipEnd, error: h.text };
+      }
+      return { ok: false, error: `拿到的是 ${type || '未知类型'}` };
+    }
     return { ok: true, url, bytes: len, bitrate: 128, tier: '128', via: 'outer' };
   } catch (e) {
     return { ok: false, error: String((e && e.message) || e) };
@@ -371,7 +481,7 @@ export async function kugouCandidates(name, artist, wantMixId = '') {
         idHit,
         // 0.3.0（用户口径）：版本词不再当「两首歌」——底名相同 + 歌手对得上就算同一首，
         // 版本只影响排序（kugouLookup 里 Live 优先、字面一致优先）。
-        exact: softPair(it.name, it.singer, nm, ar),
+        exact: strictPair(it.name, it.singer, nm, ar),
       };
     }).sort((a, b) => b.score - a.score);
     return { ok: true, total: Number(r.total) || list.length, list };
@@ -547,8 +657,9 @@ export async function kugouUrl(cfg, s = {}, timeoutMs = 10000, opts = {}) {
   if (!hash) {
     return {
       ok: false,
+      // 2026-12-06（用户口径）：页面上点的记录、当前源搜不到严格对得上的 → 就是「当前源没有这首歌」。
       error: direct
-        ? '这一版没有可播的酷狗 hash（放不了）'
+        ? '当前源没有这首歌'
         : (candidates.length ? '没有完全对得上的版本，请按候选定准歌名/歌手' : '不知道这首歌的 hash（搜不到）'),
       pick,
       candidates: candidates.map((c) => ({
@@ -702,6 +813,41 @@ export async function kugouUrl(cfg, s = {}, timeoutMs = 10000, opts = {}) {
       };
     }
     if (authState === KUGOU_STATE.noLogin) {
+      /* 2026-12-06（用户口径）：本地连 userid/token 都没有时，先回后台登录态再取一次 ID；
+         还是取不到，就用**历史记录的会员到期日**（data/kugou-vip.json，不会丢）来分辨：
+           · 会员还没到期 → 取不到直链不是因为没会员，而是登录态掉了 → 提示重新扫码登录；
+           · 会员已过期   → 提示续费（不用重新登录）；
+           · 从没记录过   → 按登录失效提示（保守，别硬说会员过期）。 */
+      if (opts.autoRefresh) {
+        try {
+          const rf = await kugouAutoRefresh(cfg);
+          if (rf && rf.ok && rf.saved) {
+            const retry = await kugouUrl(cfg, s, timeoutMs, { ...opts, autoRefresh: false });
+            return { ...retry, autoRefresh: true };
+          }
+        } catch { /* 取不到就按会员时间判断 */ }
+      }
+      const vip = kugouVipCached(kugouUserid(cfg));
+      const today = new Date().toISOString().slice(0, 10);
+      const vipLive = !!(vip && vip.endDate && vip.endDate >= today && vip.expired !== true);
+      if (vipLive) {
+        const state = KUGOU_STATE.loginExpired;
+        return {
+          ok: false, hash, albumId, pick,
+          needLogin: true, authExpired: true, state,
+          vipEnd: vip.endDate,
+          error: `酷狗登录已失效（会员到 ${vip.endDate} 仍有效）：酷狗不给直链了，请重新扫码登录（设置 → 酷狗账号 → 登录并获取 ID）`,
+        };
+      }
+      if (vip) {
+        const state = KUGOU_STATE.vipExpired;
+        return {
+          ok: false, hash, albumId, pick,
+          needLogin: false, authExpired: false, state,
+          vipEnd: vip.endDate || '',
+          error: `酷狗会员已于 ${vip.endDate || '之前'} 到期：续费后自动恢复（还取不到再重新扫码登录）`,
+        };
+      }
       return {
         ok: false, hash, albumId, pick,
         needLogin: true, authExpired: false, state: KUGOU_STATE.noLogin,
@@ -768,6 +914,35 @@ function normTitleText(t) {
     .trim();
 }
 
+/* 4.0.5（用户报障：《光年之外》怎么点都不能播，而网易云明明有这首歌）：
+   前端从「记录」那一行点歌时，会把行上的 ID 原样递过来 —— 那条记录的 ID 是酷狗的
+   MixSongID（53214003，正好也是 8 位纯数字），到了网易云分支被当成网易云 songId，
+   取链自然三档全空、还误报「要 VIP」。
+   这里按 ID 查一次官方信息，用来确认「这个数字 ID 到底是哪首歌」。 */
+export async function neteaseMetaById(songId, timeoutMs = 4000) {
+  const id = str(songId);
+  if (!/^\d{4,}$/.test(id)) return null;
+  try {
+    const r = await fetch(`https://music.163.com/api/song/detail?ids=%5B${id}%5D`, {
+      headers: { 'User-Agent': UA, Referer: 'https://music.163.com/' },
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    const j = await r.json();
+    const s = j && j.songs && j.songs[0];
+    /* 接口通了、但是这个 ID 在网易云根本不存在 → 明确告诉调用方「查无此号」，
+       不能和「网络失败、不知道」混成同一个 null。 */
+    if (!s) return { id, missing: true };
+    return {
+      id,
+      name: str(s.name),
+      artist: (s.artists || []).map((a) => str(a.name)).join('/'),
+      duration: Math.round((Number(s.duration) || 0) / 1000),
+    };
+  } catch {
+    return null;
+  }
+}
+
 export async function neteaseCandidates(name, artist, timeoutMs = 8000) {
   /* 0.2.51：全角括号/全角空格会让「完全一致」永远对不上（`消愁（Live）` 实测 exact=0）。
      这里只归一**写法**，版本标记 (Live)/(伴奏) 原样保留 —— 版本不同仍是两首歌。 */
@@ -797,7 +972,7 @@ export async function neteaseCandidates(name, artist, timeoutMs = 8000) {
         id: str(it.id), name: str(it.name), artist: candArtist,
         duration: Number(it.duration) / 1000,
         score: s.score, reasons: s.reasons,
-        exact: softPair(it.name, candArtist, nm, ar),
+        exact: strictPair(it.name, candArtist, nm, ar),
       };
     }).sort((a, b) => b.score - a.score);
     return { ok: true, total: list.length, list };
@@ -941,8 +1116,8 @@ export async function altAcross(cfg, kind, title, artist, timeoutMs = 4000) {
     if (!id) {
       let r = await neteaseResolve({ name: nm, artist: ar }, timeoutMs);
       if (!r.ok && Array.isArray(r.candidates) && r.candidates.length) {
-        // 同名多版时 neteaseResolve 会拒；这里只要「歌名完全相等」的第一条
-        const c = r.candidates.find((x) => str(x.name) === nm);
+        // 2026-12-06（用户口径）：跨源也只认「歌名完全相等 + 歌手重叠 > 60%」的那条，不猜最像的。
+        const c = r.candidates.find((x) => strictPair(x.name, x.artist, nm, ar));
         if (c && c.id) r = { ok: true, id: c.id, name: c.name, artist: c.artist };
       }
       if (!r.ok || !r.id) return null;
@@ -961,11 +1136,11 @@ export async function altAcross(cfg, kind, title, artist, timeoutMs = 4000) {
     return alt;
   }
 
-  // 网易云放不了 → 找酷狗那一版：先同名，再 exact，最多验 3 条
+  // 网易云放不了 → 找酷狗那一版：歌名完全相等 + 歌手重叠 > 60%，最多验 3 条
   const r = await kugouCandidates(nm, ar);
   const list = Array.isArray(r && r.list) ? r.list : [];
-  const same = list.filter((c) => str(c.name) === nm);
-  const pool = (same.length ? same : list.filter((c) => c.exact))
+  const pool = list
+    .filter((c) => strictPair(c.name, c.singer, nm, ar))
     .filter((c) => /^[0-9A-Fa-f]{32}$/.test(str(c.hash)))
     .slice(0, 3);
   if (!pool.length) return null;
