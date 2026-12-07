@@ -1,3 +1,11 @@
+## 4.0.19
+
+系统策略（Smart App Control / 代码完整性 / 杀软 HIPS）拦掉自编译 exe 时，静音判断不再崩，自动降级。
+
+- `src/audioout.js`：被策略拦时 `execFile` 会**同步抛** `spawn UNKNOWN`，原来没人接，直接把进程带走（PowerShell 兜底根本没机会跑）。现在 `try/catch` + `child.on('error')` 双保险接住；识别 `UNKNOWN` / `EACCES` / `EPERM` 与「应用程序控制策略 / Code Integrity / 访问被拒绝」文案，确诊后本进程内不再试 exe，直接走 `py/audioout.ps1` 兜底，只记一条 `audioout exe-blocked`（以前每 2 分钟撞一次策略，日志里全是拦截记录）。
+- `src/audioout.js`：新增 `audioProbeStatus()`，给 `mode: 'exe' | 'ps' | 'off'` 和拦截原因，排查时一眼看出当前走哪条通道。
+- `src/listening.js`：安静判断条件收紧为 `out.ok === true`；探测整条不可用（exe 被拦且 pwsh 兜底也起不来）时退回**老口径：只看窗口 / 播放状态**，不再把「探不到」当成「确定很安静」，只记一条 `idle-fallback-window`。
+- 实测（开着 Smart App Control 的机器）：重启后 `audioout.exe` 拦截只剩 1 条、之后 40 秒 0 次；探测 779 ms 出结果；安静 306 秒后正常开口并触发点播，端到端跑通。
 ## 4.0.18
 
 听歌记录收口到一张表：老流水只读一次、迁完归档，之后只写表。

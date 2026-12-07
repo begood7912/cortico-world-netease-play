@@ -99,6 +99,8 @@ let idleSince = null;
 let idleAskedAt = 0;
 /** 最近一次「真在播放」的时刻 —— 面板/工具要看「安静多久了」时用得上。 */
 let lastLiveAt = 0;
+/** 4.0.19：探测不可用退回「只看窗口」这件事只记一次日志，别每个采样点刷。 */
+let audioFallbackLogged = false;
 
 /**
  * 注册「没放歌且安静够久，主动问一句要不要听」的回调（卡① 的互动段）。
@@ -381,10 +383,22 @@ async function checkIdle(t, gap, live) {
 
   /* 0.2.41：只要任意输出端点还有音频，就不算安静。
      系统探测缓存 2 分钟，这里每个采样点先读缓存；真正到点要开口前再 fresh 确认一次，
-     避免缓存里的旧状态把“已经在看视频/打游戏”误判成安静。 */
+     避免缓存里的旧状态把“已经在看视频/打游戏”误判成安静。
+
+     4.0.19：探测通道可能整条不可用（系统策略拦掉自编译 exe、pwsh 兜底也起不来）。
+     那种情况下退回**老口径：只看窗口/播放状态** —— 没读到在放歌就当安静，
+     绝不把“探不到”当成“确定很安静”去反复开口。 */
   let out = null;
   try { out = await audioOutput(); } catch { out = null; }
-  if (out && out.ok && out.audible) {
+  const probeDown = !out || out.ok !== true;
+  if (probeDown && !audioFallbackLogged) {
+    audioFallbackLogged = true;
+    external('listening', 'idle-fallback-window', {
+      error: (out && out.error) || '音频输出探测无结果',
+      note: '探测不可用，安静判断退回只看窗口',
+    });
+  }
+  if (!probeDown && out.audible) {
     idleSince = null;
     return;
   }
@@ -398,9 +412,9 @@ async function checkIdle(t, gap, live) {
   const sec = (t - idleSince) / 1000;
   if (sec < want) return;
 
-  // 到点问之前再确认一次：2 分钟缓存可能已经过时
+  // 到点问之前再确认一次：2 分钟缓存可能已经过时（探测不可用时这条自然跳过，退回老口径）
   try { out = await audioOutput({ fresh: true }); } catch { out = null; }
-  if (out && out.ok && out.audible) {
+  if (out && out.ok === true && out.audible) {
     idleSince = null;
     return;
   }

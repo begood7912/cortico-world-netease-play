@@ -24,6 +24,13 @@ const EXE = join(PKG_ROOT, 'bin', 'audioout.exe');
 
 let cached = null; // { at, data }
 let inflight = null;
+/**
+ * exe 被系统策略拦掉的证据（Smart App Control / 代码完整性 / 杀软 HIPS）。
+ * 一旦确诊，本进程内不再试 exe —— 否则每 2 分钟撞一次策略，日志里全是拦截记录，
+ * 更糟的是 execFile 在 Windows 上会**同步**抛 `spawn UNKNOWN`，把调用方进程直接带崩。
+ */
+let exeBlocked = null; // { reason, at }
+let blockLogged = false;
 
 function empty(msg) {
   return {
@@ -48,20 +55,53 @@ function normalize(data) {
   };
 }
 
+/** 这个错误串是不是「被系统策略拦了」，而不是「程序自己跑出错」。 */
+function looksBlocked(err) {
+  if (!err) return false;
+  const code = String(err.code || '');
+  const msg = String(err.message || '') + ' ' + String(err.stderr || '');
+  if (code === 'UNKNOWN' || code === 'EACCES' || code === 'EPERM') return true;
+  if (/应用程序控制策略|Smart App Control|Code Integrity|did not meet|访问被拒绝|Access is denied|拒绝访问|blocked/i.test(msg)) return true;
+  return false;
+}
+
 function runExe() {
   return new Promise((resolve) => {
     if (!existsSync(EXE)) return resolve(empty('audioout.exe 不存在'));
-    execFile(
-      EXE,
-      [],
-      { timeout: 5000, windowsHide: true, encoding: 'utf8', maxBuffer: 256 * 1024, cwd: dirname(EXE) },
-      (err, stdout) => {
-        if (err) return resolve(empty(`audioout.exe 起不来/超时：${err.message}`));
-        const j = parseLastJson(stdout);
-        if (!j) return resolve(empty('audioout.exe 没输出 JSON'));
-        resolve(j);
-      },
-    );
+    if (exeBlocked) return resolve(empty(`audioout.exe 已被系统策略阻止（${exeBlocked.reason}），跳过`));
+
+    /* 4.0.19：execFile 在被策略拦时会同步抛，必须自己接住 —— 不然 await 里冒出来就把进程带走了。 */
+    const onFail = (why) => {
+      if (looksBlocked(why)) {
+        exeBlocked = { reason: String((why && (why.code ? why.code + '/ ' : '') + (why.message || why)) || 'unknown'), at: Date.now() };
+        if (!blockLogged) {
+          blockLogged = true;
+          external('audioout', 'exe-blocked', { reason: exeBlocked.reason, note: '改用 PowerShell 兜底；若兜底也失败，安静判断退回只看窗口' });
+        }
+      }
+      resolve(empty(`audioout.exe 起不来：${(why && why.message) || why}`));
+    };
+
+    let child = null;
+    try {
+      child = execFile(
+        EXE,
+        [],
+        { timeout: 5000, windowsHide: true, encoding: 'utf8', maxBuffer: 256 * 1024, cwd: dirname(EXE) },
+        (err, stdout) => {
+          if (err) return onFail(err);
+          const j = parseLastJson(stdout);
+          if (!j) return resolve(empty('audioout.exe 没输出 JSON'));
+          resolve(j);
+        },
+      );
+    } catch (e) {
+      return onFail(e);
+    }
+    if (child && typeof child.on === 'function') {
+      // 双保险：万一同步抛被 libuv 吞成异步事件
+      child.on('error', onFail);
+    }
   });
 }
 
@@ -92,7 +132,28 @@ async function run() {
   } catch (e) {
     external('audioout', 'fallback', { error: String((e && e.message) || e) });
   }
-  return empty('音频输出探测失败');
+  /* 4.0.19：两条路都断了（典型：系统策略同时拦掉自编译 exe 和 pwsh 起的脚本）。
+     这里如实标记 unavailable，让安静判断退回「只看窗口」的老口径，而不是把“探不到”当成“很安静”。 */
+  const miss = empty('音频输出探测失败');
+  miss.unavailable = true;
+  return miss;
+}
+
+/**
+ * 探测通道的健康状况（面板/排查用）。
+ * mode: 'exe'（首选可用）/ 'ps'（exe 被拦，走兜底）/ 'off'（两条都不通 → 只看窗口）
+ */
+export function audioProbeStatus() {
+  const last = cached ? cached.data : null;
+  let mode = 'exe';
+  if (exeBlocked) mode = last && last.ok ? 'ps' : 'off';
+  return {
+    mode,
+    exeBlocked: exeBlocked ? exeBlocked.reason : '',
+    blockedAt: exeBlocked ? new Date(exeBlocked.at).toISOString() : '',
+    lastOk: last ? last.ok === true : null,
+    lastAt: last ? new Date(last.at).toISOString() : '',
+  };
 }
 
 export async function audioOutput({ fresh = false } = {}) {
