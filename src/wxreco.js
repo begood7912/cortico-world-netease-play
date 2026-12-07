@@ -244,16 +244,16 @@ function writeWxPool(songs, source, sig) {
   } catch { /* 写不了下次重建 */ }
 }
 
-/** 最近听过的歌名（从 listening.jsonl 尾巴倒着取，最多 n 个不同的）。 */
+/** 最近听过的歌名（4.0.11：从聚合表 listen-stats.json 按 lastAt 倒着取，最多 n 个不同的）。 */
 function recentTitles(n = 12) {
   try {
-    const raw = readFileSync(cachePath('listening.jsonl'), 'utf8');
-    const lines = raw.trim().split(/\r?\n/).slice(-400);
+    const j = JSON.parse(readFileSync(cachePath('listen-stats.json'), 'utf8'));
+    const rows = Object.values((j && j.rows) || {});
+    rows.sort((a, b) => String(b.lastAt || '').localeCompare(String(a.lastAt || '')));
     const out = [];
     const seen = new Set();
-    for (let i = lines.length - 1; i >= 0 && out.length < n; i -= 1) {
-      let r = null;
-      try { r = JSON.parse(lines[i]); } catch { continue; }
+    for (const r of rows) {
+      if (out.length >= n) break;
       const t = String((r && r.t) || '').trim();
       if (!t || seen.has(t)) continue;
       seen.add(t);

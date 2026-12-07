@@ -1,14 +1,33 @@
 /**
- * 一次性排查：听歌流水（data/listening.jsonl）在「入库」这一段的质量。
+ * 一次性排查：听歌流水在「入库」这一段的质量。
  * 只读，不改任何数据。用法：node _t_rec.mjs [最近多少行，默认 600]
+ *
+ * 4.0.18：流水已迁进 data/listen-stats.json 并把原文件改名归档（listening.migrated-*.jsonl）。
+ * 这里不再写死 listening.jsonl —— 找不到就自动挑最新的归档文件；归档也没有就直接说明退出。
  */
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync, existsSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const FILE = join(HERE, 'data', 'listening.jsonl');
+const DATA = join(HERE, 'data');
 const N = Math.max(50, Number(process.argv[2]) || 600);
+
+function pickFlowFile() {
+  const live = join(DATA, 'listening.jsonl');
+  if (existsSync(live)) return live;
+  const arch = readdirSync(DATA)
+    .filter((f) => /^listening\.migrated-.*\.jsonl$/.test(f))
+    .sort()
+    .pop();
+  return arch ? join(DATA, arch) : '';
+}
+const FILE = pickFlowFile();
+if (!FILE) {
+  console.log('没有流水文件（data/listening.jsonl 与 listening.migrated-*.jsonl 都不在）——4.0.18 起听歌事实已在 listen-stats.json，这个脚本无从检查。');
+  process.exit(0);
+}
+console.log(`流水文件：${FILE.replace(HERE, '.')}`);
 
 const raw = readFileSync(FILE, 'utf8').split('\n').filter(Boolean);
 const rows = raw.slice(-N).map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean);

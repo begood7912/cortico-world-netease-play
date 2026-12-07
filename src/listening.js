@@ -16,9 +16,14 @@
  *   - 单次读不到不算换曲。要连续 3 次（约 30 秒）读不到才关段 ——
  *     否则窗口标题一闪空，同一首歌就会被劈成两段、记成两次（这个坑踩过了）。
  *   - 暂停不清段：暂停半小时再继续，仍算同一次收听（暂停期间不累计时长）。
- *   - 单曲循环会被 SEG_MAX_SEC 切开：听满 5 分钟开新段，等于又听了一遍。
+ *   - 4.0.10：满 5 分钟（SEG_MAX_SEC）只切「时长」，不再算第二次收听；
+ *     只有这一段一次都没读到过进度（酷狗客户端 pos=null）时，才按 5 分钟当又听了一遍。
  *   - 每次间隔按 3×采样周期封顶：机器休眠回来时间戳会跳很远，不封顶会凭空多记几小时。
  */
+import {
+  applySeg as statApplySeg, project as statProject, load as statsLoad, flushNow as statsFlush,
+  isMigrating as statsMigrating, migrationState as statsMigration,
+} from './listenstats.js';
 import { appendFile, mkdir, stat, open } from 'node:fs/promises';
 import { state, ensureDir, STATE_DIR } from './store.js';
 import { join } from 'node:path';
@@ -32,7 +37,7 @@ import { clearQuiet } from './quiet.js';
 import { cachedId, resolveId } from './songid.js';
 import { external } from './log.js';
 // 0.1.38（#29）：采集器跟当前播放器走 —— 非网易云客户端用 ctlState 统一读取
-import { ctlState } from './playerctl.js';
+import { ctlState, onPlayEvent, ensurePlayEvents } from './playerctl.js';
 import { playerNeeds } from './playerpanel.js';
 // 0.1.39（测试1）：酷狗 SMTC 不给 MixSongID，段落开始时按歌名+歌手补一次
 import { kugouResolve } from './playlink.js';
@@ -61,6 +66,12 @@ let samplerPort = null;
 /** 当前配置快照 —— 采集器据此判断该读哪家播放器（#29）。 */
 let samplerCfg = null;
 let timer = null;
+/* 4.0.13（用户口径 2026-12-06）：没在放就完全不采样。
+   睡着时定时器拉长到 SLEEP_GUARD_MS 兜底（防事件管道掉线睡死），
+   播放器一发「开播」事件就立刻醒（onWake）并把间隔复位。 */
+let sleeping = false;
+const SLEEP_GUARD_MS = 20_000;
+let wakeHooked = false;
 let lastTickAt = 0;
 let misses = 0;
 let flushing = false;
@@ -162,7 +173,7 @@ export function lastPlayedAt() {
 }
 
 /** 0.17.54：这一「遍」的世代号 —— 换歌 / 重播都会 +1，卡②③④ 靠它判断要不要重算。
-    5 分钟切段（SEG_MAX_SEC）不算新的一遍，gen 不变。 */
+    4.0.10：满 5 分钟的切段（SEG_MAX_SEC）只切时长、不算新的一遍，gen 不变。 */
 let playGen = 0;
 
 /** 当前这一遍的世代号（没在放时是上一遍的值）。 */
@@ -251,13 +262,43 @@ function resolveKugouSid(title, artist, wantKey, gen) {
     .catch(() => { /* 查不到不影响记时 */ });
 }
 
+/* 4.0.18（用户口径 2026-12-06）：流水作废 —— 只写聚合表，不再写 listening.jsonl。
+   老用户的流水在首次启动时由 listenstats 重放建表并改名归档；这里保持空函数，
+   万一还有别处调到也不会再生成新流水文件。 */
 async function append(rec) {
+  void rec;
+}
+
+/* 4.0.9（用户口径 2026-12-06）：同段不再每 10 秒写一行。
+   采样仍按 SAMPLE_MS 走、target.sec 照旧实时累加（面板读的是内存，不受影响），
+   但落盘改成「攒够 FLUSH_SEC，或这一段结束 / 暂停 / 退出时才写一行」。
+   同段行数降到原来的 1/12 左右；万一进程被杀，最多丢 FLUSH_SEC 秒。 */
+const FLUSH_SEC = 120;
+let pend = null;   // { key, rec, acc } —— 还没落盘的那一段
+
+async function flushPending() {
+  const p = pend;
+  if (!p) return;
+  pend = null;
+  const n = Math.round(p.acc);
+  if (n <= 0) return;
+  await append({ ...p.rec, sec: n });
+  /* 4.0.11：这段同时并进聚合表 —— 以后面板 / 最近听过 / 推荐都读表，流水只写不读。 */
+  const kind = clientKindOf(p.rec.client);
+  const dur = Number(p.rec.dur) || 0;
   try {
-    ensureDir(STATE_DIR);
-    await appendFile(FILE, `${JSON.stringify(rec)}\n`, 'utf8');
-  } catch {
-    /* 写盘失败不该影响播放本身 */
-  }
+    /* 歌手为空时套修正映射 —— 与旧读取口径一致，否则同一首会因空歌手另起一行。 */
+    const artist = applyArtistFix(p.rec.t, p.rec.a);
+    statApplySeg({
+      title: p.rec.t, artist, at: p.rec.at, sec: n,
+      client: p.rec.client,
+      id: p.rec.id || '', sid: p.rec.sid || '', qmid: p.rec.qmid || '', qmmid: p.rec.qmmid || '',
+      byClient: { [p.rec.client]: n },
+      durByClient: kind && dur > 0
+        ? { [kind]: { sec: dur, at: p.rec.at, id: p.rec.id || '', sid: p.rec.sid || '', qmid: p.rec.qmid || '', qmmid: p.rec.qmmid || '' } }
+        : {},
+    });
+  } catch { /* 表写失败不影响记时 */ }
 }
 
 /** 把这一段的增量写一行。同一段的所有行 at 相同，读取时合并。
@@ -265,8 +306,7 @@ async function append(rec) {
  *  另带 at/sec/ok；旧行没有 client 一律按 netease-client 读。 */
 async function emit(seconds, target = seg) {
   if (!target) return;
-  const n = Math.round(seconds);
-  if (n <= 0) return;
+  if (!(Number(seconds) > 0)) return;
   /* 2026-12-06（用户口径）：远端给什么就记什么。
      歌名/歌手一律照当前这一段写入，不再按「hash 串歌」反过来改歌手。 */
   /* 0.2.39：歌手为空时异步反查一次；查到了以后读流水时用修正映射补上，
@@ -274,22 +314,35 @@ async function emit(seconds, target = seg) {
   if (!String(target.artist || '').trim() && target.title) {
     try { ensureArtistFix(target.title); } catch { /* 反查失败不影响记时 */ }
   }
-  await append({
-    t: target.title,
-    a: target.artist,
-    client: target.client || 'netease-client',
-    sid: target.sid || target.id || '',
-    id: target.id || '',
-    at: new Date(target.startAt).toISOString(),
-    sec: n,
-    // 0.2.28：这一遍的歌曲本身有多长（秒），不是听了多久。
-    // 两个客户端的同一首时长可能不同，排名页按客户端各显示各的。
-    dur: Math.max(0, Math.round(Number(target.d) || 0)),
-    ok: true,
-    // 0.2.71：QQ 专用 —— songmid / media_mid。别的音源没有就不写，流水别多两列空串。
-    ...(target.songmid ? { qmid: String(target.songmid) } : {}),
-    ...(target.mediaMid ? { qmmid: String(target.mediaMid) } : {}),
-  });
+  const at = new Date(target.startAt).toISOString();
+  const client = target.client || 'netease-client';
+  const sid = target.sid || target.id || '';
+  const pkey = `${keyOf(target.title, target.artist)}#${at}#${client}#${sid}`;
+  if (!pend || pend.key !== pkey) {
+    await flushPending();
+    pend = {
+      key: pkey,
+      acc: 0,
+      rec: {
+        t: target.title,
+        a: target.artist,
+        client,
+        sid,
+        id: target.id || '',
+        at,
+        // 0.2.28：这一遍的歌曲本身有多长（秒），不是听了多久。
+        // 两个客户端的同一首时长可能不同，排名页按客户端各显示各的。
+        dur: Math.max(0, Math.round(Number(target.d) || 0)),
+        ok: true,
+        // 0.2.71：QQ 专用 —— songmid / media_mid。别的音源没有就不写，流水别多两列空串。
+        ...(target.songmid ? { qmid: String(target.songmid) } : {}),
+        ...(target.mediaMid ? { qmmid: String(target.mediaMid) } : {}),
+      },
+    };
+  }
+  pend.acc += seconds;
+  // 时长晚一拍才读到时补上，别让这一行带着 0
+  if (!(pend.rec.dur > 0) && Number(target.d) > 0) pend.rec.dur = Math.round(Number(target.d));
   /* 2026-12-06：曲库计数只在这一段第一次真写进流水时加一次。
      已有这条 → +1 且名字不动；没有 → 按远端这次给的名字新建一条。 */
   if (!target.counted) {
@@ -308,6 +361,7 @@ async function emit(seconds, target = seg) {
     } catch { /* 计数失败不影响记时 */ }
   }
   target.sec += seconds;
+  if (pend && pend.acc >= FLUSH_SEC) await flushPending();
 }
 
 /**
@@ -371,8 +425,14 @@ async function tick() {
   if (flushing) return;
   flushing = true;
   try {
+    /* 4.0.18：首次升级要先等老流水重放完再采样 —— 否则新段会并进表，
+       随后重放把表整体替换掉，刚听的几分钟会被吞。 */
+    await statsLoad();
     const t = Date.now();
     let gap = lastTickAt ? t - lastTickAt : 0;
+    /* 4.0.14：睡着时的兜底探测只是「看看醒没醒」，这一跳不能算成在听 —— 否则暂停 60 秒
+       会被整段记成播放（实测暂停 30 秒 + 播 15 秒，账上多了 45 秒就是这里漏的）。 */
+    if (sleeping) gap = 0;
     if (gap > MAX_GAP) gap = SAMPLE_MS;    // 休眠/卡顿回来的大跳，按一次采样算
     lastTickAt = t;
 
@@ -503,7 +563,7 @@ async function tick() {
 
     // 「在放」= 有曲目 且 状态是 playing。客户端没开、暂停、放完了都算没在放。
     const live = !!(title && tr && tr.playing === true);
-    if (live) lastLiveAt = t;
+    if (live) { sleeping = false; lastLiveAt = t; }
     // 0.0.1.6.40：SMTC 真的看到网易云在放歌了 → 「先安静着」这个临时开关立刻放开。
     // 用户口径：「如果检测到网易云在播的东西，就自动放开。」
     if (live) clearQuiet('smtc-playing');
@@ -513,7 +573,12 @@ async function tick() {
       // 一次读不到很常见（切歌间隙、窗口标题闪空、客户端刚开）。
       // 连吃 3 次才认定真的没在放，才把段关掉。
       misses += 1;
-      if (misses >= MISS_TO_CLOSE) seg = null;
+      if (misses >= MISS_TO_CLOSE) {
+        seg = null;
+        await flushPending();
+        /* 4.0.13：连吃三次都没读到在放 → 认定停了，停采样等事件。 */
+        sleepNow();
+      }
       return;
     }
     misses = 0;
@@ -591,6 +656,7 @@ async function tick() {
     if (keyChanged || rewound) {
       if (seg && priorPlaying && gap > 0) {
         await emit(gap / 1000, seg);
+        await flushPending();
         flushedGap = true;
       }
       // 换曲 / 重播 = 新的一遍：世代号 +1（同一首歌重放，gen 也会变）
@@ -611,6 +677,8 @@ async function tick() {
       const segId = (tr && tr.id) || pid || (src === 'netease' ? cachedId(title, artist) : '');
       seg = {
         title, artist, key, startAt: t, sec: 0, t0: pt, lastT: pt, d: pd,
+        // 4.0.10：这一段有没有读到过进度。读到过 → 5 分钟只切时长、不算新的一遍。
+        ptSeen: pt != null,
         id: segId,
         // 2026-12-06：曲库按「源 + ID」记，酷狗的 hash 也带上，ID 缺失时还能认。
         hash: String((tr && (tr.hash || tr.sqHash)) || ''),
@@ -646,6 +714,7 @@ async function tick() {
     } else if (seg && pt != null) {
       // 同一遍里接着往前走。t0 是这一遍（这一段）的进度起点，没有就补上。
       if (seg.t0 == null) seg.t0 = pt;
+      seg.ptSeen = true;   // 4.0.10：读到过进度 → 这段不再按 5 分钟切段计数
       seg.lastT = pt;
       // 0.2.28：时长晚一拍才读到时补进当前段，下一行流水就能带上歌曲时长。
       if (pd > 0) seg.d = pd;
@@ -658,6 +727,10 @@ async function tick() {
     if (!tr || tr.playing !== true) {
       // 刚停/刚暂停的这一跳：把上一跳到现在这段补进旧段（最多一个采样间隔）
       if (!flushedGap && seg && priorPlaying && gap > 0) await emit(gap / 1000, seg);
+      await flushPending();   // 暂停/停下：这一段的零头先落盘，别留在内存里等
+      /* 4.0.13（用户口径）：暂停/停下 → 停止采样，播放器报开播再起。
+         只有 MPV 有真事件（start-file / pause 变化）；客户端后端没事件源，仍按间隔轮询。 */
+      if (needs && needs.backend === 'mpv') sleepNow();
       return;
     }
 
@@ -715,10 +788,13 @@ async function tick() {
       }
     }
 
-    // 超长一首（>5 分钟）：听满 5 分钟就切一段，只为统计上算成第二次收听。
+    // 4.0.10（用户口径 2026-12-06）：满 5 分钟只切「时长」，不再算成第二次收听。
+    //   这段进度读得到（MPV / 网易云客户端）→ 长歌就是一遍，不切，sec 继续累加；
+    //   这段进度一次都没读到（酷狗客户端 pos=null）→ 没法用「进度回跳」判重播，
+    //   才退回老办法：满 5 分钟当又听了一遍。
     // 0.16.66：播报/互动的标记跟着段一起带过去 —— 不能因为切段就把三句全重新念一遍；
     // 进度基准 t0 也保持不变，新段里的 pos 继续往前算。
-    if (seg && seg.sec >= SEG_MAX_SEC) {
+    if (seg && seg.sec >= SEG_MAX_SEC && !seg.ptSeen) {
       seg = {
         ...seg,
         startAt: t,
@@ -827,7 +903,26 @@ async function confirmComment(snap) {
 
 function schedule() {
   if (timer === null) return;
-  timer = setTimeout(() => void tick(), misses >= 3 ? IDLE_MS : SAMPLE_MS);
+  /* 睡着（没在放）→ 只留一分钟一次的兜底；在放 → 按采样间隔走。 */
+  const wait = sleeping ? SLEEP_GUARD_MS : (misses >= MISS_TO_CLOSE ? IDLE_MS : SAMPLE_MS);
+  timer = setTimeout(() => void tick(), wait);
+}
+
+/** 4.0.13：没在放 → 停采样，等播放器事件叫醒（只有 MPV 后端有事件源）。 */
+function sleepNow() {
+  if (sleeping) return;
+  sleeping = true;
+}
+
+/** 4.0.13：播放器报「开播」→ 立刻醒一次。 */
+function wakeNow() {
+  if (!sleeping) return;
+  sleeping = false;
+  /* 4.0.14：睡的那段时间不是播放时间，把计时基准清掉，醒来第一跳 gap = 0。 */
+  lastTickAt = 0;
+  if (timer === null) return;
+  clearTimeout(timer);
+  timer = setTimeout(() => void tick(), 30);
 }
 
 /** 起采样器（幂等）。World 启动时调。opts.cdpPort = 读播放进度用的 CDP 端口（第 94/95 节）。 */
@@ -846,6 +941,12 @@ export function startSampler(opts = {}) {
   if (opts && opts.cdpPort != null) samplerPort = Number(opts.cdpPort) || null;
   // #29：换后端时先停掉旧段再按新后端重开（world 传 cfg 进来）
   if (opts && opts.cfg) samplerCfg = opts.cfg;
+  /* 4.0.13：注册一次「播放器开播」回调 —— 睡着时被叫醒，立刻补一次采样。 */
+  if (!wakeHooked) {
+    wakeHooked = true;
+    try { onPlayEvent(() => wakeNow()); } catch { /* 事件挂不上不影响定时采样 */ }
+    try { ensurePlayEvents(); } catch { /* 管道没起来：一分钟兜底会补上 */ }
+  }
   if (timer !== null) return;
   restoreIdleAnchor();
   /* 0.16.43（用户实测根因）：重启后第一次开口的「一分钟」必须从**世界启动那一刻**算。
@@ -862,7 +963,10 @@ export async function stopSampler() {
     clearTimeout(timer);
     timer = null;
   }
+  await flushPending();   // 4.0.9：内存里没攒够 FLUSH_SEC 的那一段，退出前补写一次
+  try { await statsFlush(); } catch { /* 4.0.11：聚合表也落一次盘 */ }
   seg = null;
+  sleeping = false;
   lastTickAt = 0;
   misses = 0;
   idleSince = null;
@@ -889,8 +993,36 @@ export function resetListensCache() {
 }
 
 export async function readListens() {
+  /* 4.0.18：首次升级正在重放老流水 —— 不能返回空表，否则老用户会看到「一首都没听过」。
+     给一个明确的 migrating 标记，面板据此显示「正在整理历史记录」。 */
+  if (statsMigrating()) {
+    return {
+      ok: true, exists: true, migrating: true,
+      progress: statsMigration(),
+      items: [], totalListens: 0, totalSec: 0, rawSegments: 0,
+    };
+  }
   if (listensCache.data && Date.now() - listensCache.at < 5000) return listensCache.data;
-  const data = await readListensRaw();
+  /* 4.0.11（用户口径 2026-12-06）：不再现算流水，直接读聚合表 listen-stats.json。
+     表在内存里，读一次就是几次对象拷贝；刚听、还没落盘的那一段（pend）现并进去，
+     面板仍然是秒级可见。返回结构、字段与以前完全一致，消费方一行都不用改。 */
+  await statsLoad();
+  const extra = [];
+  if (pend && pend.acc >= 1) {
+    const rec = pend.rec;
+    const kind = clientKindOf(rec.client);
+    const dur = Number(rec.dur) || 0;
+    extra.push({
+      title: rec.t, artist: rec.a, at: rec.at, sec: pend.acc,
+      client: rec.client,
+      id: rec.id || '', sid: rec.sid || '', qmid: rec.qmid || '', qmmid: rec.qmmid || '',
+      byClient: { [rec.client]: pend.acc },
+      durByClient: kind && dur > 0
+        ? { [kind]: { sec: dur, at: rec.at, id: rec.id || '', sid: rec.sid || '', qmid: rec.qmid || '', qmmid: rec.qmmid || '' } }
+        : {},
+    });
+  }
+  const data = statProject(extra);
   listensCache = { at: Date.now(), data };
   return data;
 }
@@ -1079,6 +1211,24 @@ function buildListens() {
   let totalSec = inc.frozenSec;
   for (const s of inc.tail.values()) {
     const d = addSegTo(map, s);
+    totalListens += d.listens;
+    totalSec += d.sec;
+  }
+  /* 4.0.9：内存里还没落盘的那一段也要算进来 —— 否则面板要等 FLUSH_SEC 才看见刚听的那首。
+     只并进这次调用的副本，不动 inc；落盘之后 pend 清空，不会重复。 */
+  if (pend && pend.acc >= 1) {
+    const kind = clientKindOf(pend.rec.client);
+    const dur = Number(pend.rec.dur) || 0;
+    const d = addSegTo(map, {
+      title: pend.rec.t, artist: pend.rec.a, client: pend.rec.client,
+      id: pend.rec.id || '', sid: pend.rec.sid || '',
+      qmid: pend.rec.qmid || '', qmmid: pend.rec.qmmid || '',
+      at: pend.rec.at, sec: pend.acc,
+      byClient: { [pend.rec.client]: pend.acc },
+      durByClient: kind && dur > 0
+        ? { [kind]: { sec: dur, at: pend.rec.at, id: pend.rec.id || '', sid: pend.rec.sid || '', qmid: pend.rec.qmid || '', qmmid: pend.rec.qmmid || '' } }
+        : {},
+    });
     totalListens += d.listens;
     totalSec += d.sec;
   }

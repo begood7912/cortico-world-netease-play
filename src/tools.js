@@ -27,6 +27,8 @@ import { cdpAlive, ensureClient } from './client.js';
 import { playOnBackend } from './playerplay.js';
 import { playerNeeds, playerMeta, playerSet, playerSnapshot } from './playerpanel.js';
 import { ctlDo } from './playerctl.js';
+// 4.0.17（用户口径）：听歌事实给 AI，判断由 AI 自己下
+import { tastePack, load as loadStats } from './listenstats.js';
 // 0.1.39（测试3）：酷狗客户端只弹第一首，其余进插件小队列，按「下一首」依次放
 import { clearKugouQueue, setKugouQueue, kugouQueueLen } from './kgqueue.js';
 // 0.17.60（A 方案）：接受她的提议时，歌单按「此刻页」那套算（可能换成 AI 推荐歌单）
@@ -265,6 +267,38 @@ export const LEDGER_DECL = {
     properties: {
       keyword: { type: 'string', description: '只看名字里含这个词的歌，不填看全部' },
       limit: { type: 'integer', description: '最多列几首，默认 12' },
+    },
+  },
+  tags: ['read'],
+};
+
+/**
+ * 4.0.17（用户口径 2026-12-06）：AI 问「我喜欢什么 / 最近听什么」时的唯一入口。
+ * 插件只给事实（计数、排序、最近 5 首歌名），不下结论。
+ */
+export const TASTE_DECL = {
+  name: 'netease_taste',
+  description:
+    '看她听歌的事实：一共听过多少首、多少小时、总共多少次、最近在听的 5 首（只给歌名）、'
+    + '按时长/按次数/按点歌三套 Top10、常听歌手 Top8。'
+    + '**凡是问「我听过什么、听了多久、口味怎么样」，先调它，不要凭印象答。** 常见口吻都算：'
+    + '「我最近听了什么歌」「我这阵子都在听啥」「我常听谁的歌」「我最喜欢听哪首」「我的口味是不是很杂」'
+    + '「我是不是老单曲循环」「我听歌算多吗」「我最近是不是总听某个人」「你还记得我上次听的那首吗」。'
+    + '问具体某一首（「《晴天》我听过吗」「这首我听了多久」「上次什么时候听的」）就填 keyword，别只看 Top10 猜。'
+    + '**它只给计数和排序，不给结论**：谁算「最喜欢」你自己判断，用三套数字说明理由，别说成插件给的答案。'
+    + '回话报歌名就好，别把表格整段念出来。'
+    + '三处边界要分清：① 问「某首歌我点过几次」「我最近常点什么」→ 用 netease_ledger，不是它；'
+    + '② 问「给我推荐点我可能爱听的」「随便来几首符合我口味的」→ 先调它看口味，再由你自己挑歌调 netease_play（auto=true），'
+    + '或者让对方点「换一批」走 netease_reco，别把 Top10 当推荐单直接念；'
+    + '③ 表里只有每首歌「最后听到的时间」，没有逐日明细 —— 问「我昨天/今天听了多久」就直说没记这么细，别推算。',
+  parameters: {
+    type: 'object',
+    properties: {
+      keyword: {
+        type: 'string',
+        description: '只查某一首（歌名或歌手片段）。问「《X》我听过吗 / 听过几次 / 听了多久 / 上次什么时候听的」时填，'
+          + '例如 keyword="晴天"；不填就给整体口味。',
+      },
     },
   },
   tags: ['read'],
@@ -984,6 +1018,13 @@ export function makeTools(world) {
           return lines.join('\n');
         }
         return fmtLedger(j, limit);
+      },
+    },
+    {
+      ...TASTE_DECL,
+      handler: async (args = {}) => {
+        try { await loadStats(); } catch { /* 表没加载成功也照常返回空表口径 */ }
+        return tastePack({ keyword: String((args && args.keyword) || '') });
       },
     },
     {

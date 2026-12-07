@@ -268,6 +268,12 @@ export function cleanMpvTitle(v) {
   if (/[?&](?:vkey|guid)=/i.test(t)) return '';
   if (/\.(?:mp3|m4a|flac|ogg|ape|aac)(?:\?|$)/i.test(t) && t.length > 28) return '';
   if (/%2f/i.test(t) && /\.mp3(?:$|\?)/i.test(t)) return '';
+  /* 2026-12-06（用户实际碰到的）：酷狗/QQ 那些「资源库」出来的 mp3/m4a，
+     文件自带的是发行方的内部名，不是歌名 —— 形如 `2918406.china.female`
+     （纯数字 + 点分小写英文，没有空格、没有中文、也不会是正常歌名）。
+     面板以前照这个显示，就成了「正在放 2918406.china.female」。
+     这类一律当「MPV 没给歌名」，让队列里的真歌名兜底。 */
+  if (/^\d+\.(?:[a-z0-9]+\.)*[a-z0-9]+$/.test(lower) && /\d/.test(lower)) return '';
   if (t.length > MAX_MPV_TITLE_LEN) return '';
   return t;
 }
@@ -1569,7 +1575,54 @@ const evQ = [];
 let evBusy = false;
 let wheelTimer = null;
 let lastIdleAt = 0;
+/* 4.0.16（用户口径 2026-12-06）：确认 MPV 是暂停/空闲 → 滚轮不工作，等播放事件再叫醒。
+   暂停时它本来就没活可干（不算剩余、不投歌），1.5 秒空问一次纯浪费。 */
+let wheelAsleep = false;
+let wheelAsleepAt = 0;
+const WHEEL_GUARD_MS = 20_000;   // 睡着时的兜底探测，防事件管道掉线睡死
 const END_HISTORY_MAX = 20;
+
+/* 4.0.13（用户口径 2026-12-06）：「没在放就不采样」。
+   采样器睡着以后靠 MPV 自己的事件叫醒 —— 不轮询，省掉空闲时的全部查询开销。
+   start-file：换歌/自动续播；property-change(pause=false)：点播放/暂停恢复。 */
+const wakeCbs = [];
+export function onWake(cb) {
+  if (typeof cb !== 'function') return () => {};
+  if (!wakeCbs.includes(cb)) wakeCbs.push(cb);
+  return () => {
+    const i = wakeCbs.indexOf(cb);
+    if (i >= 0) wakeCbs.splice(i, 1);
+  };
+}
+
+/* 2026-12-06（用户口径）：「直接用 MPV 的命令判断有没有切换和播放」——
+   start-file 就是「切歌了」这一刻，比面板轮询准，也不看是谁点的。
+   onSwitch 只报切换（不同于 onWake 还包含暂停后恢复）。 */
+const switchCbs = [];
+export function onSwitch(cb) {
+  if (typeof cb !== 'function') return () => {};
+  if (!switchCbs.includes(cb)) switchCbs.push(cb);
+  return () => {
+    const i = switchCbs.indexOf(cb);
+    if (i >= 0) switchCbs.splice(i, 1);
+  };
+}
+function fireSwitch(info) {
+  for (const cb of switchCbs.slice()) {
+    try { cb(info); } catch { /* 回填失败不影响播放 */ }
+  }
+}
+function fireWake(why) {
+  /* 4.0.16：播放事件到了 → 滚轮立刻复工（先醒，再补一次读，接上预投节奏）。 */
+  if (wheelAsleep) {
+    wheelAsleep = false;
+    wheelAsleepAt = 0;
+    if (wheelTimer) wheelTick().catch(() => {});
+  }
+  for (const cb of wakeCbs.slice()) {
+    try { cb(why); } catch { /* 叫醒失败不影响播放 */ }
+  }
+}
 
 function evLog(...a) {
   if (process.env.MPVIO_DEBUG) console.log('[mpvio]', ...a);
@@ -1616,7 +1669,15 @@ async function pumpEvents() {
 
 async function handleEvent(e) {
   const ev = String(e.event || '');
+  if (ev === 'property-change' && String(e.name || '') === 'pause') {
+    if (e.data === false) fireWake('resume');
+    return;
+  }
   if (ev === 'start-file') {
+    fireWake('start-file');
+    /* 2026-12-06（用户口径）：切歌这一刻先通知「回填」，再走窗口维护。
+       回填是异步的、不 await —— 不能让它把 refill/预投的节奏拖慢。 */
+    fireSwitch({ at: Date.now(), entry: Number(e.playlist_entry_id) || 0 });
     await rebuildWin();
     await ensureNext();
     await pruneWin();
@@ -1693,7 +1754,11 @@ function attachEvents() {
   const sock = net.connect({ path: MPV_PIPE });
   evSock = sock;
   let buf = '';
-  sock.on('connect', () => { evLog('events connected'); });
+  sock.on('connect', () => {
+    evLog('events connected');
+    /* 4.0.13：订阅 pause —— 事件一来就知道用户点了播放/暂停，采样器据此起停。 */
+    void evCmd(['observe_property', 1, 'pause'], 3000);
+  });
   sock.on('data', (d) => {
     buf += d.toString('utf8');
     const lines = buf.split(/\r?\n/);
@@ -1731,8 +1796,10 @@ function scheduleReconnect() {
 }
 
 /** 每 1.5 秒维护一次窗口：剩 60 秒就补投下一首。 */
-async function wheelTick() {
+async function wheelTick(force) {
   if (!evSock || evSock.destroyed) { attachEvents(); return { ok: false, reason: 'no-events' }; }
+  /* 睡着：只每 20 秒探一次，其余 tick 直接返回，一个 IPC 都不发。 */
+  if (wheelAsleep && !force && Date.now() - wheelAsleepAt < WHEEL_GUARD_MS) return { ok: true, asleep: true };
   const idle = await evGet('idle-active');
   if (idle === null) return { ok: false, reason: 'no-mpv' };
   if (idle === true) {
@@ -1740,7 +1807,13 @@ async function wheelTick() {
       const nq = nextQ(state.index);
       if (nq >= 0) await playAt(nq);
     }
+    wheelAsleep = true; wheelAsleepAt = Date.now();
     return { ok: true, idle: true };
+  }
+  /* 暂停 = 没有"剩余时长"可言，也没歌可投 → 睡。恢复靠 property-change(pause=false)。 */
+  if (await evGet('pause') === true) {
+    wheelAsleep = true; wheelAsleepAt = Date.now();
+    return { ok: true, paused: true };
   }
   const dur = Number(await evGet('duration')) || 0;
   const pos = Number(await evGet('time-pos')) || 0;
@@ -1748,6 +1821,12 @@ async function wheelTick() {
   else if (!state.win.some((w) => w.q === nextQ(state.index))) await ensureNext();
   await pruneWin();
   return { ok: true, remain: dur > 0 ? Math.max(0, dur - pos) : -1 };
+}
+
+/** 4.0.13：确保事件长连接挂着（采样器靠它听「开播」）。幂等，管道没起来会自动重连。 */
+export function ensureEvents() {
+  attachEvents();
+  return !!(evSock && !evSock.destroyed);
 }
 
 export function startWheel() {
@@ -1759,6 +1838,7 @@ export function startWheel() {
 
 export function stopWheel() {
   if (wheelTimer) { clearInterval(wheelTimer); wheelTimer = null; }
+  wheelAsleep = false; wheelAsleepAt = 0;
   if (evReconnect) { clearTimeout(evReconnect); evReconnect = null; }
   if (evSock) { try { evSock.destroy(); } catch { /* 已断 */ } evSock = null; }
 }

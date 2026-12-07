@@ -512,6 +512,23 @@ async function rankSnapshot(limits = { rankTracks: 100, rankArtists: 30 }, cfg =
     if (!s.cover) s.cover = cachedCover(s.title, s.artist);
   }
 
+  /* 4.0.7（用户口径 2026-12-06）：「歌手统计基本上都是错的」——
+     歌手卡上的「N 首」是从**全量曲库**数出来的，可右边详情列表以前是拿前端那 300 行
+     截断表来过滤的，于是「5 首」点开只有 2 首。这里给歌手详情单独一条：同样是全量，
+     同一套「歌手名完全相等」的口径，所以两边数字一定对得上。 */
+  const onlyArtist = String(limits.onlyArtist || '');
+  if (onlyArtist) {
+    const cap = Number(limits.limit) > 0 ? Number(limits.limit) : 500;
+    const rows = songs
+      .filter((s) => String(s.artist || UNKNOWN) === onlyArtist)
+      .sort((x, y) => (y.listens || 0) - (x.listens || 0)
+        || (y.count || 0) - (x.count || 0)
+        || String(y.lastListenAt || y.lastAt || '').localeCompare(String(x.lastListenAt || x.lastAt || '')))
+      .slice(0, cap)
+      .map(trackView);
+    return { ok: true, name: onlyArtist, total: rows.length, tracks: rows };
+  }
+
   return {
     status: led.ok ? 'ok' : 'unavailable',
     error: led.ok ? '' : String(led.error || ''),
@@ -519,6 +536,9 @@ async function rankSnapshot(limits = { rankTracks: 100, rankArtists: 30 }, cfg =
     totalListens: listens.totalListens,
     totalListenSec: listens.totalSec,
     listened: listens.exists === true,
+    /* 4.0.18：首次升级正在重放老流水，前端要显示「正在整理历史记录」而不是空白榜单。 */
+    migrating: listens.migrating === true,
+    migrateProgress: listens.migrating ? listens.progress : null,
     storedTracks: songs.length,
     storedArtists: new Set(songs.map((s) => s.artist || '未知歌手')).size,
     limits,
@@ -1467,43 +1487,20 @@ export async function panelInvoke(cfg, panel, method, args, ctx, worldIn) {
   }
 
   if (panel === 'rank') {
-    /* 4.0.5（用户口径）：整表打开后不再定时重拉，只有时间格子单独刷。
-       格子里那个秒数的唯一出处就是听歌流水（data/listening.jsonl）——
-       快照里的 durByClient 本身就是从它算的，拿别的表去补只会跟它打架（实测两套数字对不上 76%）。
-       所以这里按**增量**读：记住读到第几个字节，只解析新写的行，
-       同一个「源|歌名|歌手」只留最新一次，前端带 since 版本号来补齐。 */
+    /* 4.0.11（用户口径 2026-12-06）：时间格子的秒数改从聚合表读（durByClient），
+       不再读 listening.jsonl —— 表里每个源已经带好「歌曲时长 + at + 自己的 ID」。
+       版本号照旧：值变了才 +1，前端带 since 来做增量补齐。 */
     if (method === 'durDelta') {
-      const [{ clientKindOf }, { state }] = await Promise.all([import('./listening.js'), import('./store.js')]);
-      const fs = await import('node:fs');
-      const file = state('listening.jsonl');
-      let size = 0;
-      try { size = fs.statSync(file).size; } catch { size = 0; }
-      /* 首次（或文件被清空/换过）只记当前位置，不补历史 —— 历史快照里已经有了 */
-      if (durDeltaOff < 0 || durDeltaOff > size) durDeltaOff = size;
-      if (size > durDeltaOff) {
-        const len = size - durDeltaOff;
-        const fd = fs.openSync(file, 'r');
-        const buf = Buffer.alloc(len);
-        fs.readSync(fd, buf, 0, len, durDeltaOff);
-        fs.closeSync(fd);
-        const text = buf.toString('utf8');
-        const cut = text.lastIndexOf('\n');
-        if (cut >= 0) {
-          const use = text.slice(0, cut + 1);
-          durDeltaOff += Buffer.byteLength(use, 'utf8');
-          for (const line of use.split('\n')) {
-            if (!line.trim()) continue;
-            let o = null;
-            try { o = JSON.parse(line); } catch { continue; }
-            const dur = Math.round(Number(o.dur) || 0);
-            const kind = clientKindOf(o.client);
-            if (!(dur > 0) || !o.t || !kind) continue;
-            const key = `${kind}|${String(o.t).trim().toLowerCase()}|${String(o.a || '').trim().toLowerCase()}`;
-            const prev = durCells.get(key);
-            if (prev && prev.sec === dur) continue;
-            durCellsVer++;
-            durCells.set(key, { sec: dur, ver: durCellsVer });
-          }
+      const listens = await readListens();
+      for (const it of (listens.items || [])) {
+        for (const [kind, d] of Object.entries(it.durByClient || {})) {
+          const dur = Math.round(Number(d && d.sec) || 0);
+          if (!(dur > 0) || !kind) continue;
+          const key = `${kind}|${String(it.title || '').trim().toLowerCase()}|${String(it.artist || '').trim().toLowerCase()}`;
+          const prev = durCells.get(key);
+          if (prev && prev.sec === dur) continue;
+          durCellsVer++;
+          durCells.set(key, { sec: dur, ver: durCellsVer });
         }
       }
       const a0 = (args && args[0]) || {};
@@ -1530,6 +1527,10 @@ export async function panelInvoke(cfg, panel, method, args, ctx, worldIn) {
         limit: Number(a.limit) || 0,
       });
       return r;
+    }
+    if (method === 'artistTracks') {
+      /* 4.0.7：歌手详情走全量曲库，跟歌手卡上的「N 首」同口径 —— 不再受前端 300 行截断影响。 */
+      return rankSnapshot({ onlyArtist: String(a.name || ''), limit: Number(a.limit) || 500 }, c);
     }
     if (method === 'snapshot') {
       return rankSnapshot({

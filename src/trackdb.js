@@ -169,6 +169,10 @@ export function putTrack(meta = {}) {
     title: oldTitle || title,
     artist: str(old.artist) || str(meta.artist),
     album: str(old.album) || str(meta.album),
+    /* 2026-12-06（用户口径）：albumId 必须存进来 —— 酷狗取直链要 hash + albumId 两样，
+       以前这里没写这个字段（433 条一条都没有），于是每次播放都得再搜一次把 albumId 补回来。
+       存住之后，第二次起就是「hash + albumId 齐全 → 直接取链」，一次网络都不打。 */
+    ...(str(old.albumId) || str(meta.albumId) ? { albumId: str(old.albumId) || str(meta.albumId) } : {}),
     durationMs: Number(old.durationMs) || Number(meta.durationMs) || 0,
     // 2026-12-06：计数只由 bumpPlayCount 增，补元数据（查时长/专辑）不该算听了一遍。
     playCount: Number(old.playCount) || Number(meta.playCount) || 0,

@@ -19,7 +19,7 @@ import { neteaseUrl, neteaseResolve, neteaseMetaById, kugouUrl, kugouClientUrl, 
 import { qqSearch, qqVkey, qqTierOf } from './qqpanel.js';
 import { rememberAlt, rememberBad, altLabel } from './songalts.js';
 import { resolveIdentity } from './identity.js';
-import { fillTrackDuration, getTrack, purgeCrossSourceId, needsVerify } from './trackdb.js';
+import { fillTrackDuration, getTrack, listTracks, purgeCrossSourceId, needsVerify, putTrack } from './trackdb.js';
 import * as mpvio from './mpvio.js';
 import { markIdleAnswered } from './idle.js';
 import { clearQuiet } from './quiet.js';
@@ -323,8 +323,10 @@ export async function playOnce(cfg, s, by, backendId, opts = {}) {
          点歌那一刻账本记的是「请求的那条」，实际放出来的是不是同一首、歌名对不对，
          只有放起来之后才知道 —— 4.0.0 起改成轮询等到目标真起播再核对（见 playerctl.js）。 */
       /* 2026-12-06（用户口径）：只有「我们自己库」来的记录才需要事后核对 ——
-         页面实时数据（live）源头就是准的，不去打扰；AI 来的本来就没有固定 ID。 */
-      if (direct && origin === 'db') {
+         页面实时数据（live）源头就是准的，不去打扰；AI 来的本来就没有固定 ID。
+         2026-12-06 追加：AI 报名字命中本地曲库那次也算「库里来的」（origin 置成 db），
+         同样要核一次 —— 库里的 ID 可能串过号，放起来才知道对不对。 */
+      if (origin === 'db') {
         const vKeys = {
           id: pickedId,
           hash: hash || highHash || sqHash,
@@ -476,6 +478,20 @@ export async function playOnce(cfg, s, by, backendId, opts = {}) {
       const now = { title: meta.name || title, artist: meta.artist || artist, hash: meta.hash, albumId: meta.albumId, mixSongId: meta.mixSongId, source: 'kugou', ...listOpts };
       const r = enqueue ? await mpvio.enqueueUrl(meta.url, now) : await mpvio.playUrl(meta.url, now);
       if (!r.ok) return finish({ ok: false, error: r.error || 'MPV 没放起来', reason: r.reason || '', durationMs: dm, durationSource: 'kugou' });
+      /* 2026-12-06（用户口径）：这次补齐的 albumId 写回曲库 —— 下次同一条就是
+         「hash + albumId 齐」直接取链，不用再搜一次。只补元数据，不动歌名/计数。 */
+      try {
+        putTrack({
+          source: 'kugou',
+          id: str(meta.mixSongId) || mixSongId,
+          hash: str(meta.hash) || hash,
+          title: str(meta.name) || title,
+          artist: str(meta.artist) || artist,
+          album: str(meta.album),
+          albumId: str(meta.albumId),
+          durationMs: Number(meta.durationMs) || 0,
+        });
+      } catch { /* 写不进去不影响这次播放 */ }
       // 0.2.62：这一版真放上了 → 记下来，万一以后网易云那侧放不了，反手就能用这条。
       try {
         rememberAlt('netease', title, artist, {
@@ -657,6 +673,14 @@ export async function playOnce(cfg, s, by, backendId, opts = {}) {
       if (!r.ok) {
         return finish({ ok: false, error: r.error || 'MPV 没放起来', reason: r.reason || '', durationMs: durMs0, durationSource: 'qq' });
       }
+      /* 2026-12-06（用户口径）：三个源一样，播上了就把歌名/歌手/ID 写回曲库 ——
+         没记录的这一刻补齐，下次同一条直接按 id/songmid 起播，不用再搜。 */
+      try {
+        putTrack({
+          source: 'qq', id: mid, songmid: mid, mediaMid: mediaMid || mid,
+          title: nm, artist: ar, durationMs: durMs0,
+        });
+      } catch { /* 写不进去不影响这次播放 */ }
       return finish({
         ok: true,
         title: finalTitle,
@@ -797,6 +821,13 @@ export async function playOnce(cfg, s, by, backendId, opts = {}) {
       const r = enqueue ? await mpvio.enqueueUrl(meta.url, now) : await mpvio.playUrl(meta.url, now);
       if (!r.ok) return finish({ ok: false, error: r.error || 'MPV 没放起来', reason: r.reason || '', sid, durationMs: dm, durationSource: 'netease' });
       // 0.2.62：这条网易云 id 真能放 → 记下来；以后酷狗那侧放不了，直接用它换源。
+      /* 2026-12-06（用户口径）：三个源一样，播上了就把歌名/歌手/ID 写回曲库。 */
+      try {
+        putTrack({
+          source: 'netease', id: str(sid), hash: '',
+          title: finalTitle, artist: ar2 || artist, durationMs: dm,
+        });
+      } catch { /* 写不进去不影响这次播放 */ }
       try {
         rememberAlt('kugou', title, artist, { kind: 'netease', id: str(sid), title: finalTitle, artist: ar2 || artist });
         if (finalTitle !== title) rememberAlt('kugou', finalTitle, ar2 || artist, { kind: 'netease', id: str(sid) });
@@ -811,6 +842,61 @@ export async function playOnce(cfg, s, by, backendId, opts = {}) {
 }
 
 const SRC_CN = { kugou: '酷狗', netease: '网易云', qq: 'QQ 音乐' };
+
+/** 这一档播放后端用的是哪一家的 ID 口径；客户端档不参与（它们不走这条 MPV 链路）。 */
+const LOCAL_SRC = { 'mpv-kugou': 'kugou', 'mpv-netease': 'netease', 'mpv-qq': 'qq' };
+
+/** 歌名/歌手的宽松归一：只比「是不是同一首」，不管标点空格写法。 */
+const looseKey = (v) => str(v).toLowerCase().replace(/[\s\-_·,.，。、()（）[\]【】「」'"]/g, '');
+
+/**
+ * 2026-12-06（用户口径）：**本地曲库有就直接用它的 ID 放，不再去网上搜一遍**。
+ *
+ * 用户原话：「AI 那边传过来搜索的歌，我们先去本地搜索，本地有呢就直接放。」
+ *
+ * 三条硬规矩（不满足就返回 null，老老实实回退搜索）：
+ *  1. 只认**当前后端这一家**的记录 —— 网易云的数字 ID 和酷狗的 MixSongID 长得一样，
+ *     拿错了就是放错歌，宁可不命中；
+ *  2. 歌名和歌手必须**都**归一后相等（只比歌名会把翻唱、Live、同名的全混进来）；
+ *  3. **必须唯一命中** —— 同名同歌手在库里有两条（原版 / Live / 重录）时不猜，
+ *     交给搜索按版本打分（用户口径：点了这首放成别的版本，是明确的坑）。
+ * 记录被标过 invalid（ID 被清空）的自然查不到，也会走搜索。
+ */
+export function localHitFor(backendId, title, artist) {
+  const source = LOCAL_SRC[backendId];
+  const t = looseKey(title);
+  const a = looseKey(artist);
+  if (!source || !t || !a) return null;
+  let rows = [];
+  try {
+    rows = listTracks().filter((r) => (
+      r
+      && str(r.source) === source
+      && looseKey(r.title) === t
+      && looseKey(r.artist) === a
+      && (str(r.id) || str(r.hash) || str(r.songmid))
+      && !/^(invalid|id-mismatch)$/.test(str(r.verifyState))
+    ));
+  } catch {
+    return null;
+  }
+  return rows.length === 1 ? rows[0] : null;
+}
+
+/** 把曲库那条记录翻成本后端认识的入参（各源主键口径不同，见 playspec.SOURCES）。 */
+export function localArgs(rec, backendId) {
+  const source = LOCAL_SRC[backendId] || str(rec.source);
+  const id = str(rec.id);
+  const hash = str(rec.hash);
+  const songmid = str(rec.songmid);
+  if (source === 'kugou') {
+    return { id, hash, albumId: str(rec.albumId), mixSongId: id };
+  }
+  if (source === 'qq') {
+    return { id: songmid || id, songmid: songmid || id, mediaMid: str(rec.mediaMid) };
+  }
+  return { id, hash: '' };
+}
 
 /** 跨源候选：当前这档放不了时，去哪几家找（0.2.81 起并行搜，按这个顺序取第一个命中的）。 */
 const ALT_KINDS = {
@@ -836,6 +922,33 @@ export async function playOnBackend(cfg, s, by, backendId, opts = {}) {
   const nm0 = String((s && (s.title || s.name)) || '');
   const ar0 = String((s && s.artist) || '');
   const others = cross ? (ALT_KINDS[backendId] || []) : [];
+
+  /* 2026-12-06（用户口径）：AI 报名字先查本地曲库 —— 有唯一一条就直接按它的 ID 放。
+     只在「AI 报名字」这一路做（页面上点的本来就带 ID、direct 走别的分支）；
+     本地这条放不出来（版权没了 / 取链失败 / MPV 没接住）就退回按名字搜一次，不让脏记录卡住点歌。 */
+  const givenOrigin = str(s && s.origin).toLowerCase();
+  const aiAsk = !!(s && s.direct !== true) && (!givenOrigin || givenOrigin === 'ai');
+  const localRec = (opts.noLocal === true || !aiAsk || !nm0 || !ar0 || str(s && s.id) || str(s && s.songmid))
+    ? null
+    : localHitFor(backendId, nm0, ar0);
+  if (localRec) {
+    const args = localArgs(localRec, backendId);
+    logPlay({ ev: 'local', backend: backendId, title: nm0, artist: ar0, hitId: str(localRec.id) || str(localRec.songmid), src: str(localRec.source) });
+    let r1 = null;
+    try {
+      /* origin:'db' = 这条来自我们自己的曲库，放起来后要走一次事后核对。
+         注意**不要**加 direct:true：曲库只存了 hash + MixSongID，没存 albumId，
+         取链要靠 kugouLookup 把 albumId 补回来（按 MixSongID 命中，不会串版本）——
+         加了 direct 反而跳过这一步，掉到低档位音质。 */
+      r1 = await playOnBackend(cfg, { ...s, ...args, origin: 'db' }, by, backendId, { ...opts, noLocal: true });
+    } catch (e) {
+      r1 = { ok: false, message: String((e && e.message) || e) };
+    }
+    if (r1 && r1.ok !== false) return { ...r1, viaLocal: true, localId: str(localRec.id) || str(localRec.songmid) };
+    logPlay({ ev: 'local.miss', backend: backendId, title: nm0, hitId: str(localRec.id) || str(localRec.songmid), why: String((r1 && (r1.message || r1.error)) || '').slice(0, 120) });
+    const r2 = await playOnBackend(cfg, { ...s, origin: 'ai', direct: false }, by, backendId, { ...opts, noLocal: true });
+    return { ...r2, viaLocal: false, localId: '' };
+  }
 
   /* 0.2.81（用户口径）：跨源改成**并行**——另一家不是等这边失败了才去搜，而是同时开始。
      主源带 ID 时 200~300ms 就出结果，所以那边压 300ms 再动，成功就一次搜索都不多发。
@@ -955,3 +1068,4 @@ export async function resolveQueueUrl(cfg, item) {
   } catch { /* 取不到就当没有，窗口那边会跳过这首 */ }
   return '';
 }
+

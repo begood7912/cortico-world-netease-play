@@ -10,6 +10,8 @@
  */
 import { readFileSync, writeFileSync } from 'node:fs';
 import { cachePath, state, songKey } from './store.js';
+/* 4.0.18：流水作废后表是唯一记录 —— 同一条垃圾记录要一起从表里删。 */
+import { purgeRow } from './listenstats.js';
 
 const LISTEN_FILE = process.env.NCM_LISTENING_FILE || state('listening.jsonl');
 
@@ -75,6 +77,7 @@ export function purgeSong(title, artist = '') {
   const t = String(title || '').trim();
   if (!t) return { rows: 0, caches: 0 };
   let rows = 0;
+  /* 老流水（升级前/还没归档的那一份）：还在就照旧删。 */
   try {
     const before = readFileSync(LISTEN_FILE, 'utf8');
     const r = filterListeningLines(before, { title: t, artist });
@@ -83,6 +86,8 @@ export function purgeSong(title, artist = '') {
       rows = r.removed;
     }
   } catch { /* 文件不在 / 读不了：当成没这条 */ }
+  /* 4.0.18：表里那一行也删掉，否则面板与 AI 仍然看得到这条空壳。 */
+  try { rows += purgeRow(t, artist); } catch { /* 表没加载起来：下次还会再来一遍 */ }
 
   let caches = 0;
   caches += dropFlatCache(cachePath('songids.json'), t);

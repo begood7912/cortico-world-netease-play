@@ -1315,18 +1315,40 @@ export default {
             box.append(el('span', 'npr-anm', a.name || ''));
             box.append(el('span', 'npr-asub', `${a.tracks || 0} ${zh ? '首' : 'songs'} · ${a.listens || 0} ${zh ? '次' : 'x'}`));
             card.append(cv, box);
-            card.addEventListener('click', () => { curArtist = a.name; renderArtists(); });
+            card.addEventListener('click', () => {
+              curArtist = a.name;
+              /* 4.0.7（用户口径）：「点一下歌手，图片消失、出现文字，一会儿又出现图片」——
+                 以前这里整块 renderArtists()，卡片连同头像盒一起重建，本地图还没贴上去就先
+                 露出首字色块。现在只换选中态，卡片 DOM 一个都不动。 */
+              for (const c of alist.children) c.classList.toggle('on', c === card);
+              void renderArtistTracks();
+            });
             alist.append(card);
           }
           if (!arr.length) alist.append(el('div', 'npr-empty', zh ? '没有匹配的歌手' : 'No artist'));
           renderArtistTracks();
         };
 
-        const renderArtistTracks = () => {
-          const a = artists().find((x) => x.name === curArtist) || { listens: 0, tracks: 0, count: 0 };
-          adName.textContent = curArtist || '—';
+        /* 4.0.7（用户口径 2026-12-06）：「歌手统计基本上都是错的」——
+           以前这里拿前端那 300 行截断表过滤，卡片上「5 首」点开只剩 2 首。
+           现在走后端 artistTracks，从**全量曲库**取，跟卡片上的数字同一个口径。
+           点得快时旧请求可能后回来，用 seq 丢弃，别串台。 */
+        let artistSeq = 0;
+        const renderArtistTracks = async () => {
+          const name = curArtist;
+          const seq = ++artistSeq;
+          const a = artists().find((x) => x.name === name) || { listens: 0, tracks: 0, count: 0 };
+          adName.textContent = name || '—';
           adSub.textContent = `${a.tracks || 0} ${zh ? '首' : 'songs'} · ${zh ? '听' : 'listened'} ${a.listens || 0} · ${zh ? '点' : 'req'} ${a.count || 0}`;
-          const list = songs().filter((x) => curArtist && String(x.artist || '').includes(curArtist));
+          adList.replaceChildren();
+          if (!name) { adList.append(el('div', 'npr-empty', zh ? '这个歌手还没有可列的歌' : 'No tracks')); return; }
+          adList.append(el('div', 'npr-empty', zh ? '载入中…' : 'Loading…'));
+          let list = [];
+          try {
+            const r = await ctx.invoke('artistTracks', [{ name }]);
+            list = (r && r.tracks) || [];
+          } catch { list = []; }
+          if (seq !== artistSeq || name !== curArtist) return;
           adList.replaceChildren();
           if (!list.length) { adList.append(el('div', 'npr-empty', zh ? '这个歌手还没有可列的歌' : 'No tracks')); return; }
           list.forEach((x, i) => {
@@ -1948,8 +1970,11 @@ export default {
           } catch { return true; }
         };
         async function tick() {
+          /* 4.0.7（用户口径 2026-12-06）：「本地搜索里面，只要搜了，有的就列出来」——
+             以前只要 300 首 / 60 位歌手，库里有 400+ 首、400 位歌手时，排在后面的歌和歌手
+             搜不到、也点不到。现在整份都要，列表自己按 30 条滚动加载，一次多几十 KB 而已。 */
           try {
-            snap = await ctx.invoke('snapshot', [{ rankTracks: 300, rankArtists: 60 }]);
+            snap = await ctx.invoke('snapshot', [{ rankTracks: 2000, rankArtists: 2000 }]);
           } catch (e) {
             if (!snap) snap = { status: 'error', error: String(e) };
           }
@@ -2620,6 +2645,15 @@ export default {
 
           reattachArtistDetail();
 
+          if (s.migrating) {
+            /* 4.0.18：首次升级要把老流水重放成表，这期间别显示「0 首 / 0 次」，会被当成数据被清。 */
+            const p = s.migrateProgress || {};
+            note.classList.remove('bad');
+            note.textContent = zh
+              ? `正在整理历史听歌记录…${p.lines ? `已读 ${p.lines} 行` : ''}（升级只做一次，稍等）`
+              : `Migrating listening history…${p.lines ? ` ${p.lines} lines` : ''} (one-time)`;
+            return;
+          }
           if (s.status === 'unavailable') {
             note.classList.add('bad');
             note.textContent = zh

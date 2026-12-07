@@ -1,7 +1,7 @@
 /**
  * 包入口：宿主取 default 导出的 WorldDefinition（cortico world api 6）。
  */
-import { LEDGER_DECL, PLAY_DECL, PLAYER_CTL_DECL, QUIET_DECL, RECO_DECL, SEARCH_DECL, SOURCE_DECL } from './tools.js';
+import { LEDGER_DECL, PLAY_DECL, PLAYER_CTL_DECL, QUIET_DECL, RECO_DECL, SEARCH_DECL, SOURCE_DECL, TASTE_DECL } from './tools.js';
 import { OPTIONS_KIND, options } from './playlists.js';
 import { modelNames, cloudModelNames, cloudCacheState, refreshCloudLazy, cloudHintState, EMBED_KIND, CHAT_KIND, MODEL_SOURCE_KIND, CLOUD_MODEL_KIND, VRAM_MODE_KIND } from './ollama.js';
 import { NeteasePlayWorld } from './world.js';
@@ -123,6 +123,11 @@ export default {
       toDescribe(SEARCH_DECL, {
         zh: '搜歌：三源各取前三条并在他面板上弹选择框，他点哪条就放哪条；不点歌、不记次数。',
         en: 'Search: top three from each source, shown as a picker; he clicks one to play it.',
+      }),
+      /* 4.0.18：听歌事实包 —— 听过什么、多久、常听谁、某首听过没；只给计数，结论由模型自己下。 */
+      toDescribe(TASTE_DECL, {
+        zh: '查听歌历史：听过多少首/多久/多少次、最近 5 首、三套 Top10、常听歌手；给 keyword 可查某一首听过几次、上次何时。',
+        en: 'Listening facts: totals, recent five, three top-tens, top artists; keyword looks up one song.',
       }),
     ],
     // 0.17.58：补齐 events —— 宿主的 describe-export 会展开 `def.describe.events`，

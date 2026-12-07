@@ -20,7 +20,7 @@ import { hearCardOn, takeBodyOn, composeHear } from './cards.js';
 import { peekLike, generateLike, readPersonaNote, rotateLike } from './like.js';
 import { peekComment, generateComment, commentTotal, commentSentence } from './comment.js';
 import { playerNeeds } from './playerpanel.js';
-import { ctlState } from './playerctl.js';
+import { ctlState, onTrackSwitch } from './playerctl.js';
 import { currentTrack } from './track.js';
 import { peekReply, generateReply } from './her-reply.js';
 import { speak, sweepOld, stopSpeaking } from './speak.js';
@@ -812,6 +812,9 @@ export class NeteasePlayWorld {
     // 听歌次数采集器：常驻，每 10 秒读一次当前曲目，换曲时结算。
     // 0.16.66：把 CDP 端口带过去 —— 采集器要用它读播放进度，播报才好按「这一遍放到哪」触发（第 94/95 节）
     startSampler({ cdpPort: c.cdpPort, cfg: c });
+    /* 2026-12-06（用户口径）：MPV 切歌事件（start-file）→ 不看来源，直接回填
+       （本地有就本地回填、没有就去网络查并写 ID）。重复挂没事，onSwitch 内部去重。 */
+    try { onTrackSwitch(c); } catch { /* 挂不上不影响播放 */ }
     // 0.0.1.6.34：每 6 秒探一次网易云客户端在不在，结果进缓存 —— 面板要用同步读到的值，
     // 开口/播放/接力要用的那几次会 force 重新探。
     // 0.0.1.6.35：探到「刚起来」这一下（false → true）顺手在后台把数据刷新一遍。

@@ -70,15 +70,21 @@ ok('播完后自动接上了下一首', !!s3 && s3.playlistPos >= 0 && s3.timePo
 await mpvio.enqueueUrl(items[2].url, meta(items[2]));
 await mpvio.wheelCheckNow();
 const beforeIdx = (await mpvio.status()).playlistPos;
-const beforeTitle = (await mpvio.status()).title;
+/* 2026-12-06：判定「换没换歌」用**队列项**，不用 MPV 裸标签 —— 酷狗那批资源的内部 title
+   会和另一版重名（《消愁 (Live)》文件里写的也是「消愁」），拿 MPV 名比会假失败。
+   队列名才是这首歌的身份（插件显示也按它收口）。 */
+const beforeItem = mpvio.current(beforeIdx);
+const beforeTitle = String((beforeItem && beforeItem.title) || '');
 const r4 = await mpvio.removeAt(beforeIdx);
 ok('removeAt 成功', r4.ok === true, JSON.stringify(r4).slice(0, 100));
 await sleep(2000);
 const s4 = await mpvio.status();
 ok('删掉当前后立刻在放别的歌', !!s4 && s4.idle === false && s4.timePos < 12 && s4.playlistPos >= 0,
   `idle=${s4 && s4.idle} idx=${s4 && s4.playlistPos} t=${s4 && s4.timePos}`);
-ok('歌确实换了', !!s4 && String(s4.title || '') !== String(beforeTitle || ''),
-  `之前=${beforeTitle} 现在=${s4 && s4.title}`);
+const afterItem = s4 && s4.playlistPos >= 0 ? mpvio.current(s4.playlistPos) : null;
+const afterTitle = String((afterItem && afterItem.title) || '');
+ok('歌确实换了', !!afterItem && afterTitle !== beforeTitle,
+  `之前=${beforeTitle} 现在=${afterTitle}（MPV 标签=${s4 && s4.title}）`);
 
 console.log(`\n窗口链路自测：${pass} 通过，${fail} 失败`);
 try { mpvio.stopWheel(); } catch {}

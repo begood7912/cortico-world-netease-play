@@ -3,24 +3,24 @@
     "n": 100,
     "ok": 100,
     "fail": 0,
-    "totalMs": 9699,
+    "totalMs": 55487,
     "perBatchMs": {
-      "min": 8,
-      "median": 11,
-      "p90": 74,
-      "max": 3435,
-      "mean": 90
+      "min": 10,
+      "median": 17,
+      "p90": 441,
+      "max": 22913,
+      "mean": 544
     },
-    "first10MeanMs": 648,
-    "last10MeanMs": 13,
-    "uniqueSongs": 224,
+    "first10MeanMs": 4384,
+    "last10MeanMs": 14,
+    "uniqueSongs": 215,
     "totalSlots": 500,
-    "repeatRate": 55.2,
+    "repeatRate": 57,
     "topRepeated": [
+      7,
+      6,
       5,
       5,
-      5,
-      4,
       4,
       4,
       4,
@@ -28,7 +28,7 @@
       4,
       4
     ],
-    "avgAdjacentOverlap": 0,
+    "avgAdjacentOverlap": 0.03,
     "windows": [
       {
         "from": 1,
@@ -38,17 +38,17 @@
       {
         "from": 26,
         "to": 50,
-        "songs": 119
+        "songs": 121
       },
       {
         "from": 51,
         "to": 75,
-        "songs": 122
+        "songs": 119
       },
       {
         "from": 76,
         "to": 100,
-        "songs": 122
+        "songs": 124
       }
     ],
     "poolVsCands": {
@@ -64,691 +64,7 @@
     {
       "i": 1,
       "ok": true,
-      "ms": 3434.9,
-      "reason": "",
-      "error": "",
-      "pool": 500,
-      "cands": 100,
-      "items": [
-        {
-          "name": "人生路漫漫",
-          "artist": "刘轩瑞",
-          "score": 0.515
-        },
-        {
-          "name": "说好再见却再也不见 (催泪版)",
-          "artist": "迟嘉良",
-          "score": 0.497
-        },
-        {
-          "name": "爱情废柴",
-          "artist": "周杰伦",
-          "score": 0.442
-        },
-        {
-          "name": "讲不出再见",
-          "artist": "谭咏麟",
-          "score": 0.44
-        },
-        {
-          "name": "慌啥子嘛 (洒脱版)",
-          "artist": "石敢当",
-          "score": 0.439
-        }
-      ]
-    },
-    {
-      "i": 2,
-      "ok": true,
-      "ms": 19.2,
-      "reason": "",
-      "error": "",
-      "pool": 500,
-      "cands": 100,
-      "items": [
-        {
-          "name": "窗外的泪光 (窗外照着我的月亮)",
-          "artist": "浅浅微醺",
-          "score": 0.539
-        },
-        {
-          "name": "我在等你",
-          "artist": "沐乐团",
-          "score": 0.491
-        },
-        {
-          "name": "不能说的秘密",
-          "artist": "周杰伦",
-          "score": 0.435
-        },
-        {
-          "name": "我不配",
-          "artist": "周杰伦",
-          "score": 0.429
-        },
-        {
-          "name": "一直很安静",
-          "artist": "阿桑",
-          "score": 0.429
-        }
-      ]
-    },
-    {
-      "i": 3,
-      "ok": true,
-      "ms": 15.7,
-      "reason": "",
-      "error": "",
-      "pool": 500,
-      "cands": 100,
-      "items": [
-        {
-          "name": "没烦恼 (天大的事慢慢说)",
-          "artist": "听见菩提 / 一念禅音",
-          "score": 0.471
-        },
-        {
-          "name": "只对你有感觉",
-          "artist": "飞轮海 / 田馥甄",
-          "score": 0.467
-        },
-        {
-          "name": "带我走",
-          "artist": "杨丞琳",
-          "score": 0.427
-        },
-        {
-          "name": "野心家 (可是我啊听见风来自海上和天空)",
-          "artist": "莫小檀",
-          "score": 0.418
-        },
-        {
-          "name": "不死之身",
-          "artist": "林俊杰",
-          "score": 0.417
-        }
-      ]
-    },
-    {
-      "i": 4,
-      "ok": true,
-      "ms": 1653.6,
-      "reason": "",
-      "error": "",
-      "pool": 500,
-      "cands": 100,
-      "items": [
-        {
-          "name": "交给时间斑驳 (微醺氛围版)",
-          "artist": "温客落",
-          "score": 0.528
-        },
-        {
-          "name": "弯弯的月亮 (男女对唱版)",
-          "artist": "石头组合",
-          "score": 0.486
-        },
-        {
-          "name": "给我一首歌的时间",
-          "artist": "周杰伦",
-          "score": 0.483
-        },
-        {
-          "name": "年轮",
-          "artist": "张碧晨",
-          "score": 0.442
-        },
-        {
-          "name": "别再说我们只是过客",
-          "artist": "石红豆",
-          "score": 0.436
-        }
-      ]
-    },
-    {
-      "i": 5,
-      "ok": true,
-      "ms": 13.5,
-      "reason": "",
-      "error": "",
-      "pool": 500,
-      "cands": 100,
-      "items": [
-        {
-          "name": "窗外的泪光 (烟嗓版)",
-          "artist": "烟嗓安野",
-          "score": 0.48
-        },
-        {
-          "name": "关于孤独我想说的话",
-          "artist": "隔壁老樊_樊凯杰",
-          "score": 0.476
-        },
-        {
-          "name": "白羊",
-          "artist": "徐秉龙 / 沈以诚",
-          "score": 0.469
-        },
-        {
-          "name": "美人鱼",
-          "artist": "林俊杰",
-          "score": 0.419
-        },
-        {
-          "name": "红尘误此生",
-          "artist": "宋晓峰",
-          "score": 0.407
-        }
-      ]
-    },
-    {
-      "i": 6,
-      "ok": true,
-      "ms": 12.1,
-      "reason": "",
-      "error": "",
-      "pool": 500,
-      "cands": 100,
-      "items": [
-        {
-          "name": "花好月圆 (雷鬼版)",
-          "artist": "白兰的",
-          "score": 0.468
-        },
-        {
-          "name": "漠河舞厅",
-          "artist": "戴羽彤",
-          "score": 0.458
-        },
-        {
-          "name": "命里再无她 (戏腔版)",
-          "artist": "石敢当",
-          "score": 0.405
-        },
-        {
-          "name": "I Miss You",
-          "artist": "罗百吉 / 宝贝",
-          "score": 0.402
-        },
-        {
-          "name": "光辉岁月",
-          "artist": "BEYOND",
-          "score": 0.401
-        }
-      ]
-    },
-    {
-      "i": 7,
-      "ok": true,
-      "ms": 16.5,
-      "reason": "",
-      "error": "",
-      "pool": 500,
-      "cands": 100,
-      "items": [
-        {
-          "name": "出现又离开 (Live)",
-          "artist": "梁博",
-          "score": 0.463
-        },
-        {
-          "name": "慌啥子嘛 (烟嗓版)",
-          "artist": "烟嗓扬哥",
-          "score": 0.452
-        },
-        {
-          "name": "顺流逆流 (烟嗓女版)",
-          "artist": "金冬妍",
-          "score": 0.4
-        },
-        {
-          "name": "窗外的泪光 (大莉现场版)",
-          "artist": "大莉唱现场",
-          "score": 0.398
-        },
-        {
-          "name": "此生不换",
-          "artist": "青鸟飞鱼",
-          "score": 0.396
-        }
-      ]
-    },
-    {
-      "i": 8,
-      "ok": true,
-      "ms": 12.8,
-      "reason": "",
-      "error": "",
-      "pool": 500,
-      "cands": 100,
-      "items": [
-        {
-          "name": "旗帜上的中国",
-          "artist": "青士",
-          "score": 0.451
-        },
-        {
-          "name": "借戏成双 (一声娘子只敢在戏里唱)",
-          "artist": "许九生",
-          "score": 0.447
-        },
-        {
-          "name": "下一个天亮",
-          "artist": "郭静",
-          "score": 0.432
-        },
-        {
-          "name": "回到你身边 (让你知道)",
-          "artist": "h3R3刘清云",
-          "score": 0.396
-        },
-        {
-          "name": "我听人说思念像风一样",
-          "artist": "天灰灰",
-          "score": 0.395
-        }
-      ]
-    },
-    {
-      "i": 9,
-      "ok": true,
-      "ms": 1291.2,
-      "reason": "",
-      "error": "",
-      "pool": 500,
-      "cands": 100,
-      "items": [
-        {
-          "name": "青春",
-          "artist": "侃侃",
-          "score": 0.512
-        },
-        {
-          "name": "求命运高抬贵手 (烟嗓版)",
-          "artist": "陈磐",
-          "score": 0.505
-        },
-        {
-          "name": "退后",
-          "artist": "周杰伦",
-          "score": 0.466
-        },
-        {
-          "name": "珊瑚海",
-          "artist": "周杰伦 / Lara梁心颐",
-          "score": 0.434
-        },
-        {
-          "name": "不再奢望谁能懂我 (深情版)",
-          "artist": "林渡 / 雨霖枫",
-          "score": 0.427
-        }
-      ]
-    },
-    {
-      "i": 10,
-      "ok": true,
-      "ms": 10.6,
-      "reason": "",
-      "error": "",
-      "pool": 500,
-      "cands": 100,
-      "items": [
-        {
-          "name": "野心也曾大过天",
-          "artist": "沧桑老叔",
-          "score": 0.498
-        },
-        {
-          "name": "骗子 (R&B版)",
-          "artist": "微醺日落",
-          "score": 0.493
-        },
-        {
-          "name": "南山南 (他说你任何为人称道的美丽)",
-          "artist": "半途兄弟",
-          "score": 0.482
-        },
-        {
-          "name": "淋雨的一直是我",
-          "artist": "金发发",
-          "score": 0.426
-        },
-        {
-          "name": "天际",
-          "artist": "洋澜一",
-          "score": 0.422
-        }
-      ]
-    },
-    {
-      "i": 11,
-      "ok": true,
-      "ms": 11.4,
-      "reason": "",
-      "error": "",
-      "pool": 500,
-      "cands": 100,
-      "items": [
-        {
-          "name": "二十岁的某一天 (Live)",
-          "artist": "花粥",
-          "score": 0.481
-        },
-        {
-          "name": "南山南 (Live)",
-          "artist": "陈楚生 / 张碧晨",
-          "score": 0.47
-        },
-        {
-          "name": "蒲公英的约定",
-          "artist": "周杰伦",
-          "score": 0.438
-        },
-        {
-          "name": "你不懂我多累 (越深情越狼狈)",
-          "artist": "今夜微醺",
-          "score": 0.421
-        },
-        {
-          "name": "情不自控 (千嬅版live)",
-          "artist": "杨千千",
-          "score": 0.409
-        }
-      ]
-    },
-    {
-      "i": 12,
-      "ok": true,
-      "ms": 10.7,
-      "reason": "",
-      "error": "",
-      "pool": 500,
-      "cands": 100,
-      "items": [
-        {
-          "name": "执着",
-          "artist": "许巍",
-          "score": 0.47
-        },
-        {
-          "name": "南山的艳阳北海的风",
-          "artist": "全幺九",
-          "score": 0.467
-        },
-        {
-          "name": "空空如也",
-          "artist": "任然",
-          "score": 0.408
-        },
-        {
-          "name": "遇上你是我的缘 (啦啦啦啦)",
-          "artist": "小米儿Slap",
-          "score": 0.407
-        },
-        {
-          "name": "你走以后我才敢说爱你",
-          "artist": "山野葫芦妹",
-          "score": 0.404
-        }
-      ]
-    },
-    {
-      "i": 13,
-      "ok": true,
-      "ms": 13.2,
-      "reason": "",
-      "error": "",
-      "pool": 500,
-      "cands": 100,
-      "items": [
-        {
-          "name": "左转灯 (1000 Times +1)",
-          "artist": "派伟俊 / mac ova seas",
-          "score": 0.456
-        },
-        {
-          "name": "기억을 걷는 시간 (游走记忆的时间)",
-          "artist": "Nell",
-          "score": 0.456
-        },
-        {
-          "name": "冻结",
-          "artist": "林俊杰",
-          "score": 0.403
-        },
-        {
-          "name": "声音的隐喻",
-          "artist": "徐佳莹",
-          "score": 0.395
-        },
-        {
-          "name": "Lonely",
-          "artist": "Nana",
-          "score": 0.386
-        }
-      ]
-    },
-    {
-      "i": 14,
-      "ok": true,
-      "ms": 571.2,
-      "reason": "",
-      "error": "",
-      "pool": 500,
-      "cands": 100,
-      "items": [
-        {
-          "name": "踏马寻花向自由 (烟嗓版)",
-          "artist": "不知名烟嗓",
-          "score": 0.487
-        },
-        {
-          "name": "今夜你是否会想起我 (女版)",
-          "artist": "山野葫芦妹",
-          "score": 0.477
-        },
-        {
-          "name": "我乘着风飞过来",
-          "artist": "洪辰 / 宁桓宇",
-          "score": 0.464
-        },
-        {
-          "name": "不该 (with aMEI)",
-          "artist": "周杰伦 / 张惠妹",
-          "score": 0.443
-        },
-        {
-          "name": "如果累了就回故乡 (少年版)",
-          "artist": "酷酷里 / 面妹孔佳奇",
-          "score": 0.434
-        }
-      ]
-    },
-    {
-      "i": 15,
-      "ok": true,
-      "ms": 9.1,
-      "reason": "",
-      "error": "",
-      "pool": 500,
-      "cands": 100,
-      "items": [
-        {
-          "name": "枕着光的她",
-          "artist": "任素汐",
-          "score": 0.468
-        },
-        {
-          "name": "错过缘分也错过了你 (错过了缘分错过你)",
-          "artist": "宸枫",
-          "score": 0.462
-        },
-        {
-          "name": "光阴的故事",
-          "artist": "孙露",
-          "score": 0.458
-        },
-        {
-          "name": "我心咋能不慌呢 (烟嗓女版)",
-          "artist": "梦姐",
-          "score": 0.428
-        },
-        {
-          "name": "告白气球",
-          "artist": "周杰伦",
-          "score": 0.428
-        }
-      ]
-    },
-    {
-      "i": 16,
-      "ok": true,
-      "ms": 10.5,
-      "reason": "",
-      "error": "",
-      "pool": 500,
-      "cands": 100,
-      "items": [
-        {
-          "name": "不必恳求 (Live)",
-          "artist": "刘宇宁",
-          "score": 0.445
-        },
-        {
-          "name": "归去来兮",
-          "artist": "花粥",
-          "score": 0.444
-        },
-        {
-          "name": "七里香",
-          "artist": "周杰伦",
-          "score": 0.43
-        },
-        {
-          "name": "指纹",
-          "artist": "杜宣达",
-          "score": 0.418
-        },
-        {
-          "name": "人间共鸣",
-          "artist": "李健",
-          "score": 0.418
-        }
-      ]
-    },
-    {
-      "i": 17,
-      "ok": true,
-      "ms": 8.2,
-      "reason": "",
-      "error": "",
-      "pool": 500,
-      "cands": 100,
-      "items": [
-        {
-          "name": "栀子花开",
-          "artist": "何炅",
-          "score": 0.44
-        },
-        {
-          "name": "小黄花",
-          "artist": "陕西牛犇",
-          "score": 0.429
-        },
-        {
-          "name": "不是我不珍惜 (烟嗓女版)",
-          "artist": "梦姐",
-          "score": 0.407
-        },
-        {
-          "name": "有些",
-          "artist": "颜人中",
-          "score": 0.406
-        },
-        {
-          "name": "你是我不该再想的姑娘",
-          "artist": "烟嗓船长",
-          "score": 0.396
-        }
-      ]
-    },
-    {
-      "i": 18,
-      "ok": true,
-      "ms": 11.7,
-      "reason": "",
-      "error": "",
-      "pool": 500,
-      "cands": 100,
-      "items": [
-        {
-          "name": "孤独的自由",
-          "artist": "san源",
-          "score": 0.426
-        },
-        {
-          "name": "末班车 (Live)",
-          "artist": "苏见信 (信)",
-          "score": 0.426
-        },
-        {
-          "name": "Talking to the Moon",
-          "artist": "Bruno Mars",
-          "score": 0.392
-        },
-        {
-          "name": "如果有一天我不再等你",
-          "artist": "李宗斌",
-          "score": 0.384
-        },
-        {
-          "name": "茶花开了，该回家了",
-          "artist": "王睿卓 / 加木",
-          "score": 0.382
-        }
-      ]
-    },
-    {
-      "i": 19,
-      "ok": true,
-      "ms": 172.2,
-      "reason": "",
-      "error": "",
-      "pool": 500,
-      "cands": 100,
-      "items": [
-        {
-          "name": "忘记你不如忘记自己 (烟嗓版)",
-          "artist": "白兰的",
-          "score": 0.491
-        },
-        {
-          "name": "小宇",
-          "artist": "蓝心羽",
-          "score": 0.488
-        },
-        {
-          "name": "静待清光",
-          "artist": "许明明",
-          "score": 0.425
-        },
-        {
-          "name": "偏偏在错的时光爱你 (深情版)",
-          "artist": "暮雨浔踪",
-          "score": 0.418
-        },
-        {
-          "name": "如果累了就回故乡 (微醺版)",
-          "artist": "落日微醺",
-          "score": 0.417
-        }
-      ]
-    },
-    {
-      "i": 20,
-      "ok": true,
-      "ms": 10.1,
+      "ms": 22913.1,
       "reason": "",
       "error": "",
       "pool": 500,
@@ -757,142 +73,106 @@
         {
           "name": "辛辛苦苦守护这个家 (深情版)",
           "artist": "徐凤华",
-          "score": 0.479
+          "score": 0.478
         },
         {
-          "name": "王招君 (你看你拉住我的模样)",
-          "artist": "任素汐",
-          "score": 0.46
+          "name": "今夜你是否会想起我 (女版)",
+          "artist": "山野葫芦妹",
+          "score": 0.475
         },
         {
-          "name": "小城",
-          "artist": "任素汐",
-          "score": 0.458
-        },
-        {
-          "name": "我知道我不懂爱",
-          "artist": "六哲",
-          "score": 0.414
-        },
-        {
-          "name": "琵琶行",
-          "artist": "奇然 / 沈谧仁",
-          "score": 0.411
-        }
-      ]
-    },
-    {
-      "i": 21,
-      "ok": true,
-      "ms": 9.6,
-      "reason": "",
-      "error": "",
-      "pool": 500,
-      "cands": 100,
-      "items": [
-        {
-          "name": "月满西楼约",
-          "artist": "如梦",
-          "score": 0.456
-        },
-        {
-          "name": "乌兰巴托的夜 (烟嗓版)",
-          "artist": "烟嗓船长",
-          "score": 0.453
-        },
-        {
-          "name": "过火",
-          "artist": "张信哲",
-          "score": 0.403
-        },
-        {
-          "name": "夜街灯寄旧缘",
-          "artist": "蓝鲸",
-          "score": 0.402
-        },
-        {
-          "name": "茶花开了",
-          "artist": "王睿卓",
-          "score": 0.402
-        }
-      ]
-    },
-    {
-      "i": 22,
-      "ok": true,
-      "ms": 10.6,
-      "reason": "",
-      "error": "",
-      "pool": 500,
-      "cands": 100,
-      "items": [
-        {
-          "name": "人生路漫漫",
-          "artist": "刘轩瑞",
-          "score": 0.515
-        },
-        {
-          "name": "走马",
-          "artist": "摩登兄弟",
-          "score": 0.442
-        },
-        {
-          "name": "慢倍速",
-          "artist": "方了个木",
-          "score": 0.394
-        },
-        {
-          "name": "你像爱情的蜂窝煤 (对唱版)",
-          "artist": "马耀火 / 金禾安",
-          "score": 0.39
-        },
-        {
-          "name": "戒烟",
-          "artist": "李荣浩",
-          "score": 0.388
-        }
-      ]
-    },
-    {
-      "i": 23,
-      "ok": true,
-      "ms": 10.4,
-      "reason": "",
-      "error": "",
-      "pool": 500,
-      "cands": 100,
-      "items": [
-        {
-          "name": "恋火的飞蛾",
-          "artist": "范贵宾",
-          "score": 0.439
-        },
-        {
-          "name": "我不配",
+          "name": "蒲公英的约定",
           "artist": "周杰伦",
-          "score": 0.429
+          "score": 0.436
+        },
+        {
+          "name": "夜间巡航 (忧郁版)",
+          "artist": "缘似雨.",
+          "score": 0.435
         },
         {
           "name": "一直很安静",
           "artist": "阿桑",
-          "score": 0.429
-        },
-        {
-          "name": "松花",
-          "artist": "浮萍草 / 东北宣传队",
-          "score": 0.429
-        },
-        {
-          "name": "江湖情难了 (Remix)",
-          "artist": "神明灵",
-          "score": 0.384
+          "score": 0.426
         }
       ]
     },
     {
-      "i": 24,
+      "i": 2,
       "ok": true,
-      "ms": 179.5,
+      "ms": 32.8,
+      "reason": "",
+      "error": "",
+      "pool": 500,
+      "cands": 100,
+      "items": [
+        {
+          "name": "无奈的思绪",
+          "artist": "嘉慧",
+          "score": 0.473
+        },
+        {
+          "name": "执着",
+          "artist": "许巍",
+          "score": 0.469
+        },
+        {
+          "name": "淋雨的一直是我",
+          "artist": "金发发",
+          "score": 0.424
+        },
+        {
+          "name": "落花雨 (尘飞舞缓落旧纸扇)",
+          "artist": "姜姜",
+          "score": 0.423
+        },
+        {
+          "name": "Light the night (点亮夜晚)",
+          "artist": "小恐龙",
+          "score": 0.413
+        }
+      ]
+    },
+    {
+      "i": 3,
+      "ok": true,
+      "ms": 20.6,
+      "reason": "",
+      "error": "",
+      "pool": 500,
+      "cands": 100,
+      "items": [
+        {
+          "name": "南山南 (Live)",
+          "artist": "陈楚生 / 张碧晨",
+          "score": 0.468
+        },
+        {
+          "name": "白羊",
+          "artist": "徐秉龙 / 沈以诚",
+          "score": 0.468
+        },
+        {
+          "name": "红尘误此生",
+          "artist": "宋晓峰",
+          "score": 0.406
+        },
+        {
+          "name": "铁血丹心 (烟嗓版)",
+          "artist": "湫小沐",
+          "score": 0.406
+        },
+        {
+          "name": "命里再无她 (戏腔版)",
+          "artist": "石敢当",
+          "score": 0.405
+        }
+      ]
+    },
+    {
+      "i": 4,
+      "ok": true,
+      "ms": 9650.7,
       "reason": "",
       "error": "",
       "pool": 500,
@@ -901,178 +181,106 @@
         {
           "name": "多想在平庸的生活拥抱你",
           "artist": "隔壁老樊_樊凯杰",
-          "score": 0.517
+          "score": 0.516
         },
-        {
-          "name": "譬如我 (枕头下发霉的梦)",
-          "artist": "洛天依 / 姜洄",
-          "score": 0.507
-        },
-        {
-          "name": "等你下课 (with 杨瑞代)",
-          "artist": "周杰伦",
-          "score": 0.459
-        },
-        {
-          "name": "夜间巡航 (忧郁版)",
-          "artist": "缘似雨.",
-          "score": 0.436
-        },
-        {
-          "name": "不死之身",
-          "artist": "林俊杰",
-          "score": 0.417
-        }
-      ]
-    },
-    {
-      "i": 25,
-      "ok": true,
-      "ms": 10.8,
-      "reason": "",
-      "error": "",
-      "pool": 500,
-      "cands": 100,
-      "items": [
         {
           "name": "小熊 (依然依然)",
           "artist": "金志文",
           "score": 0.493
         },
         {
-          "name": "落了白",
-          "artist": "蒋雪儿Snow.J",
-          "score": 0.476
+          "name": "我乘着风飞过来",
+          "artist": "洪辰 / 宁桓宇",
+          "score": 0.463
         },
         {
-          "name": "无奈的思绪",
-          "artist": "嘉慧",
+          "name": "爱情废柴",
+          "artist": "周杰伦",
+          "score": 0.44
+        },
+        {
+          "name": "讲不出再见",
+          "artist": "谭咏麟",
+          "score": 0.437
+        }
+      ]
+    },
+    {
+      "i": 5,
+      "ok": true,
+      "ms": 20,
+      "reason": "",
+      "error": "",
+      "pool": 500,
+      "cands": 100,
+      "items": [
+        {
+          "name": "踏马寻花向自由 (烟嗓版)",
+          "artist": "不知名烟嗓",
+          "score": 0.488
+        },
+        {
+          "name": "二十岁的某一天 (Live)",
+          "artist": "花粥",
+          "score": 0.48
+        },
+        {
+          "name": "落了白",
+          "artist": "蒋雪儿Snow.J",
           "score": 0.473
+        },
+        {
+          "name": "偏偏在错的时光爱你 (深情版)",
+          "artist": "暮雨浔踪",
+          "score": 0.417
+        },
+        {
+          "name": "半点心",
+          "artist": "草蜢",
+          "score": 0.416
+        }
+      ]
+    },
+    {
+      "i": 6,
+      "ok": true,
+      "ms": 15.5,
+      "reason": "",
+      "error": "",
+      "pool": 500,
+      "cands": 100,
+      "items": [
+        {
+          "name": "枕着光的她",
+          "artist": "任素汐",
+          "score": 0.466
+        },
+        {
+          "name": "南山的艳阳北海的风",
+          "artist": "全幺九",
+          "score": 0.465
         },
         {
           "name": "不遗憾",
           "artist": "李荣浩",
-          "score": 0.414
+          "score": 0.412
         },
         {
-          "name": "最长的电影",
-          "artist": "周杰伦",
-          "score": 0.395
+          "name": "情不自控 (千嬅版live)",
+          "artist": "杨千千",
+          "score": 0.407
+        },
+        {
+          "name": "不是我不珍惜 (烟嗓女版)",
+          "artist": "梦姐",
+          "score": 0.404
         }
       ]
     },
     {
-      "i": 26,
+      "i": 7,
       "ok": true,
-      "ms": 11,
-      "reason": "",
-      "error": "",
-      "pool": 500,
-      "cands": 100,
-      "items": [
-        {
-          "name": "关于孤独我想说的话",
-          "artist": "隔壁老樊_樊凯杰",
-          "score": 0.476
-        },
-        {
-          "name": "牡丹亭 (白九版)",
-          "artist": "浮生生",
-          "score": 0.456
-        },
-        {
-          "name": "千千阕歌",
-          "artist": "陈慧娴",
-          "score": 0.394
-        },
-        {
-          "name": "爱如潮水",
-          "artist": "张信哲",
-          "score": 0.391
-        },
-        {
-          "name": "你走",
-          "artist": "松紧先生 李宗锦",
-          "score": 0.389
-        }
-      ]
-    },
-    {
-      "i": 27,
-      "ok": true,
-      "ms": 11.2,
-      "reason": "",
-      "error": "",
-      "pool": 500,
-      "cands": 100,
-      "items": [
-        {
-          "name": "漠河舞厅",
-          "artist": "戴羽彤",
-          "score": 0.458
-        },
-        {
-          "name": "望故乡",
-          "artist": "宋天存",
-          "score": 0.453
-        },
-        {
-          "name": "I Miss You",
-          "artist": "罗百吉 / 宝贝",
-          "score": 0.402
-        },
-        {
-          "name": "光辉岁月",
-          "artist": "BEYOND",
-          "score": 0.401
-        },
-        {
-          "name": "我爱你",
-          "artist": "王菲",
-          "score": 0.386
-        }
-      ]
-    },
-    {
-      "i": 28,
-      "ok": true,
-      "ms": 10.8,
-      "reason": "",
-      "error": "",
-      "pool": 500,
-      "cands": 100,
-      "items": [
-        {
-          "name": "慌啥子嘛 (烟嗓版)",
-          "artist": "烟嗓扬哥",
-          "score": 0.452
-        },
-        {
-          "name": "父亲的散文诗",
-          "artist": "徐俊雅",
-          "score": 0.448
-        },
-        {
-          "name": "沦陷",
-          "artist": "贾格JuggShots",
-          "score": 0.385
-        },
-        {
-          "name": "我们的歌",
-          "artist": "王力宏",
-          "score": 0.384
-        },
-        {
-          "name": "爱乐之城 (lalaland钢琴间奏)",
-          "artist": "Kam Ridr",
-          "score": 0.383
-        }
-      ]
-    },
-    {
-      "i": 29,
-      "ok": true,
-      "ms": 116.3,
+      "ms": 15.8,
       "reason": "",
       "error": "",
       "pool": 500,
@@ -1084,1111 +292,67 @@
           "score": 0.462
         },
         {
-          "name": "为证共此生",
-          "artist": "蓝鲸",
-          "score": 0.443
-        },
-        {
-          "name": "年轮",
-          "artist": "张碧晨",
-          "score": 0.442
-        },
-        {
-          "name": "不能说的秘密",
-          "artist": "周杰伦",
-          "score": 0.435
-        },
-        {
-          "name": "一夜寒风起 人间又一冬",
-          "artist": "草原兄弟",
-          "score": 0.428
-        }
-      ]
-    },
-    {
-      "i": 30,
-      "ok": true,
-      "ms": 9.1,
-      "reason": "",
-      "error": "",
-      "pool": 500,
-      "cands": 100,
-      "items": [
-        {
-          "name": "求命运高抬贵手 (烟嗓版)",
-          "artist": "陈磐",
-          "score": 0.505
-        },
-        {
-          "name": "不再奢望谁能懂我 (深情版)",
-          "artist": "林渡 / 雨霖枫",
-          "score": 0.427
-        },
-        {
-          "name": "朝阳花开",
-          "artist": "高进",
-          "score": 0.426
-        },
-        {
-          "name": "再唱梅花谣",
-          "artist": "李玉刚",
-          "score": 0.423
-        },
-        {
-          "name": "我走后",
-          "artist": "小咪",
-          "score": 0.417
-        }
-      ]
-    },
-    {
-      "i": 31,
-      "ok": true,
-      "ms": 10.3,
-      "reason": "",
-      "error": "",
-      "pool": 500,
-      "cands": 100,
-      "items": [
-        {
-          "name": "天际",
-          "artist": "洋澜一",
-          "score": 0.422
-        },
-        {
-          "name": "你是人间四月天",
-          "artist": "邵帅",
-          "score": 0.413
-        },
-        {
-          "name": "好想再爱你",
-          "artist": "潘广益",
-          "score": 0.412
-        },
-        {
-          "name": "黄昏 (纵然青丝如霜)(R&B版)",
-          "artist": "落日微醺",
-          "score": 0.409
-        },
-        {
-          "name": "七月上",
-          "artist": "Jam",
-          "score": 0.407
-        }
-      ]
-    },
-    {
-      "i": 32,
-      "ok": true,
-      "ms": 9.8,
-      "reason": "",
-      "error": "",
-      "pool": 500,
-      "cands": 100,
-      "items": [
-        {
-          "name": "南山南 (Live)",
-          "artist": "陈楚生 / 张碧晨",
-          "score": 0.47
-        },
-        {
-          "name": "蒲公英的约定",
-          "artist": "周杰伦",
-          "score": 0.438
-        },
-        {
-          "name": "遥远的你",
-          "artist": "221小伙伴",
-          "score": 0.397
-        },
-        {
-          "name": "一场游戏一场梦",
-          "artist": "王杰",
-          "score": 0.395
-        },
-        {
-          "name": "疑心病",
-          "artist": "任然",
-          "score": 0.392
-        }
-      ]
-    },
-    {
-      "i": 33,
-      "ok": true,
-      "ms": 10,
-      "reason": "",
-      "error": "",
-      "pool": 500,
-      "cands": 100,
-      "items": [
-        {
-          "name": "南山的艳阳北海的风",
-          "artist": "全幺九",
-          "score": 0.467
-        },
-        {
-          "name": "安和桥",
-          "artist": "宇西",
-          "score": 0.388
-        },
-        {
-          "name": "来不及爱你",
-          "artist": "h3R3刘清云",
-          "score": 0.387
-        },
-        {
-          "name": "故乡",
-          "artist": "许巍",
-          "score": 0.386
-        },
-        {
-          "name": "七天",
-          "artist": "张瑶",
-          "score": 0.385
-        }
-      ]
-    },
-    {
-      "i": 34,
-      "ok": true,
-      "ms": 78.6,
-      "reason": "",
-      "error": "",
-      "pool": 500,
-      "cands": 100,
-      "items": [
-        {
-          "name": "青春",
-          "artist": "侃侃",
-          "score": 0.512
-        },
-        {
-          "name": "弯弯的月亮 (男女对唱版)",
-          "artist": "石头组合",
-          "score": 0.486
-        },
-        {
-          "name": "枫",
-          "artist": "周杰伦",
-          "score": 0.454
-        },
-        {
-          "name": "淋雨的一直是我",
-          "artist": "金发发",
-          "score": 0.426
-        },
-        {
-          "name": "天下有情人 (合唱版)",
-          "artist": "澜雨临汀",
-          "score": 0.415
-        }
-      ]
-    },
-    {
-      "i": 35,
-      "ok": true,
-      "ms": 9.7,
-      "reason": "",
-      "error": "",
-      "pool": 500,
-      "cands": 100,
-      "items": [
-        {
-          "name": "窗外的泪光 (烟嗓版)",
-          "artist": "烟嗓安野",
-          "score": 0.48
-        },
-        {
-          "name": "花好月圆 (雷鬼版)",
-          "artist": "白兰的",
-          "score": 0.468
-        },
-        {
-          "name": "让思绪都随风吧",
-          "artist": "供销社乐队",
-          "score": 0.465
-        },
-        {
-          "name": "我乘着风飞过来",
-          "artist": "洪辰 / 宁桓宇",
-          "score": 0.464
-        },
-        {
-          "name": "红尘误此生",
-          "artist": "宋晓峰",
-          "score": 0.407
-        }
-      ]
-    },
-    {
-      "i": 36,
-      "ok": true,
-      "ms": 9.6,
-      "reason": "",
-      "error": "",
-      "pool": 500,
-      "cands": 100,
-      "items": [
-        {
-          "name": "盗将行 (Live)",
-          "artist": "花粥",
+          "name": "漠河舞厅",
+          "artist": "戴羽彤",
           "score": 0.459
         },
         {
-          "name": "不露声色",
-          "artist": "Jam",
-          "score": 0.458
+          "name": "I Miss You",
+          "artist": "罗百吉 / 宝贝",
+          "score": 0.401
         },
         {
-          "name": "不死鸟",
-          "artist": "霍尊",
-          "score": 0.392
+          "name": "光辉岁月",
+          "artist": "BEYOND",
+          "score": 0.4
         },
         {
-          "name": "同船共渡情意深 (氛围版)",
-          "artist": "大柿花生",
-          "score": 0.384
-        },
-        {
-          "name": "传奇",
-          "artist": "王菲",
-          "score": 0.383
-        }
-      ]
-    },
-    {
-      "i": 37,
-      "ok": true,
-      "ms": 9.4,
-      "reason": "",
-      "error": "",
-      "pool": 500,
-      "cands": 100,
-      "items": [
-        {
-          "name": "陪你一起走天涯",
-          "artist": "海来阿木",
-          "score": 0.455
-        },
-        {
-          "name": "你是我不该再想的姑娘",
-          "artist": "全幺九",
-          "score": 0.439
-        },
-        {
-          "name": "季候风",
-          "artist": "王菲",
-          "score": 0.383
-        },
-        {
-          "name": "山火谣 (你看着我别走开)",
-          "artist": "央金拉姆山野",
-          "score": 0.377
-        },
-        {
-          "name": "爱错",
-          "artist": "王力宏",
-          "score": 0.376
-        }
-      ]
-    },
-    {
-      "i": 38,
-      "ok": true,
-      "ms": 11.2,
-      "reason": "",
-      "error": "",
-      "pool": 500,
-      "cands": 100,
-      "items": [
-        {
-          "name": "姬和不如",
-          "artist": "隔壁老樊_樊凯杰",
-          "score": 0.431
-        },
-        {
-          "name": "慢倍速",
-          "artist": "半吨姐妹",
-          "score": 0.396
-        },
-        {
-          "name": "失控",
-          "artist": "井迪",
-          "score": 0.376
-        },
-        {
-          "name": "卡农to me (最重要的是自己开心)",
-          "artist": "雾安Misty / 撒安德萨",
-          "score": 0.375
-        },
-        {
-          "name": "半壶纱",
-          "artist": "刘珂矣",
-          "score": 0.373
-        }
-      ]
-    },
-    {
-      "i": 39,
-      "ok": true,
-      "ms": 43.1,
-      "reason": "",
-      "error": "",
-      "pool": 500,
-      "cands": 100,
-      "items": [
-        {
-          "name": "交给时间斑驳 (微醺氛围版)",
-          "artist": "温客落",
-          "score": 0.528
-        },
-        {
-          "name": "说好再见却再也不见 (催泪版)",
-          "artist": "迟嘉良",
-          "score": 0.497
-        },
-        {
-          "name": "讲不出再见",
-          "artist": "谭咏麟",
-          "score": 0.44
-        },
-        {
-          "name": "珊瑚海",
-          "artist": "周杰伦 / Lara梁心颐",
-          "score": 0.434
-        },
-        {
-          "name": "我心咋能不慌呢 (烟嗓女版)",
-          "artist": "梦姐",
-          "score": 0.428
-        }
-      ]
-    },
-    {
-      "i": 40,
-      "ok": true,
-      "ms": 10.3,
-      "reason": "",
-      "error": "",
-      "pool": 500,
-      "cands": 100,
-      "items": [
-        {
-          "name": "骗子 (R&B版)",
-          "artist": "微醺日落",
-          "score": 0.493
-        },
-        {
-          "name": "忘记你不如忘记自己 (烟嗓版)",
-          "artist": "白兰的",
-          "score": 0.491
-        },
-        {
-          "name": "南山南 (他说你任何为人称道的美丽)",
-          "artist": "半途兄弟",
-          "score": 0.482
-        },
-        {
-          "name": "静待清光",
-          "artist": "许明明",
-          "score": 0.425
-        },
-        {
-          "name": "你不懂我多累 (越深情越狼狈)",
-          "artist": "今夜微醺",
-          "score": 0.421
-        }
-      ]
-    },
-    {
-      "i": 41,
-      "ok": true,
-      "ms": 10.5,
-      "reason": "",
-      "error": "",
-      "pool": 500,
-      "cands": 100,
-      "items": [
-        {
-          "name": "辛辛苦苦守护这个家 (深情版)",
-          "artist": "徐凤华",
-          "score": 0.479
-        },
-        {
-          "name": "没烦恼 (天大的事慢慢说)",
-          "artist": "听见菩提 / 一念禅音",
-          "score": 0.471
-        },
-        {
-          "name": "人间共鸣",
-          "artist": "李健",
-          "score": 0.418
-        },
-        {
-          "name": "说好的幸福呢",
-          "artist": "周杰伦",
-          "score": 0.41
-        },
-        {
-          "name": "不是我不珍惜 (烟嗓女版)",
-          "artist": "梦姐",
-          "score": 0.407
-        }
-      ]
-    },
-    {
-      "i": 42,
-      "ok": true,
-      "ms": 9.5,
-      "reason": "",
-      "error": "",
-      "pool": 500,
-      "cands": 100,
-      "items": [
-        {
-          "name": "月满西楼约",
-          "artist": "如梦",
-          "score": 0.456
-        },
-        {
-          "name": "左转灯 (1000 Times +1)",
-          "artist": "派伟俊 / mac ova seas",
-          "score": 0.456
-        },
-        {
-          "name": "命里再无她 (戏腔版)",
-          "artist": "石敢当",
-          "score": 0.405
-        },
-        {
-          "name": "冻结",
-          "artist": "林俊杰",
-          "score": 0.403
-        },
-        {
-          "name": "夜街灯寄旧缘",
-          "artist": "蓝鲸",
-          "score": 0.402
-        }
-      ]
-    },
-    {
-      "i": 43,
-      "ok": true,
-      "ms": 9,
-      "reason": "",
-      "error": "",
-      "pool": 500,
-      "cands": 100,
-      "items": [
-        {
-          "name": "茉茉",
-          "artist": "Nzwin 黄跃成",
-          "score": 0.453
-        },
-        {
-          "name": "不必恳求 (Live)",
-          "artist": "刘宇宁",
-          "score": 0.445
-        },
-        {
-          "name": "茶花开了",
-          "artist": "王睿卓",
-          "score": 0.402
-        },
-        {
-          "name": "人间",
-          "artist": "王菲",
-          "score": 0.399
-        },
-        {
-          "name": "窗外的泪光 (大莉现场版)",
-          "artist": "大莉唱现场",
+          "name": "顺流逆流 (烟嗓女版)",
+          "artist": "金冬妍",
           "score": 0.398
         }
       ]
     },
     {
-      "i": 44,
+      "i": 8,
       "ok": true,
-      "ms": 117.2,
+      "ms": 18.6,
       "reason": "",
       "error": "",
       "pool": 500,
       "cands": 100,
       "items": [
         {
-          "name": "烂奇迹 (不小心惹了上帝)",
-          "artist": "杨羊烊",
-          "score": 0.485
+          "name": "小城",
+          "artist": "任素汐",
+          "score": 0.457
         },
         {
-          "name": "给我一首歌的时间",
-          "artist": "周杰伦",
-          "score": 0.483
+          "name": "기억을 걷는 시간 (游走记忆的时间)",
+          "artist": "Nell",
+          "score": 0.454
         },
         {
-          "name": "退后",
-          "artist": "周杰伦",
-          "score": 0.466
+          "name": "人间",
+          "artist": "王菲",
+          "score": 0.398
         },
         {
-          "name": "出现又离开 (Live)",
-          "artist": "梁博",
-          "score": 0.463
-        },
-        {
-          "name": "圣诞星 (feat. 杨瑞代)",
-          "artist": "周杰伦",
-          "score": 0.444
-        }
-      ]
-    },
-    {
-      "i": 45,
-      "ok": true,
-      "ms": 10.3,
-      "reason": "",
-      "error": "",
-      "pool": 500,
-      "cands": 100,
-      "items": [
-        {
-          "name": "譬如我 (枕头下发霉的梦)",
-          "artist": "洛天依 / 姜洄",
-          "score": 0.507
-        },
-        {
-          "name": "侥心 (你不爱我)",
-          "artist": "王唯旖",
-          "score": 0.462
-        },
-        {
-          "name": "一壶沸水 (Live)",
-          "artist": "薛之谦",
-          "score": 0.451
-        },
-        {
-          "name": "秋雨迟迟",
-          "artist": "风信子",
-          "score": 0.43
-        },
-        {
-          "name": "不死之身",
-          "artist": "林俊杰",
-          "score": 0.417
-        }
-      ]
-    },
-    {
-      "i": 46,
-      "ok": true,
-      "ms": 10.2,
-      "reason": "",
-      "error": "",
-      "pool": 500,
-      "cands": 100,
-      "items": [
-        {
-          "name": "梦伴",
-          "artist": "李悦君",
-          "score": 0.451
-        },
-        {
-          "name": "借戏成双 (一声娘子只敢在戏里唱)",
-          "artist": "许九生",
-          "score": 0.447
-        },
-        {
-          "name": "半点心",
-          "artist": "草蜢",
-          "score": 0.416
-        },
-        {
-          "name": "天外来物",
-          "artist": "薛之谦",
-          "score": 0.408
-        },
-        {
-          "name": "过火",
-          "artist": "张信哲",
-          "score": 0.403
-        }
-      ]
-    },
-    {
-      "i": 47,
-      "ok": true,
-      "ms": 10.3,
-      "reason": "",
-      "error": "",
-      "pool": 500,
-      "cands": 100,
-      "items": [
-        {
-          "name": "연애의 조건 (恋爱的条件)",
-          "artist": "BESTie",
-          "score": 0.441
-        },
-        {
-          "name": "time machine (feat. aren park)(Original Mix)",
-          "artist": "mj apanay / aren park",
-          "score": 0.438
+          "name": "窗外的泪光 (大莉现场版)",
+          "artist": "大莉唱现场",
+          "score": 0.397
         },
         {
           "name": "慢倍速",
           "artist": "方了个木",
           "score": 0.394
-        },
-        {
-          "name": "Hong Kong (feat. 王菲季候风)",
-          "artist": "The Weeknd",
-          "score": 0.394
-        },
-        {
-          "name": "千千阕歌",
-          "artist": "陈慧娴",
-          "score": 0.394
         }
       ]
     },
     {
-      "i": 48,
+      "i": 9,
       "ok": true,
-      "ms": 9.3,
-      "reason": "",
-      "error": "",
-      "pool": 500,
-      "cands": 100,
-      "items": [
-        {
-          "name": "漠河舞厅",
-          "artist": "戴羽彤",
-          "score": 0.458
-        },
-        {
-          "name": "望故乡",
-          "artist": "宋天存",
-          "score": 0.453
-        },
-        {
-          "name": "Talking to the Moon",
-          "artist": "Bruno Mars",
-          "score": 0.392
-        },
-        {
-          "name": "玫瑰花的葬礼",
-          "artist": "许嵩",
-          "score": 0.389
-        },
-        {
-          "name": "你走",
-          "artist": "松紧先生 李宗锦",
-          "score": 0.389
-        }
-      ]
-    },
-    {
-      "i": 49,
-      "ok": true,
-      "ms": 65.2,
-      "reason": "",
-      "error": "",
-      "pool": 500,
-      "cands": 100,
-      "items": [
-        {
-          "name": "多想在平庸的生活拥抱你",
-          "artist": "隔壁老樊_樊凯杰",
-          "score": 0.517
-        },
-        {
-          "name": "野心也曾大过天",
-          "artist": "沧桑老叔",
-          "score": 0.498
-        },
-        {
-          "name": "等你下课 (with 杨瑞代)",
-          "artist": "周杰伦",
-          "score": 0.459
-        },
-        {
-          "name": "不该 (with aMEI)",
-          "artist": "周杰伦 / 张惠妹",
-          "score": 0.443
-        },
-        {
-          "name": "爱情废柴",
-          "artist": "周杰伦",
-          "score": 0.442
-        }
-      ]
-    },
-    {
-      "i": 50,
-      "ok": true,
-      "ms": 11.7,
-      "reason": "",
-      "error": "",
-      "pool": 500,
-      "cands": 100,
-      "items": [
-        {
-          "name": "我在等你",
-          "artist": "沐乐团",
-          "score": 0.491
-        },
-        {
-          "name": "想把我唱给你听",
-          "artist": "老狼 / 王婧",
-          "score": 0.465
-        },
-        {
-          "name": "错过缘分也错过了你 (错过了缘分错过你)",
-          "artist": "宸枫",
-          "score": 0.462
-        },
-        {
-          "name": "夜间巡航 (忧郁版)",
-          "artist": "缘似雨.",
-          "score": 0.436
-        },
-        {
-          "name": "不能说的秘密",
-          "artist": "周杰伦",
-          "score": 0.435
-        }
-      ]
-    },
-    {
-      "i": 51,
-      "ok": true,
-      "ms": 11.4,
-      "reason": "",
-      "error": "",
-      "pool": 500,
-      "cands": 100,
-      "items": [
-        {
-          "name": "求命运高抬贵手 (烟嗓版)",
-          "artist": "陈磐",
-          "score": 0.505
-        },
-        {
-          "name": "光阴的故事",
-          "artist": "孙露",
-          "score": 0.458
-        },
-        {
-          "name": "下一个天亮",
-          "artist": "郭静",
-          "score": 0.432
-        },
-        {
-          "name": "告白气球",
-          "artist": "周杰伦",
-          "score": 0.428
-        },
-        {
-          "name": "一个人想着一个人",
-          "artist": "曾沛慈",
-          "score": 0.423
-        }
-      ]
-    },
-    {
-      "i": 52,
-      "ok": true,
-      "ms": 11.7,
-      "reason": "",
-      "error": "",
-      "pool": 500,
-      "cands": 100,
-      "items": [
-        {
-          "name": "旗帜上的中国",
-          "artist": "青士",
-          "score": 0.451
-        },
-        {
-          "name": "恋火的飞蛾",
-          "artist": "范贵宾",
-          "score": 0.439
-        },
-        {
-          "name": "如果累了就回故乡 (微醺版)",
-          "artist": "落日微醺",
-          "score": 0.417
-        },
-        {
-          "name": "好想再爱你",
-          "artist": "潘广益",
-          "score": 0.412
-        },
-        {
-          "name": "你走以后我才敢说爱你",
-          "artist": "山野葫芦妹",
-          "score": 0.404
-        }
-      ]
-    },
-    {
-      "i": 53,
-      "ok": true,
-      "ms": 10.2,
-      "reason": "",
-      "error": "",
-      "pool": 500,
-      "cands": 100,
-      "items": [
-        {
-          "name": "幸福的两口子",
-          "artist": "庞龙",
-          "score": 0.43
-        },
-        {
-          "name": "再唱梅花谣",
-          "artist": "李玉刚",
-          "score": 0.423
-        },
-        {
-          "name": "你是我不该再想的姑娘",
-          "artist": "烟嗓船长",
-          "score": 0.396
-        },
-        {
-          "name": "疑心病",
-          "artist": "任然",
-          "score": 0.392
-        },
-        {
-          "name": "爱你 (把我们衣服纽扣互扣)",
-          "artist": "徐俊雅",
-          "score": 0.39
-        }
-      ]
-    },
-    {
-      "i": 54,
-      "ok": true,
-      "ms": 72.8,
-      "reason": "",
-      "error": "",
-      "pool": 500,
-      "cands": 100,
-      "items": [
-        {
-          "name": "人生路漫漫",
-          "artist": "刘轩瑞",
-          "score": 0.515
-        },
-        {
-          "name": "小熊 (依然依然)",
-          "artist": "金志文",
-          "score": 0.493
-        },
-        {
-          "name": "一路向北",
-          "artist": "周杰伦",
-          "score": 0.447
-        },
-        {
-          "name": "年轮",
-          "artist": "张碧晨",
-          "score": 0.442
-        },
-        {
-          "name": "一直很安静",
-          "artist": "阿桑",
-          "score": 0.429
-        }
-      ]
-    },
-    {
-      "i": 55,
-      "ok": true,
-      "ms": 11,
-      "reason": "",
-      "error": "",
-      "pool": 500,
-      "cands": 100,
-      "items": [
-        {
-          "name": "小宇",
-          "artist": "蓝心羽",
-          "score": 0.488
-        },
-        {
-          "name": "今夜你是否会想起我 (女版)",
-          "artist": "山野葫芦妹",
-          "score": 0.477
-        },
-        {
-          "name": "关于孤独我想说的话",
-          "artist": "隔壁老樊_樊凯杰",
-          "score": 0.476
-        },
-        {
-          "name": "带我走",
-          "artist": "杨丞琳",
-          "score": 0.427
-        },
-        {
-          "name": "淋雨的一直是我",
-          "artist": "金发发",
-          "score": 0.426
-        }
-      ]
-    },
-    {
-      "i": 56,
-      "ok": true,
-      "ms": 8.2,
-      "reason": "",
-      "error": "",
-      "pool": 500,
-      "cands": 100,
-      "items": [
-        {
-          "name": "慌啥子嘛 (烟嗓版)",
-          "artist": "烟嗓扬哥",
-          "score": 0.452
-        },
-        {
-          "name": "指纹",
-          "artist": "杜宣达",
-          "score": 0.418
-        },
-        {
-          "name": "野心家 (可是我啊听见风来自海上和天空)",
-          "artist": "莫小檀",
-          "score": 0.418
-        },
-        {
-          "name": "谁的人生能够没有遗憾",
-          "artist": "艺凌",
-          "score": 0.411
-        },
-        {
-          "name": "Call your name (混音版)",
-          "artist": "7zA / Komi酱",
-          "score": 0.401
-        }
-      ]
-    },
-    {
-      "i": 57,
-      "ok": true,
-      "ms": 8.8,
-      "reason": "",
-      "error": "",
-      "pool": 500,
-      "cands": 100,
-      "items": [
-        {
-          "name": "遇上你是我的缘 (啦啦啦啦)",
-          "artist": "小米儿Slap",
-          "score": 0.407
-        },
-        {
-          "name": "泸沽湖",
-          "artist": "麻园诗人",
-          "score": 0.398
-        },
-        {
-          "name": "遥远的你",
-          "artist": "221小伙伴",
-          "score": 0.397
-        },
-        {
-          "name": "想你的风吹到了冬",
-          "artist": "烟嗓超哥",
-          "score": 0.395
-        },
-        {
-          "name": "像鱼",
-          "artist": "王贰浪",
-          "score": 0.388
-        }
-      ]
-    },
-    {
-      "i": 58,
-      "ok": true,
-      "ms": 9.2,
-      "reason": "",
-      "error": "",
-      "pool": 500,
-      "cands": 100,
-      "items": [
-        {
-          "name": "陪你一起走天涯",
-          "artist": "海来阿木",
-          "score": 0.455
-        },
-        {
-          "name": "Whatever Happens",
-          "artist": "Michael Jackson",
-          "score": 0.389
-        },
-        {
-          "name": "秋天不回来",
-          "artist": "王强",
-          "score": 0.386
-        },
-        {
-          "name": "你还是从前的你吗 (乡野对唱版)",
-          "artist": "石满仓 / 石红豆",
-          "score": 0.377
-        },
-        {
-          "name": "情根儿",
-          "artist": "沈春阳",
-          "score": 0.377
-        }
-      ]
-    },
-    {
-      "i": 59,
-      "ok": true,
-      "ms": 73.9,
-      "reason": "",
-      "error": "",
-      "pool": 500,
-      "cands": 100,
-      "items": [
-        {
-          "name": "落了白",
-          "artist": "蒋雪儿Snow.J",
-          "score": 0.476
-        },
-        {
-          "name": "执着",
-          "artist": "许巍",
-          "score": 0.47
-        },
-        {
-          "name": "落花雨 (尘飞舞缓落旧纸扇)",
-          "artist": "姜姜",
-          "score": 0.422
-        },
-        {
-          "name": "美人鱼",
-          "artist": "林俊杰",
-          "score": 0.419
-        },
-        {
-          "name": "黄昏 (纵然青丝如霜)(R&B版)",
-          "artist": "落日微醺",
-          "score": 0.409
-        }
-      ]
-    },
-    {
-      "i": 60,
-      "ok": true,
-      "ms": 10.5,
+      "ms": 11125.2,
       "reason": "",
       "error": "",
       "pool": 500,
@@ -2197,238 +361,94 @@
         {
           "name": "说好再见却再也不见 (催泪版)",
           "artist": "迟嘉良",
-          "score": 0.497
+          "score": 0.495
         },
         {
-          "name": "白羊",
-          "artist": "徐秉龙 / 沈以诚",
-          "score": 0.469
+          "name": "忘记你不如忘记自己 (烟嗓版)",
+          "artist": "白兰的",
+          "score": 0.489
         },
         {
-          "name": "枕着光的她",
-          "artist": "任素汐",
-          "score": 0.468
-        },
-        {
-          "name": "空空如也",
-          "artist": "任然",
-          "score": 0.408
-        },
-        {
-          "name": "最长的电影",
+          "name": "等你下课 (with 杨瑞代)",
           "artist": "周杰伦",
-          "score": 0.395
-        }
-      ]
-    },
-    {
-      "i": 61,
-      "ok": true,
-      "ms": 14.8,
-      "reason": "",
-      "error": "",
-      "pool": 500,
-      "cands": 100,
-      "items": [
-        {
-          "name": "不露声色",
-          "artist": "Jam",
-          "score": 0.458
+          "score": 0.457
         },
         {
-          "name": "万物灵 (Live)",
-          "artist": "周深",
-          "score": 0.434
-        },
-        {
-          "name": "明天，你好",
-          "artist": "牛奶咖啡",
-          "score": 0.394
-        },
-        {
-          "name": "不死鸟",
-          "artist": "霍尊",
-          "score": 0.392
-        },
-        {
-          "name": "爱如潮水",
-          "artist": "张信哲",
-          "score": 0.391
-        }
-      ]
-    },
-    {
-      "i": 62,
-      "ok": true,
-      "ms": 17.5,
-      "reason": "",
-      "error": "",
-      "pool": 500,
-      "cands": 100,
-      "items": [
-        {
-          "name": "在他乡",
-          "artist": "你家七哥ya",
-          "score": 0.432
-        },
-        {
-          "name": "朝阳花开",
-          "artist": "高进",
-          "score": 0.426
-        },
-        {
-          "name": "如果有一天我不再等你",
-          "artist": "李宗斌",
-          "score": 0.384
-        },
-        {
-          "name": "雨中雨 (Live)",
-          "artist": "黄子弘凡",
-          "score": 0.384
-        },
-        {
-          "name": "传奇",
-          "artist": "王菲",
-          "score": 0.383
-        }
-      ]
-    },
-    {
-      "i": 63,
-      "ok": true,
-      "ms": 13,
-      "reason": "",
-      "error": "",
-      "pool": 500,
-      "cands": 100,
-      "items": [
-        {
-          "name": "月满西楼约",
-          "artist": "如梦",
-          "score": 0.456
-        },
-        {
-          "name": "左转灯 (1000 Times +1)",
-          "artist": "派伟俊 / mac ova seas",
-          "score": 0.456
-        },
-        {
-          "name": "茶花开了，该回家了",
-          "artist": "王睿卓 / 加木",
-          "score": 0.382
-        },
-        {
-          "name": "我是真的爱上你",
-          "artist": "王杰",
-          "score": 0.381
-        },
-        {
-          "name": "当爱在靠近",
-          "artist": "刘若英",
-          "score": 0.38
-        }
-      ]
-    },
-    {
-      "i": 64,
-      "ok": true,
-      "ms": 36.1,
-      "reason": "",
-      "error": "",
-      "pool": 500,
-      "cands": 100,
-      "items": [
-        {
-          "name": "窗外的泪光 (窗外照着我的月亮)",
-          "artist": "浅浅微醺",
-          "score": 0.539
-        },
-        {
-          "name": "踏马寻花向自由 (烟嗓版)",
-          "artist": "不知名烟嗓",
-          "score": 0.487
-        },
-        {
-          "name": "讲不出再见",
-          "artist": "谭咏麟",
-          "score": 0.44
-        },
-        {
-          "name": "一夜寒风起 人间又一冬",
-          "artist": "草原兄弟",
-          "score": 0.428
-        },
-        {
-          "name": "我知道我不懂爱",
-          "artist": "六哲",
-          "score": 0.414
-        }
-      ]
-    },
-    {
-      "i": 65,
-      "ok": true,
-      "ms": 9.8,
-      "reason": "",
-      "error": "",
-      "pool": 500,
-      "cands": 100,
-      "items": [
-        {
-          "name": "烂奇迹 (不小心惹了上帝)",
-          "artist": "杨羊烊",
-          "score": 0.485
-        },
-        {
-          "name": "南山南 (他说你任何为人称道的美丽)",
-          "artist": "半途兄弟",
-          "score": 0.482
-        },
-        {
-          "name": "窗外的泪光 (烟嗓版)",
-          "artist": "烟嗓安野",
-          "score": 0.48
-        },
-        {
-          "name": "退后",
+          "name": "圣诞星 (feat. 杨瑞代)",
           "artist": "周杰伦",
+          "score": 0.441
+        },
+        {
+          "name": "七里香",
+          "artist": "周杰伦",
+          "score": 0.429
+        }
+      ]
+    },
+    {
+      "i": 10,
+      "ok": true,
+      "ms": 32,
+      "reason": "",
+      "error": "",
+      "pool": 500,
+      "cands": 100,
+      "items": [
+        {
+          "name": "弯弯的月亮 (男女对唱版)",
+          "artist": "石头组合",
+          "score": 0.483
+        },
+        {
+          "name": "关于孤独我想说的话",
+          "artist": "隔壁老樊_樊凯杰",
+          "score": 0.475
+        },
+        {
+          "name": "花好月圆 (雷鬼版)",
+          "artist": "白兰的",
           "score": 0.466
         },
         {
-          "name": "情不自控 (千嬅版live)",
-          "artist": "杨千千",
-          "score": 0.409
+          "name": "你不懂我多累 (越深情越狼狈)",
+          "artist": "今夜微醺",
+          "score": 0.419
+        },
+        {
+          "name": "不死之身",
+          "artist": "林俊杰",
+          "score": 0.416
         }
       ]
     },
     {
-      "i": 66,
+      "i": 11,
       "ok": true,
-      "ms": 11.8,
+      "ms": 15.4,
       "reason": "",
       "error": "",
       "pool": 500,
       "cands": 100,
       "items": [
         {
-          "name": "没烦恼 (天大的事慢慢说)",
-          "artist": "听见菩提 / 一念禅音",
-          "score": 0.471
+          "name": "侥心 (你不爱我)",
+          "artist": "王唯旖",
+          "score": 0.464
         },
         {
-          "name": "王招君 (你看你拉住我的模样)",
-          "artist": "任素汐",
-          "score": 0.46
+          "name": "月满西楼约",
+          "artist": "如梦",
+          "score": 0.455
         },
         {
-          "name": "有些",
-          "artist": "颜人中",
-          "score": 0.406
+          "name": "好想再爱你",
+          "artist": "潘广益",
+          "score": 0.41
         },
         {
-          "name": "茶花开了",
-          "artist": "王睿卓",
-          "score": 0.402
+          "name": "过火",
+          "artist": "张信哲",
+          "score": 0.401
         },
         {
           "name": "爱情讯息",
@@ -2438,369 +458,45 @@
       ]
     },
     {
-      "i": 67,
+      "i": 12,
       "ok": true,
-      "ms": 10.7,
+      "ms": 18,
       "reason": "",
       "error": "",
       "pool": 500,
       "cands": 100,
       "items": [
         {
-          "name": "牡丹亭 (白九版)",
-          "artist": "浮生生",
-          "score": 0.456
+          "name": "陪你一起走天涯",
+          "artist": "海来阿木",
+          "score": 0.454
         },
         {
-          "name": "为证共此生",
-          "artist": "蓝鲸",
-          "score": 0.443
-        },
-        {
-          "name": "半点心",
-          "artist": "草蜢",
-          "score": 0.416
-        },
-        {
-          "name": "人间",
-          "artist": "王菲",
-          "score": 0.399
-        },
-        {
-          "name": "此生不换",
-          "artist": "青鸟飞鱼",
-          "score": 0.396
-        }
-      ]
-    },
-    {
-      "i": 68,
-      "ok": true,
-      "ms": 10.4,
-      "reason": "",
-      "error": "",
-      "pool": 500,
-      "cands": 100,
-      "items": [
-        {
-          "name": "栀子花开",
-          "artist": "何炅",
-          "score": 0.44
-        },
-        {
-          "name": "time machine (feat. aren park)(Original Mix)",
-          "artist": "mj apanay / aren park",
-          "score": 0.438
+          "name": "茉茉",
+          "artist": "Nzwin 黄跃成",
+          "score": 0.453
         },
         {
           "name": "回到你身边 (让你知道)",
           "artist": "h3R3刘清云",
-          "score": 0.396
-        },
-        {
-          "name": "千千阕歌",
-          "artist": "陈慧娴",
           "score": 0.394
         },
         {
-          "name": "我爱你",
-          "artist": "王菲",
-          "score": 0.386
-        }
-      ]
-    },
-    {
-      "i": 69,
-      "ok": true,
-      "ms": 63.9,
-      "reason": "",
-      "error": "",
-      "pool": 500,
-      "cands": 100,
-      "items": [
-        {
-          "name": "譬如我 (枕头下发霉的梦)",
-          "artist": "洛天依 / 姜洄",
-          "score": 0.507
+          "name": "不死鸟",
+          "artist": "霍尊",
+          "score": 0.392
         },
         {
-          "name": "骗子 (R&B版)",
-          "artist": "微醺日落",
-          "score": 0.493
-        },
-        {
-          "name": "我乘着风飞过来",
-          "artist": "洪辰 / 宁桓宇",
-          "score": 0.464
-        },
-        {
-          "name": "慌啥子嘛 (洒脱版)",
-          "artist": "石敢当",
-          "score": 0.439
-        },
-        {
-          "name": "七里香",
-          "artist": "周杰伦",
-          "score": 0.43
-        }
-      ]
-    },
-    {
-      "i": 70,
-      "ok": true,
-      "ms": 10.7,
-      "reason": "",
-      "error": "",
-      "pool": 500,
-      "cands": 100,
-      "items": [
-        {
-          "name": "无奈的思绪",
-          "artist": "嘉慧",
-          "score": 0.473
-        },
-        {
-          "name": "南山的艳阳北海的风",
-          "artist": "全幺九",
-          "score": 0.467
-        },
-        {
-          "name": "出现又离开 (Live)",
-          "artist": "梁博",
-          "score": 0.463
-        },
-        {
-          "name": "不该 (with aMEI)",
-          "artist": "周杰伦 / 张惠妹",
-          "score": 0.443
-        },
-        {
-          "name": "不再奢望谁能懂我 (深情版)",
-          "artist": "林渡 / 雨霖枫",
-          "score": 0.427
-        }
-      ]
-    },
-    {
-      "i": 71,
-      "ok": true,
-      "ms": 9.9,
-      "reason": "",
-      "error": "",
-      "pool": 500,
-      "cands": 100,
-      "items": [
-        {
-          "name": "想把我唱给你听",
-          "artist": "老狼 / 王婧",
-          "score": 0.465
-        },
-        {
-          "name": "心冻在冬天",
-          "artist": "杜小白",
-          "score": 0.462
-        },
-        {
-          "name": "你不懂我多累 (越深情越狼狈)",
-          "artist": "今夜微醺",
-          "score": 0.421
-        },
-        {
-          "name": "不死之身",
-          "artist": "林俊杰",
-          "score": 0.417
-        },
-        {
-          "name": "红尘误此生",
-          "artist": "宋晓峰",
-          "score": 0.407
-        }
-      ]
-    },
-    {
-      "i": 72,
-      "ok": true,
-      "ms": 11.3,
-      "reason": "",
-      "error": "",
-      "pool": 500,
-      "cands": 100,
-      "items": [
-        {
-          "name": "酒千盅 憾无穷",
-          "artist": "瀚无穷",
-          "score": 0.461
-        },
-        {
-          "name": "盗将行 (Live)",
-          "artist": "花粥",
-          "score": 0.459
-        },
-        {
-          "name": "过火",
+          "name": "爱如潮水",
           "artist": "张信哲",
-          "score": 0.403
-        },
-        {
-          "name": "冻结",
-          "artist": "林俊杰",
-          "score": 0.403
-        },
-        {
-          "name": "夜街灯寄旧缘",
-          "artist": "蓝鲸",
-          "score": 0.402
-        }
-      ]
-    },
-    {
-      "i": 73,
-      "ok": true,
-      "ms": 10.3,
-      "reason": "",
-      "error": "",
-      "pool": 500,
-      "cands": 100,
-      "items": [
-        {
-          "name": "望故乡",
-          "artist": "宋天存",
-          "score": 0.453
-        },
-        {
-          "name": "走马",
-          "artist": "摩登兄弟",
-          "score": 0.442
-        },
-        {
-          "name": "窗外的泪光 (大莉现场版)",
-          "artist": "大莉唱现场",
-          "score": 0.398
-        },
-        {
-          "name": "你像爱情的蜂窝煤 (对唱版)",
-          "artist": "马耀火 / 金禾安",
           "score": 0.39
-        },
-        {
-          "name": "春娇与志明",
-          "artist": "街道办GDC / 欧阳耀莹",
-          "score": 0.381
         }
       ]
     },
     {
-      "i": 74,
+      "i": 13,
       "ok": true,
-      "ms": 14.1,
-      "reason": "",
-      "error": "",
-      "pool": 500,
-      "cands": 100,
-      "items": [
-        {
-          "name": "我在等你",
-          "artist": "沐乐团",
-          "score": 0.491
-        },
-        {
-          "name": "完美世界 (自由版)",
-          "artist": "水木年华",
-          "score": 0.459
-        },
-        {
-          "name": "圣诞星 (feat. 杨瑞代)",
-          "artist": "周杰伦",
-          "score": 0.444
-        },
-        {
-          "name": "不能说的秘密",
-          "artist": "周杰伦",
-          "score": 0.435
-        },
-        {
-          "name": "告白气球",
-          "artist": "周杰伦",
-          "score": 0.428
-        }
-      ]
-    },
-    {
-      "i": 75,
-      "ok": true,
-      "ms": 9.1,
-      "reason": "",
-      "error": "",
-      "pool": 500,
-      "cands": 100,
-      "items": [
-        {
-          "name": "기억을 걷는 시간 (游走记忆的时间)",
-          "artist": "Nell",
-          "score": 0.456
-        },
-        {
-          "name": "一路向北",
-          "artist": "周杰伦",
-          "score": 0.447
-        },
-        {
-          "name": "归来",
-          "artist": "满江",
-          "score": 0.437
-        },
-        {
-          "name": "姬和不如",
-          "artist": "隔壁老樊_樊凯杰",
-          "score": 0.431
-        },
-        {
-          "name": "一直很安静",
-          "artist": "阿桑",
-          "score": 0.429
-        }
-      ]
-    },
-    {
-      "i": 76,
-      "ok": true,
-      "ms": 10.5,
-      "reason": "",
-      "error": "",
-      "pool": 500,
-      "cands": 100,
-      "items": [
-        {
-          "name": "未给姐姐递出的信",
-          "artist": "赵雷",
-          "score": 0.424
-        },
-        {
-          "name": "余香",
-          "artist": "张小九",
-          "score": 0.415
-        },
-        {
-          "name": "说好的幸福呢",
-          "artist": "周杰伦",
-          "score": 0.41
-        },
-        {
-          "name": "命里再无她 (戏腔版)",
-          "artist": "石敢当",
-          "score": 0.405
-        },
-        {
-          "name": "你走以后我才敢说爱你",
-          "artist": "山野葫芦妹",
-          "score": 0.404
-        }
-      ]
-    },
-    {
-      "i": 77,
-      "ok": true,
-      "ms": 9.4,
+      "ms": 16.2,
       "reason": "",
       "error": "",
       "pool": 500,
@@ -2809,22 +505,22 @@
         {
           "name": "慌啥子嘛 (烟嗓版)",
           "artist": "烟嗓扬哥",
-          "score": 0.452
+          "score": 0.451
         },
         {
-          "name": "写给黄淮 (Live)",
-          "artist": "邵帅",
-          "score": 0.413
+          "name": "一壶沸水 (Live)",
+          "artist": "薛之谦",
+          "score": 0.449
         },
         {
-          "name": "你是我不该再想的姑娘",
-          "artist": "烟嗓船长",
-          "score": 0.396
+          "name": "玫瑰花的葬礼",
+          "artist": "许嵩",
+          "score": 0.388
         },
         {
-          "name": "回望风雨路",
-          "artist": "王超然",
-          "score": 0.393
+          "name": "你走",
+          "artist": "松紧先生 李宗锦",
+          "score": 0.388
         },
         {
           "name": "牵丝戏 (烟嗓女版)",
@@ -2834,189 +530,81 @@
       ]
     },
     {
-      "i": 78,
+      "i": 14,
       "ok": true,
-      "ms": 10.7,
+      "ms": 4119.6,
       "reason": "",
       "error": "",
       "pool": 500,
       "cands": 100,
       "items": [
-        {
-          "name": "你是人间四月天",
-          "artist": "邵帅",
-          "score": 0.413
-        },
-        {
-          "name": "独看天上月",
-          "artist": "小生归鹤",
-          "score": 0.407
-        },
-        {
-          "name": "想你的风吹到了冬",
-          "artist": "烟嗓超哥",
-          "score": 0.395
-        },
-        {
-          "name": "来不及爱你",
-          "artist": "h3R3刘清云",
-          "score": 0.387
-        },
-        {
-          "name": "慌啥子嘛 (烟嗓女版)",
-          "artist": "戎大姨",
-          "score": 0.379
-        }
-      ]
-    },
-    {
-      "i": 79,
-      "ok": true,
-      "ms": 34.5,
-      "reason": "",
-      "error": "",
-      "pool": 500,
-      "cands": 100,
-      "items": [
-        {
-          "name": "多想在平庸的生活拥抱你",
-          "artist": "隔壁老樊_樊凯杰",
-          "score": 0.517
-        },
-        {
-          "name": "青春",
-          "artist": "侃侃",
-          "score": 0.512
-        },
-        {
-          "name": "下一个天亮",
-          "artist": "郭静",
-          "score": 0.432
-        },
-        {
-          "name": "我不配",
-          "artist": "周杰伦",
-          "score": 0.429
-        },
-        {
-          "name": "一个人想着一个人",
-          "artist": "曾沛慈",
-          "score": 0.423
-        }
-      ]
-    },
-    {
-      "i": 80,
-      "ok": true,
-      "ms": 17.4,
-      "reason": "",
-      "error": "",
-      "pool": 500,
-      "cands": 100,
-      "items": [
-        {
-          "name": "求命运高抬贵手 (烟嗓版)",
-          "artist": "陈磐",
-          "score": 0.505
-        },
         {
           "name": "小宇",
           "artist": "蓝心羽",
           "score": 0.488
         },
         {
-          "name": "弯弯的月亮 (男女对唱版)",
-          "artist": "石头组合",
-          "score": 0.486
+          "name": "借过一下 (Live)",
+          "artist": "陈小春",
+          "score": 0.473
         },
         {
-          "name": "指纹",
-          "artist": "杜宣达",
-          "score": 0.418
+          "name": "我不配",
+          "artist": "周杰伦",
+          "score": 0.427
         },
         {
-          "name": "偏偏在错的时光爱你 (深情版)",
-          "artist": "暮雨浔踪",
-          "score": 0.418
+          "name": "不再奢望谁能懂我 (深情版)",
+          "artist": "林渡 / 雨霖枫",
+          "score": 0.426
+        },
+        {
+          "name": "告白气球",
+          "artist": "周杰伦",
+          "score": 0.426
         }
       ]
     },
     {
-      "i": 81,
+      "i": 15,
       "ok": true,
-      "ms": 7.8,
+      "ms": 18.4,
       "reason": "",
       "error": "",
       "pool": 500,
       "cands": 100,
       "items": [
         {
-          "name": "关于孤独我想说的话",
-          "artist": "隔壁老樊_樊凯杰",
-          "score": 0.476
+          "name": "王招君 (你看你拉住我的模样)",
+          "artist": "任素汐",
+          "score": 0.459
         },
         {
-          "name": "落了白",
-          "artist": "蒋雪儿Snow.J",
-          "score": 0.476
+          "name": "光阴的故事",
+          "artist": "孙露",
+          "score": 0.458
+        },
+        {
+          "name": "痴情的唇吻上无情的人 (烟嗓哥哥)",
+          "artist": "烟嗓兄妹",
+          "score": 0.453
+        },
+        {
+          "name": "人间共鸣",
+          "artist": "李健",
+          "score": 0.419
         },
         {
           "name": "我走后",
           "artist": "小咪",
-          "score": 0.417
-        },
-        {
-          "name": "好想再爱你",
-          "artist": "潘广益",
-          "score": 0.412
-        },
-        {
-          "name": "黄昏 (纵然青丝如霜)(R&B版)",
-          "artist": "落日微醺",
-          "score": 0.409
+          "score": 0.415
         }
       ]
     },
     {
-      "i": 82,
+      "i": 16,
       "ok": true,
-      "ms": 8.8,
-      "reason": "",
-      "error": "",
-      "pool": 500,
-      "cands": 100,
-      "items": [
-        {
-          "name": "花好月圆 (雷鬼版)",
-          "artist": "白兰的",
-          "score": 0.468
-        },
-        {
-          "name": "茉茉",
-          "artist": "Nzwin 黄跃成",
-          "score": 0.453
-        },
-        {
-          "name": "最长的电影",
-          "artist": "周杰伦",
-          "score": 0.395
-        },
-        {
-          "name": "慢倍速",
-          "artist": "方了个木",
-          "score": 0.394
-        },
-        {
-          "name": "不死鸟",
-          "artist": "霍尊",
-          "score": 0.392
-        }
-      ]
-    },
-    {
-      "i": 83,
-      "ok": true,
-      "ms": 8.1,
+      "ms": 19.9,
       "reason": "",
       "error": "",
       "pool": 500,
@@ -3025,178 +613,250 @@
         {
           "name": "父亲的散文诗",
           "artist": "徐俊雅",
-          "score": 0.448
+          "score": 0.449
         },
         {
-          "name": "朝阳花开",
-          "artist": "高进",
-          "score": 0.426
+          "name": "借戏成双 (一声娘子只敢在戏里唱)",
+          "artist": "许九生",
+          "score": 0.445
         },
         {
-          "name": "爱如潮水",
-          "artist": "张信哲",
-          "score": 0.391
+          "name": "下一个天亮",
+          "artist": "郭静",
+          "score": 0.432
+        },
+        {
+          "name": "黄昏 (纵然青丝如霜)(R&B版)",
+          "artist": "落日微醺",
+          "score": 0.407
         },
         {
           "name": "像鱼",
           "artist": "王贰浪",
           "score": 0.388
+        }
+      ]
+    },
+    {
+      "i": 17,
+      "ok": true,
+      "ms": 15.3,
+      "reason": "",
+      "error": "",
+      "pool": 500,
+      "cands": 100,
+      "items": [
+        {
+          "name": "栀子花开",
+          "artist": "何炅",
+          "score": 0.438
         },
         {
-          "name": "秋天不回来",
-          "artist": "王强",
+          "name": "Take me hand",
+          "artist": "Cécile Corbel",
+          "score": 0.421
+        },
+        {
+          "name": "Lonely",
+          "artist": "Nana",
           "score": 0.386
+        },
+        {
+          "name": "七天",
+          "artist": "张瑶",
+          "score": 0.385
+        },
+        {
+          "name": "沦陷",
+          "artist": "贾格JuggShots",
+          "score": 0.385
         }
       ]
     },
     {
-      "i": 84,
+      "i": 18,
       "ok": true,
-      "ms": 62.9,
+      "ms": 21.4,
       "reason": "",
       "error": "",
       "pool": 500,
       "cands": 100,
       "items": [
         {
-          "name": "忘记你不如忘记自己 (烟嗓版)",
-          "artist": "白兰的",
-          "score": 0.491
+          "name": "Call your name (混音版)",
+          "artist": "7zA / Komi酱",
+          "score": 0.398
         },
         {
-          "name": "辛辛苦苦守护这个家 (深情版)",
-          "artist": "徐凤华",
-          "score": 0.479
+          "name": "Whatever Happens",
+          "artist": "Michael Jackson",
+          "score": 0.386
         },
         {
-          "name": "爱情废柴",
-          "artist": "周杰伦",
-          "score": 0.442
+          "name": "同船共渡情意深 (氛围版)",
+          "artist": "大柿花生",
+          "score": 0.383
         },
         {
-          "name": "年轮",
-          "artist": "张碧晨",
-          "score": 0.442
+          "name": "春娇与志明",
+          "artist": "街道办GDC / 欧阳耀莹",
+          "score": 0.382
         },
         {
-          "name": "珊瑚海",
-          "artist": "周杰伦 / Lara梁心颐",
+          "name": "季候风",
+          "artist": "王菲",
+          "score": 0.382
+        }
+      ]
+    },
+    {
+      "i": 19,
+      "ok": true,
+      "ms": 966.6,
+      "reason": "",
+      "error": "",
+      "pool": 500,
+      "cands": 100,
+      "items": [
+        {
+          "name": "想把我唱给你听",
+          "artist": "老狼 / 王婧",
+          "score": 0.464
+        },
+        {
+          "name": "让思绪都随风吧",
+          "artist": "供销社乐队",
+          "score": 0.464
+        },
+        {
+          "name": "别再说我们只是过客",
+          "artist": "石红豆",
           "score": 0.434
+        },
+        {
+          "name": "如果累了就回故乡 (少年版)",
+          "artist": "酷酷里 / 面妹孔佳奇",
+          "score": 0.433
+        },
+        {
+          "name": "我心咋能不慌呢 (烟嗓女版)",
+          "artist": "梦姐",
+          "score": 0.426
         }
       ]
     },
     {
-      "i": 85,
+      "i": 20,
       "ok": true,
-      "ms": 11.2,
+      "ms": 22.7,
       "reason": "",
       "error": "",
       "pool": 500,
       "cands": 100,
       "items": [
         {
-          "name": "窗外的泪光 (窗外照着我的月亮)",
-          "artist": "浅浅微醺",
-          "score": 0.539
-        },
-        {
-          "name": "今夜你是否会想起我 (女版)",
-          "artist": "山野葫芦妹",
-          "score": 0.477
-        },
-        {
-          "name": "侥心 (你不爱我)",
-          "artist": "王唯旖",
+          "name": "出现又离开 (Live)",
+          "artist": "梁博",
           "score": 0.462
         },
         {
-          "name": "秋雨迟迟",
-          "artist": "风信子",
-          "score": 0.43
+          "name": "错过缘分也错过了你 (错过了缘分错过你)",
+          "artist": "宸枫",
+          "score": 0.462
         },
         {
-          "name": "落花雨 (尘飞舞缓落旧纸扇)",
-          "artist": "姜姜",
-          "score": 0.422
+          "name": "酒千盅 憾无穷",
+          "artist": "瀚无穷",
+          "score": 0.46
+        },
+        {
+          "name": "带我走",
+          "artist": "杨丞琳",
+          "score": 0.425
+        },
+        {
+          "name": "美人鱼",
+          "artist": "林俊杰",
+          "score": 0.417
         }
       ]
     },
     {
-      "i": 86,
+      "i": 21,
       "ok": true,
-      "ms": 13.2,
+      "ms": 21.2,
       "reason": "",
       "error": "",
       "pool": 500,
       "cands": 100,
       "items": [
         {
-          "name": "月满西楼约",
-          "artist": "如梦",
-          "score": 0.456
+          "name": "归去来兮",
+          "artist": "花粥",
+          "score": 0.443
         },
         {
-          "name": "左转灯 (1000 Times +1)",
-          "artist": "派伟俊 / mac ova seas",
-          "score": 0.456
+          "name": "逆勇者",
+          "artist": "刘二狗",
+          "score": 0.441
         },
         {
-          "name": "谁的人生能够没有遗憾",
-          "artist": "艺凌",
+          "name": "琵琶行",
+          "artist": "奇然 / 沈谧仁",
           "score": 0.411
         },
         {
-          "name": "情不自控 (千嬅版live)",
-          "artist": "杨千千",
-          "score": 0.409
+          "name": "说好的幸福呢",
+          "artist": "周杰伦",
+          "score": 0.408
         },
         {
-          "name": "空空如也",
-          "artist": "任然",
-          "score": 0.408
+          "name": "有些",
+          "artist": "颜人中",
+          "score": 0.405
         }
       ]
     },
     {
-      "i": 87,
+      "i": 22,
       "ok": true,
-      "ms": 18.1,
+      "ms": 21.5,
       "reason": "",
       "error": "",
       "pool": 500,
       "cands": 100,
       "items": [
         {
-          "name": "陪你一起走天涯",
-          "artist": "海来阿木",
-          "score": 0.455
+          "name": "你是我不该再想的姑娘",
+          "artist": "全幺九",
+          "score": 0.437
         },
         {
-          "name": "在他乡",
-          "artist": "你家七哥ya",
-          "score": 0.432
+          "name": "蒲公英的约定",
+          "artist": "周杰伦",
+          "score": 0.436
         },
         {
-          "name": "铁血丹心 (烟嗓版)",
-          "artist": "湫小沐",
-          "score": 0.405
+          "name": "万物灵 (Live)",
+          "artist": "周深",
+          "score": 0.433
         },
         {
-          "name": "茶花开了",
-          "artist": "王睿卓",
-          "score": 0.402
+          "name": "一直很安静",
+          "artist": "阿桑",
+          "score": 0.426
         },
         {
-          "name": "光辉岁月",
-          "artist": "BEYOND",
-          "score": 0.401
+          "name": "此生不换",
+          "artist": "青鸟飞鱼",
+          "score": 0.396
         }
       ]
     },
     {
-      "i": 88,
+      "i": 23,
       "ok": true,
-      "ms": 10.4,
+      "ms": 15.6,
       "reason": "",
       "error": "",
       "pool": 500,
@@ -3205,21 +865,381 @@
         {
           "name": "幸福的两口子",
           "artist": "庞龙",
-          "score": 0.43
+          "score": 0.429
+        },
+        {
+          "name": "松花",
+          "artist": "浮萍草 / 东北宣传队",
+          "score": 0.428
+        },
+        {
+          "name": "淋雨的一直是我",
+          "artist": "金发发",
+          "score": 0.424
+        },
+        {
+          "name": "一场游戏一场梦",
+          "artist": "王杰",
+          "score": 0.395
+        },
+        {
+          "name": "千千阕歌",
+          "artist": "陈慧娴",
+          "score": 0.394
+        }
+      ]
+    },
+    {
+      "i": 24,
+      "ok": true,
+      "ms": 549.8,
+      "reason": "",
+      "error": "",
+      "pool": 500,
+      "cands": 100,
+      "items": [
+        {
+          "name": "窗外的泪光 (窗外照着我的月亮)",
+          "artist": "浅浅微醺",
+          "score": 0.537
+        },
+        {
+          "name": "野心也曾大过天",
+          "artist": "沧桑老叔",
+          "score": 0.498
+        },
+        {
+          "name": "一路向北",
+          "artist": "周杰伦",
+          "score": 0.445
+        },
+        {
+          "name": "慌啥子嘛 (洒脱版)",
+          "artist": "石敢当",
+          "score": 0.438
+        },
+        {
+          "name": "一夜寒风起 人间又一冬",
+          "artist": "草原兄弟",
+          "score": 0.428
+        }
+      ]
+    },
+    {
+      "i": 25,
+      "ok": true,
+      "ms": 14.7,
+      "reason": "",
+      "error": "",
+      "pool": 500,
+      "cands": 100,
+      "items": [
+        {
+          "name": "今夜你是否会想起我 (女版)",
+          "artist": "山野葫芦妹",
+          "score": 0.475
+        },
+        {
+          "name": "乌兰巴托的夜 (烟嗓版)",
+          "artist": "烟嗓船长",
+          "score": 0.453
+        },
+        {
+          "name": "不必恳求 (Live)",
+          "artist": "刘宇宁",
+          "score": 0.443
+        },
+        {
+          "name": "指纹",
+          "artist": "杜宣达",
+          "score": 0.419
+        },
+        {
+          "name": "如果累了就回故乡 (微醺版)",
+          "artist": "落日微醺",
+          "score": 0.416
+        }
+      ]
+    },
+    {
+      "i": 26,
+      "ok": true,
+      "ms": 17.1,
+      "reason": "",
+      "error": "",
+      "pool": 500,
+      "cands": 100,
+      "items": [
+        {
+          "name": "time machine (feat. aren park)(Original Mix)",
+          "artist": "mj apanay / aren park",
+          "score": 0.437
+        },
+        {
+          "name": "偏偏在错的时光爱你 (深情版)",
+          "artist": "暮雨浔踪",
+          "score": 0.417
+        },
+        {
+          "name": "余香",
+          "artist": "张小九",
+          "score": 0.416
+        },
+        {
+          "name": "命里再无她 (戏腔版)",
+          "artist": "石敢当",
+          "score": 0.405
+        },
+        {
+          "name": "Moonride",
+          "artist": "Hearts2Hearts",
+          "score": 0.394
+        }
+      ]
+    },
+    {
+      "i": 27,
+      "ok": true,
+      "ms": 13.5,
+      "reason": "",
+      "error": "",
+      "pool": 500,
+      "cands": 100,
+      "items": [
+        {
+          "name": "枕着光的她",
+          "artist": "任素汐",
+          "score": 0.466
+        },
+        {
+          "name": "写给黄淮 (Live)",
+          "artist": "邵帅",
+          "score": 0.413
+        },
+        {
+          "name": "想你的风吹到了冬",
+          "artist": "烟嗓超哥",
+          "score": 0.393
+        },
+        {
+          "name": "Hong Kong (feat. 王菲季候风)",
+          "artist": "The Weeknd",
+          "score": 0.393
+        },
+        {
+          "name": "回望风雨路",
+          "artist": "王超然",
+          "score": 0.392
+        }
+      ]
+    },
+    {
+      "i": 28,
+      "ok": true,
+      "ms": 16,
+      "reason": "",
+      "error": "",
+      "pool": 500,
+      "cands": 100,
+      "items": [
+        {
+          "name": "泸沽湖",
+          "artist": "麻园诗人",
+          "score": 0.398
+        },
+        {
+          "name": "推开世界的门",
+          "artist": "杨乃文",
+          "score": 0.391
+        },
+        {
+          "name": "疑心病",
+          "artist": "任然",
+          "score": 0.391
+        },
+        {
+          "name": "来不及爱你",
+          "artist": "h3R3刘清云",
+          "score": 0.384
+        },
+        {
+          "name": "碎银几两",
+          "artist": "轩东",
+          "score": 0.377
+        }
+      ]
+    },
+    {
+      "i": 29,
+      "ok": true,
+      "ms": 691.2,
+      "reason": "",
+      "error": "",
+      "pool": 500,
+      "cands": 100,
+      "items": [
+        {
+          "name": "交给时间斑驳 (微醺氛围版)",
+          "artist": "温客落",
+          "score": 0.526
+        },
+        {
+          "name": "青春",
+          "artist": "侃侃",
+          "score": 0.51
+        },
+        {
+          "name": "一个人想着一个人",
+          "artist": "曾沛慈",
+          "score": 0.423
+        },
+        {
+          "name": "谁的人生能够没有遗憾",
+          "artist": "艺凌",
+          "score": 0.411
+        },
+        {
+          "name": "天外来物",
+          "artist": "薛之谦",
+          "score": 0.406
+        }
+      ]
+    },
+    {
+      "i": 30,
+      "ok": true,
+      "ms": 17.8,
+      "reason": "",
+      "error": "",
+      "pool": 500,
+      "cands": 100,
+      "items": [
+        {
+          "name": "忘记你不如忘记自己 (烟嗓版)",
+          "artist": "白兰的",
+          "score": 0.489
+        },
+        {
+          "name": "二十岁的某一天 (Live)",
+          "artist": "花粥",
+          "score": 0.48
+        },
+        {
+          "name": "南山南 (Live)",
+          "artist": "陈楚生 / 张碧晨",
+          "score": 0.468
+        },
+        {
+          "name": "你走以后我才敢说爱你",
+          "artist": "山野葫芦妹",
+          "score": 0.403
+        },
+        {
+          "name": "夜街灯寄旧缘",
+          "artist": "蓝鲸",
+          "score": 0.4
+        }
+      ]
+    },
+    {
+      "i": 31,
+      "ok": true,
+      "ms": 16.6,
+      "reason": "",
+      "error": "",
+      "pool": 500,
+      "cands": 100,
+      "items": [
+        {
+          "name": "弯弯的月亮 (男女对唱版)",
+          "artist": "石头组合",
+          "score": 0.483
+        },
+        {
+          "name": "心冻在冬天",
+          "artist": "杜小白",
+          "score": 0.462
+        },
+        {
+          "name": "你不懂我多累 (越深情越狼狈)",
+          "artist": "今夜微醺",
+          "score": 0.419
+        },
+        {
+          "name": "不死之身",
+          "artist": "林俊杰",
+          "score": 0.416
+        },
+        {
+          "name": "窗外的泪光 (大莉现场版)",
+          "artist": "大莉唱现场",
+          "score": 0.397
+        }
+      ]
+    },
+    {
+      "i": 32,
+      "ok": true,
+      "ms": 13.8,
+      "reason": "",
+      "error": "",
+      "pool": 500,
+      "cands": 100,
+      "items": [
+        {
+          "name": "侥心 (你不爱我)",
+          "artist": "王唯旖",
+          "score": 0.464
+        },
+        {
+          "name": "漠河舞厅",
+          "artist": "戴羽彤",
+          "score": 0.459
         },
         {
           "name": "慢倍速",
-          "artist": "半吨姐妹",
-          "score": 0.396
+          "artist": "方了个木",
+          "score": 0.394
         },
         {
-          "name": "后海里没有海",
-          "artist": "何小北",
+          "name": "最长的电影",
+          "artist": "周杰伦",
+          "score": 0.393
+        },
+        {
+          "name": "Talking to the Moon",
+          "artist": "Bruno Mars",
           "score": 0.39
+        }
+      ]
+    },
+    {
+      "i": 33,
+      "ok": true,
+      "ms": 18.4,
+      "reason": "",
+      "error": "",
+      "pool": 500,
+      "cands": 100,
+      "items": [
+        {
+          "name": "기억을 걷는 시간 (游走记忆的时间)",
+          "artist": "Nell",
+          "score": 0.454
         },
         {
-          "name": "你走",
-          "artist": "松紧先生 李宗锦",
+          "name": "为证共此生",
+          "artist": "蓝鲸",
+          "score": 0.442
+        },
+        {
+          "name": "不死鸟",
+          "artist": "霍尊",
+          "score": 0.392
+        },
+        {
+          "name": "你像爱情的蜂窝煤 (对唱版)",
+          "artist": "马耀火 / 金禾安",
           "score": 0.389
         },
         {
@@ -3230,189 +1250,9 @@
       ]
     },
     {
-      "i": 89,
+      "i": 34,
       "ok": true,
-      "ms": 19.2,
-      "reason": "",
-      "error": "",
-      "pool": 500,
-      "cands": 100,
-      "items": [
-        {
-          "name": "踏马寻花向自由 (烟嗓版)",
-          "artist": "不知名烟嗓",
-          "score": 0.487
-        },
-        {
-          "name": "烂奇迹 (不小心惹了上帝)",
-          "artist": "杨羊烊",
-          "score": 0.485
-        },
-        {
-          "name": "如果累了就回故乡 (少年版)",
-          "artist": "酷酷里 / 面妹孔佳奇",
-          "score": 0.434
-        },
-        {
-          "name": "遇上你是我的缘 (啦啦啦啦)",
-          "artist": "小米儿Slap",
-          "score": 0.407
-        },
-        {
-          "name": "人间",
-          "artist": "王菲",
-          "score": 0.399
-        }
-      ]
-    },
-    {
-      "i": 90,
-      "ok": true,
-      "ms": 11.7,
-      "reason": "",
-      "error": "",
-      "pool": 500,
-      "cands": 100,
-      "items": [
-        {
-          "name": "南山南 (他说你任何为人称道的美丽)",
-          "artist": "半途兄弟",
-          "score": 0.482
-        },
-        {
-          "name": "二十岁的某一天 (Live)",
-          "artist": "花粥",
-          "score": 0.481
-        },
-        {
-          "name": "借过一下 (Live)",
-          "artist": "陈小春",
-          "score": 0.476
-        },
-        {
-          "name": "Hong Kong (feat. 王菲季候风)",
-          "artist": "The Weeknd",
-          "score": 0.394
-        },
-        {
-          "name": "疑心病",
-          "artist": "任然",
-          "score": 0.392
-        }
-      ]
-    },
-    {
-      "i": 91,
-      "ok": true,
-      "ms": 9.8,
-      "reason": "",
-      "error": "",
-      "pool": 500,
-      "cands": 100,
-      "items": [
-        {
-          "name": "无奈的思绪",
-          "artist": "嘉慧",
-          "score": 0.473
-        },
-        {
-          "name": "白羊",
-          "artist": "徐秉龙 / 沈以诚",
-          "score": 0.469
-        },
-        {
-          "name": "如果有一天我不再等你",
-          "artist": "李宗斌",
-          "score": 0.384
-        },
-        {
-          "name": "雨中雨 (Live)",
-          "artist": "黄子弘凡",
-          "score": 0.384
-        },
-        {
-          "name": "开口前 (Live)",
-          "artist": "容祖儿 / 薛之谦 / 周深 / 刘宇宁 / 黄子弘凡 / 希林娜依高 / 陈立农 / 喻言 / 蒋敦豪 / 王一珩OneSD / R.E.D",
-          "score": 0.383
-        }
-      ]
-    },
-    {
-      "i": 92,
-      "ok": true,
-      "ms": 13.7,
-      "reason": "",
-      "error": "",
-      "pool": 500,
-      "cands": 100,
-      "items": [
-        {
-          "name": "心冻在冬天",
-          "artist": "杜小白",
-          "score": 0.462
-        },
-        {
-          "name": "小城",
-          "artist": "任素汐",
-          "score": 0.458
-        },
-        {
-          "name": "红尘误此生",
-          "artist": "宋晓峰",
-          "score": 0.407
-        },
-        {
-          "name": "风吹起雪花片片",
-          "artist": "小法哥",
-          "score": 0.38
-        },
-        {
-          "name": "山火谣 (你看着我别走开)",
-          "artist": "央金拉姆山野",
-          "score": 0.377
-        }
-      ]
-    },
-    {
-      "i": 93,
-      "ok": true,
-      "ms": 12,
-      "reason": "",
-      "error": "",
-      "pool": 500,
-      "cands": 100,
-      "items": [
-        {
-          "name": "归去来兮",
-          "artist": "花粥",
-          "score": 0.444
-        },
-        {
-          "name": "给爱人的信",
-          "artist": "付豪",
-          "score": 0.409
-        },
-        {
-          "name": "冻结",
-          "artist": "林俊杰",
-          "score": 0.403
-        },
-        {
-          "name": "DEPENDS",
-          "artist": "XG",
-          "score": 0.375
-        },
-        {
-          "name": "两个我们",
-          "artist": "任立佳 / 千百顺",
-          "score": 0.375
-        }
-      ]
-    },
-    {
-      "i": 94,
-      "ok": true,
-      "ms": 13.1,
+      "ms": 541.8,
       "reason": "",
       "error": "",
       "pool": 500,
@@ -3421,106 +1261,466 @@
         {
           "name": "人生路漫漫",
           "artist": "刘轩瑞",
-          "score": 0.515
+          "score": 0.516
         },
         {
-          "name": "小熊 (依然依然)",
-          "artist": "金志文",
-          "score": 0.493
+          "name": "说好再见却再也不见 (催泪版)",
+          "artist": "迟嘉良",
+          "score": 0.495
         },
         {
-          "name": "慌啥子嘛 (洒脱版)",
-          "artist": "石敢当",
-          "score": 0.439
+          "name": "退后",
+          "artist": "周杰伦",
+          "score": 0.463
         },
         {
-          "name": "别再说我们只是过客",
-          "artist": "石红豆",
-          "score": 0.436
+          "name": "圣诞星 (feat. 杨瑞代)",
+          "artist": "周杰伦",
+          "score": 0.441
         },
         {
-          "name": "淋雨的一直是我",
-          "artist": "金发发",
-          "score": 0.426
+          "name": "不该 (with aMEI)",
+          "artist": "周杰伦 / 张惠妹",
+          "score": 0.441
         }
       ]
     },
     {
-      "i": 95,
+      "i": 35,
       "ok": true,
-      "ms": 9.5,
+      "ms": 28.6,
       "reason": "",
       "error": "",
       "pool": 500,
       "cands": 100,
       "items": [
+        {
+          "name": "烂奇迹 (不小心惹了上帝)",
+          "artist": "杨羊烊",
+          "score": 0.485
+        },
         {
           "name": "窗外的泪光 (烟嗓版)",
           "artist": "烟嗓安野",
           "score": 0.48
         },
         {
-          "name": "南山南 (Live)",
-          "artist": "陈楚生 / 张碧晨",
-          "score": 0.47
+          "name": "关于孤独我想说的话",
+          "artist": "隔壁老樊_樊凯杰",
+          "score": 0.475
         },
         {
-          "name": "执着",
-          "artist": "许巍",
-          "score": 0.47
-        },
-        {
-          "name": "不能说的秘密",
+          "name": "爱情废柴",
           "artist": "周杰伦",
-          "score": 0.435
+          "score": 0.44
         },
         {
-          "name": "告白气球",
-          "artist": "周杰伦",
-          "score": 0.428
+          "name": "珊瑚海",
+          "artist": "周杰伦 / Lara梁心颐",
+          "score": 0.432
         }
       ]
     },
     {
-      "i": 96,
+      "i": 36,
       "ok": true,
-      "ms": 9,
+      "ms": 29.3,
       "reason": "",
       "error": "",
       "pool": 500,
       "cands": 100,
       "items": [
         {
-          "name": "王招君 (你看你拉住我的模样)",
+          "name": "没烦恼 (天大的事慢慢说)",
+          "artist": "听见菩提 / 一念禅音",
+          "score": 0.47
+        },
+        {
+          "name": "盗将行 (Live)",
+          "artist": "花粥",
+          "score": 0.458
+        },
+        {
+          "name": "野心家 (可是我啊听见风来自海上和天空)",
+          "artist": "莫小檀",
+          "score": 0.418
+        },
+        {
+          "name": "半点心",
+          "artist": "草蜢",
+          "score": 0.416
+        },
+        {
+          "name": "茶花开了",
+          "artist": "王睿卓",
+          "score": 0.403
+        }
+      ]
+    },
+    {
+      "i": 37,
+      "ok": true,
+      "ms": 35.2,
+      "reason": "",
+      "error": "",
+      "pool": 500,
+      "cands": 100,
+      "items": [
+        {
+          "name": "小城",
           "artist": "任素汐",
+          "score": 0.457
+        },
+        {
+          "name": "旗帜上的中国",
+          "artist": "青士",
+          "score": 0.451
+        },
+        {
+          "name": "下一个天亮",
+          "artist": "郭静",
+          "score": 0.432
+        },
+        {
+          "name": "人间",
+          "artist": "王菲",
+          "score": 0.398
+        },
+        {
+          "name": "回到你身边 (让你知道)",
+          "artist": "h3R3刘清云",
+          "score": 0.394
+        }
+      ]
+    },
+    {
+      "i": 38,
+      "ok": true,
+      "ms": 30.9,
+      "reason": "",
+      "error": "",
+      "pool": 500,
+      "cands": 100,
+      "items": [
+        {
+          "name": "走马",
+          "artist": "摩登兄弟",
+          "score": 0.441
+        },
+        {
+          "name": "归来",
+          "artist": "满江",
+          "score": 0.436
+        },
+        {
+          "name": "我们的歌",
+          "artist": "王力宏",
+          "score": 0.383
+        },
+        {
+          "name": "我是真的爱上你",
+          "artist": "王杰",
+          "score": 0.379
+        },
+        {
+          "name": "不潮不用花钱",
+          "artist": "林俊杰",
+          "score": 0.379
+        }
+      ]
+    },
+    {
+      "i": 39,
+      "ok": true,
+      "ms": 586.4,
+      "reason": "",
+      "error": "",
+      "pool": 500,
+      "cands": 100,
+      "items": [
+        {
+          "name": "多想在平庸的生活拥抱你",
+          "artist": "隔壁老樊_樊凯杰",
+          "score": 0.516
+        },
+        {
+          "name": "执着",
+          "artist": "许巍",
+          "score": 0.469
+        },
+        {
+          "name": "年轮",
+          "artist": "张碧晨",
+          "score": 0.441
+        },
+        {
+          "name": "静待清光",
+          "artist": "许明明",
+          "score": 0.426
+        },
+        {
+          "name": "光辉岁月",
+          "artist": "BEYOND",
+          "score": 0.4
+        }
+      ]
+    },
+    {
+      "i": 40,
+      "ok": true,
+      "ms": 20.1,
+      "reason": "",
+      "error": "",
+      "pool": 500,
+      "cands": 100,
+      "items": [
+        {
+          "name": "让思绪都随风吧",
+          "artist": "供销社乐队",
+          "score": 0.464
+        },
+        {
+          "name": "月满西楼约",
+          "artist": "如梦",
+          "score": 0.455
+        },
+        {
+          "name": "别再说我们只是过客",
+          "artist": "石红豆",
+          "score": 0.434
+        },
+        {
+          "name": "孤独的自由",
+          "artist": "san源",
+          "score": 0.426
+        },
+        {
+          "name": "我心咋能不慌呢 (烟嗓女版)",
+          "artist": "梦姐",
+          "score": 0.426
+        }
+      ]
+    },
+    {
+      "i": 41,
+      "ok": true,
+      "ms": 15.9,
+      "reason": "",
+      "error": "",
+      "pool": 500,
+      "cands": 100,
+      "items": [
+        {
+          "name": "末班车 (Live)",
+          "artist": "苏见信 (信)",
+          "score": 0.423
+        },
+        {
+          "name": "未给姐姐递出的信",
+          "artist": "赵雷",
+          "score": 0.422
+        },
+        {
+          "name": "我听人说思念像风一样",
+          "artist": "天灰灰",
+          "score": 0.393
+        },
+        {
+          "name": "借二两清风",
+          "artist": "霍东风",
+          "score": 0.392
+        },
+        {
+          "name": "爱如潮水",
+          "artist": "张信哲",
+          "score": 0.39
+        }
+      ]
+    },
+    {
+      "i": 42,
+      "ok": true,
+      "ms": 16.4,
+      "reason": "",
+      "error": "",
+      "pool": 500,
+      "cands": 100,
+      "items": [
+        {
+          "name": "归去来兮",
+          "artist": "花粥",
+          "score": 0.443
+        },
+        {
+          "name": "你是人间四月天",
+          "artist": "邵帅",
+          "score": 0.412
+        },
+        {
+          "name": "说好的幸福呢",
+          "artist": "周杰伦",
+          "score": 0.408
+        },
+        {
+          "name": "玫瑰花的葬礼",
+          "artist": "许嵩",
+          "score": 0.388
+        },
+        {
+          "name": "爱你 (把我们衣服纽扣互扣)",
+          "artist": "徐俊雅",
+          "score": 0.387
+        }
+      ]
+    },
+    {
+      "i": 43,
+      "ok": true,
+      "ms": 14.1,
+      "reason": "",
+      "error": "",
+      "pool": 500,
+      "cands": 100,
+      "items": [
+        {
+          "name": "你是我不该再想的姑娘",
+          "artist": "全幺九",
+          "score": 0.437
+        },
+        {
+          "name": "此生不换",
+          "artist": "青鸟飞鱼",
+          "score": 0.396
+        },
+        {
+          "name": "Lonely",
+          "artist": "Nana",
+          "score": 0.386
+        },
+        {
+          "name": "秋天不回来",
+          "artist": "王强",
+          "score": 0.385
+        },
+        {
+          "name": "多想在平庸的生活拥抱你",
+          "artist": "隔壁老樊_樊凯杰",
+          "score": 0.336
+        }
+      ]
+    },
+    {
+      "i": 44,
+      "ok": true,
+      "ms": 440.7,
+      "reason": "",
+      "error": "",
+      "pool": 500,
+      "cands": 100,
+      "items": [
+        {
+          "name": "我在等你",
+          "artist": "沐乐团",
+          "score": 0.49
+        },
+        {
+          "name": "给我一首歌的时间",
+          "artist": "周杰伦",
+          "score": 0.48
+        },
+        {
+          "name": "无奈的思绪",
+          "artist": "嘉慧",
+          "score": 0.473
+        },
+        {
+          "name": "枫",
+          "artist": "周杰伦",
+          "score": 0.451
+        },
+        {
+          "name": "如果累了就回故乡 (少年版)",
+          "artist": "酷酷里 / 面妹孔佳奇",
+          "score": 0.433
+        }
+      ]
+    },
+    {
+      "i": 45,
+      "ok": true,
+      "ms": 11,
+      "reason": "",
+      "error": "",
+      "pool": 500,
+      "cands": 100,
+      "items": [
+        {
+          "name": "只对你有感觉",
+          "artist": "飞轮海 / 田馥甄",
+          "score": 0.464
+        },
+        {
+          "name": "出现又离开 (Live)",
+          "artist": "梁博",
+          "score": 0.462
+        },
+        {
+          "name": "酒千盅 憾无穷",
+          "artist": "瀚无穷",
           "score": 0.46
         },
         {
-          "name": "기억을 걷는 시간 (游走记忆的时间)",
-          "artist": "Nell",
-          "score": 0.456
+          "name": "不能说的秘密",
+          "artist": "周杰伦",
+          "score": 0.432
         },
         {
-          "name": "一直很安静",
-          "artist": "阿桑",
-          "score": 0.429
+          "name": "我不配",
+          "artist": "周杰伦",
+          "score": 0.427
+        }
+      ]
+    },
+    {
+      "i": 46,
+      "ok": true,
+      "ms": 12.6,
+      "reason": "",
+      "error": "",
+      "pool": 500,
+      "cands": 100,
+      "items": [
+        {
+          "name": "今夜你是否会想起我 (女版)",
+          "artist": "山野葫芦妹",
+          "score": 0.475
         },
         {
-          "name": "我知道我不懂爱",
-          "artist": "六哲",
-          "score": 0.414
+          "name": "左转灯 (1000 Times +1)",
+          "artist": "派伟俊 / mac ova seas",
+          "score": 0.455
         },
         {
-          "name": "不是我不珍惜 (烟嗓女版)",
-          "artist": "梦姐",
+          "name": "不再奢望谁能懂我 (深情版)",
+          "artist": "林渡 / 雨霖枫",
+          "score": 0.426
+        },
+        {
+          "name": "告白气球",
+          "artist": "周杰伦",
+          "score": 0.426
+        },
+        {
+          "name": "黄昏 (纵然青丝如霜)(R&B版)",
+          "artist": "落日微醺",
           "score": 0.407
         }
       ]
     },
     {
-      "i": 97,
+      "i": 47,
       "ok": true,
-      "ms": 10.4,
+      "ms": 15.4,
       "reason": "",
       "error": "",
       "pool": 500,
@@ -3532,9 +1732,1485 @@
           "score": 0.453
         },
         {
+          "name": "乌兰巴托的夜 (烟嗓版)",
+          "artist": "烟嗓船长",
+          "score": 0.453
+        },
+        {
+          "name": "偏偏在错的时光爱你 (深情版)",
+          "artist": "暮雨浔踪",
+          "score": 0.417
+        },
+        {
+          "name": "红尘误此生",
+          "artist": "宋晓峰",
+          "score": 0.406
+        },
+        {
+          "name": "遇上你是我的缘 (啦啦啦啦)",
+          "artist": "小米儿Slap",
+          "score": 0.406
+        }
+      ]
+    },
+    {
+      "i": 48,
+      "ok": true,
+      "ms": 16.7,
+      "reason": "",
+      "error": "",
+      "pool": 500,
+      "cands": 100,
+      "items": [
+        {
+          "name": "枕着光的她",
+          "artist": "任素汐",
+          "score": 0.466
+        },
+        {
+          "name": "望故乡",
+          "artist": "宋天存",
+          "score": 0.453
+        },
+        {
+          "name": "爱情讯息",
+          "artist": "郭静",
+          "score": 0.4
+        },
+        {
+          "name": "想你的风吹到了冬",
+          "artist": "烟嗓超哥",
+          "score": 0.393
+        },
+        {
+          "name": "牵丝戏 (烟嗓女版)",
+          "artist": "晴雅儿",
+          "score": 0.388
+        }
+      ]
+    },
+    {
+      "i": 49,
+      "ok": true,
+      "ms": 151,
+      "reason": "",
+      "error": "",
+      "pool": 500,
+      "cands": 100,
+      "items": [
+        {
+          "name": "窗外的泪光 (窗外照着我的月亮)",
+          "artist": "浅浅微醺",
+          "score": 0.537
+        },
+        {
+          "name": "譬如我 (枕头下发霉的梦)",
+          "artist": "洛天依 / 姜洄",
+          "score": 0.507
+        },
+        {
+          "name": "我乘着风飞过来",
+          "artist": "洪辰 / 宁桓宇",
+          "score": 0.463
+        },
+        {
+          "name": "夜间巡航 (忧郁版)",
+          "artist": "缘似雨.",
+          "score": 0.435
+        },
+        {
+          "name": "我走后",
+          "artist": "小咪",
+          "score": 0.415
+        }
+      ]
+    },
+    {
+      "i": 50,
+      "ok": true,
+      "ms": 15.9,
+      "reason": "",
+      "error": "",
+      "pool": 500,
+      "cands": 100,
+      "items": [
+        {
+          "name": "求命运高抬贵手 (烟嗓版)",
+          "artist": "陈磐",
+          "score": 0.505
+        },
+        {
+          "name": "骗子 (R&B版)",
+          "artist": "微醺日落",
+          "score": 0.491
+        },
+        {
+          "name": "在他乡",
+          "artist": "你家七哥ya",
+          "score": 0.431
+        },
+        {
+          "name": "Light the night (点亮夜晚)",
+          "artist": "小恐龙",
+          "score": 0.413
+        },
+        {
+          "name": "琵琶行",
+          "artist": "奇然 / 沈谧仁",
+          "score": 0.411
+        }
+      ]
+    },
+    {
+      "i": 51,
+      "ok": true,
+      "ms": 11,
+      "reason": "",
+      "error": "",
+      "pool": 500,
+      "cands": 100,
+      "items": [
+        {
+          "name": "丁香花 (女生版)",
+          "artist": "七元",
+          "score": 0.411
+        },
+        {
+          "name": "谁的人生能够没有遗憾",
+          "artist": "艺凌",
+          "score": 0.411
+        },
+        {
+          "name": "骇河街",
+          "artist": "四熹丸子",
+          "score": 0.408
+        },
+        {
+          "name": "铁血丹心 (烟嗓版)",
+          "artist": "湫小沐",
+          "score": 0.406
+        },
+        {
+          "name": "不是我不珍惜 (烟嗓女版)",
+          "artist": "梦姐",
+          "score": 0.404
+        }
+      ]
+    },
+    {
+      "i": 52,
+      "ok": true,
+      "ms": 16.8,
+      "reason": "",
+      "error": "",
+      "pool": 500,
+      "cands": 100,
+      "items": [
+        {
+          "name": "弯弯的月亮 (男女对唱版)",
+          "artist": "石头组合",
+          "score": 0.483
+        },
+        {
+          "name": "七月上",
+          "artist": "Jam",
+          "score": 0.405
+        },
+        {
+          "name": "I Miss You",
+          "artist": "罗百吉 / 宝贝",
+          "score": 0.401
+        },
+        {
+          "name": "一场游戏一场梦",
+          "artist": "王杰",
+          "score": 0.395
+        },
+        {
+          "name": "Moonride",
+          "artist": "Hearts2Hearts",
+          "score": 0.394
+        }
+      ]
+    },
+    {
+      "i": 53,
+      "ok": true,
+      "ms": 17.4,
+      "reason": "",
+      "error": "",
+      "pool": 500,
+      "cands": 100,
+      "items": [
+        {
+          "name": "Call your name (混音版)",
+          "artist": "7zA / Komi酱",
+          "score": 0.398
+        },
+        {
+          "name": "慢倍速",
+          "artist": "半吨姐妹",
+          "score": 0.394
+        },
+        {
+          "name": "Hong Kong (feat. 王菲季候风)",
+          "artist": "The Weeknd",
+          "score": 0.393
+        },
+        {
+          "name": "疑心病",
+          "artist": "任然",
+          "score": 0.391
+        },
+        {
+          "name": "后海里没有海",
+          "artist": "何小北",
+          "score": 0.389
+        }
+      ]
+    },
+    {
+      "i": 54,
+      "ok": true,
+      "ms": 148.8,
+      "reason": "",
+      "error": "",
+      "pool": 500,
+      "cands": 100,
+      "items": [
+        {
+          "name": "交给时间斑驳 (微醺氛围版)",
+          "artist": "温客落",
+          "score": 0.526
+        },
+        {
+          "name": "小宇",
+          "artist": "蓝心羽",
+          "score": 0.488
+        },
+        {
+          "name": "慌啥子嘛 (洒脱版)",
+          "artist": "石敢当",
+          "score": 0.438
+        },
+        {
+          "name": "讲不出再见",
+          "artist": "谭咏麟",
+          "score": 0.437
+        },
+        {
+          "name": "淋雨的一直是我",
+          "artist": "金发发",
+          "score": 0.424
+        }
+      ]
+    },
+    {
+      "i": 55,
+      "ok": true,
+      "ms": 18.4,
+      "reason": "",
+      "error": "",
+      "pool": 500,
+      "cands": 100,
+      "items": [
+        {
+          "name": "人生路漫漫",
+          "artist": "刘轩瑞",
+          "score": 0.516
+        },
+        {
+          "name": "说好再见却再也不见 (催泪版)",
+          "artist": "迟嘉良",
+          "score": 0.495
+        },
+        {
+          "name": "心冻在冬天",
+          "artist": "杜小白",
+          "score": 0.462
+        },
+        {
+          "name": "美人鱼",
+          "artist": "林俊杰",
+          "score": 0.417
+        },
+        {
+          "name": "不死之身",
+          "artist": "林俊杰",
+          "score": 0.416
+        }
+      ]
+    },
+    {
+      "i": 56,
+      "ok": true,
+      "ms": 17,
+      "reason": "",
+      "error": "",
+      "pool": 500,
+      "cands": 100,
+      "items": [
+        {
+          "name": "关于孤独我想说的话",
+          "artist": "隔壁老樊_樊凯杰",
+          "score": 0.475
+        },
+        {
+          "name": "错过缘分也错过了你 (错过了缘分错过你)",
+          "artist": "宸枫",
+          "score": 0.462
+        },
+        {
+          "name": "不该 (with aMEI)",
+          "artist": "周杰伦 / 张惠妹",
+          "score": 0.441
+        },
+        {
+          "name": "我知道我不懂爱",
+          "artist": "六哲",
+          "score": 0.413
+        },
+        {
+          "name": "命里再无她 (戏腔版)",
+          "artist": "石敢当",
+          "score": 0.405
+        }
+      ]
+    },
+    {
+      "i": 57,
+      "ok": true,
+      "ms": 10.3,
+      "reason": "",
+      "error": "",
+      "pool": 500,
+      "cands": 100,
+      "items": [
+        {
+          "name": "漠河舞厅",
+          "artist": "戴羽彤",
+          "score": 0.459
+        },
+        {
+          "name": "为证共此生",
+          "artist": "蓝鲸",
+          "score": 0.442
+        },
+        {
+          "name": "有些",
+          "artist": "颜人中",
+          "score": 0.405
+        },
+        {
+          "name": "你走以后我才敢说爱你",
+          "artist": "山野葫芦妹",
+          "score": 0.403
+        },
+        {
+          "name": "冻结",
+          "artist": "林俊杰",
+          "score": 0.401
+        }
+      ]
+    },
+    {
+      "i": 58,
+      "ok": true,
+      "ms": 16,
+      "reason": "",
+      "error": "",
+      "pool": 500,
+      "cands": 100,
+      "items": [
+        {
+          "name": "栀子花开",
+          "artist": "何炅",
+          "score": 0.438
+        },
+        {
+          "name": "幸福的两口子",
+          "artist": "庞龙",
+          "score": 0.429
+        },
+        {
+          "name": "故乡",
+          "artist": "许巍",
+          "score": 0.386
+        },
+        {
+          "name": "我爱你",
+          "artist": "王菲",
+          "score": 0.383
+        },
+        {
+          "name": "雨中雨 (Live)",
+          "artist": "黄子弘凡",
+          "score": 0.383
+        }
+      ]
+    },
+    {
+      "i": 59,
+      "ok": true,
+      "ms": 244.3,
+      "reason": "",
+      "error": "",
+      "pool": 500,
+      "cands": 100,
+      "items": [
+        {
+          "name": "小熊 (依然依然)",
+          "artist": "金志文",
+          "score": 0.493
+        },
+        {
+          "name": "忘记你不如忘记自己 (烟嗓版)",
+          "artist": "白兰的",
+          "score": 0.489
+        },
+        {
+          "name": "爱情废柴",
+          "artist": "周杰伦",
+          "score": 0.44
+        },
+        {
+          "name": "一直很安静",
+          "artist": "阿桑",
+          "score": 0.426
+        },
+        {
+          "name": "野心家 (可是我啊听见风来自海上和天空)",
+          "artist": "莫小檀",
+          "score": 0.418
+        }
+      ]
+    },
+    {
+      "i": 60,
+      "ok": true,
+      "ms": 13.8,
+      "reason": "",
+      "error": "",
+      "pool": 500,
+      "cands": 100,
+      "items": [
+        {
+          "name": "辛辛苦苦守护这个家 (深情版)",
+          "artist": "徐凤华",
+          "score": 0.478
+        },
+        {
+          "name": "借过一下 (Live)",
+          "artist": "陈小春",
+          "score": 0.473
+        },
+        {
+          "name": "没烦恼 (天大的事慢慢说)",
+          "artist": "听见菩提 / 一念禅音",
+          "score": 0.47
+        },
+        {
+          "name": "年轮",
+          "artist": "张碧晨",
+          "score": 0.441
+        },
+        {
+          "name": "半点心",
+          "artist": "草蜢",
+          "score": 0.416
+        }
+      ]
+    },
+    {
+      "i": 61,
+      "ok": true,
+      "ms": 16.7,
+      "reason": "",
+      "error": "",
+      "pool": 500,
+      "cands": 100,
+      "items": [
+        {
+          "name": "王招君 (你看你拉住我的模样)",
+          "artist": "任素汐",
+          "score": 0.459
+        },
+        {
+          "name": "完美世界 (自由版)",
+          "artist": "水木年华",
+          "score": 0.457
+        },
+        {
+          "name": "不遗憾",
+          "artist": "李荣浩",
+          "score": 0.412
+        },
+        {
+          "name": "过火",
+          "artist": "张信哲",
+          "score": 0.401
+        },
+        {
+          "name": "光辉岁月",
+          "artist": "BEYOND",
+          "score": 0.4
+        }
+      ]
+    },
+    {
+      "i": 62,
+      "ok": true,
+      "ms": 13,
+      "reason": "",
+      "error": "",
+      "pool": 500,
+      "cands": 100,
+      "items": [
+        {
+          "name": "月满西楼约",
+          "artist": "如梦",
+          "score": 0.455
+        },
+        {
+          "name": "기억을 걷는 시간 (游走记忆的时间)",
+          "artist": "Nell",
+          "score": 0.454
+        },
+        {
+          "name": "千千阕歌",
+          "artist": "陈慧娴",
+          "score": 0.394
+        },
+        {
+          "name": "我听人说思念像风一样",
+          "artist": "天灰灰",
+          "score": 0.393
+        },
+        {
+          "name": "回望风雨路",
+          "artist": "王超然",
+          "score": 0.392
+        }
+      ]
+    },
+    {
+      "i": 63,
+      "ok": true,
+      "ms": 16.5,
+      "reason": "",
+      "error": "",
+      "pool": 500,
+      "cands": 100,
+      "items": [
+        {
+          "name": "慌啥子嘛 (烟嗓版)",
+          "artist": "烟嗓扬哥",
+          "score": 0.451
+        },
+        {
+          "name": "梦伴",
+          "artist": "李悦君",
+          "score": 0.449
+        },
+        {
+          "name": "玫瑰花的葬礼",
+          "artist": "许嵩",
+          "score": 0.388
+        },
+        {
+          "name": "像鱼",
+          "artist": "王贰浪",
+          "score": 0.388
+        },
+        {
+          "name": "春娇与志明",
+          "artist": "街道办GDC / 欧阳耀莹",
+          "score": 0.382
+        }
+      ]
+    },
+    {
+      "i": 64,
+      "ok": true,
+      "ms": 138.4,
+      "reason": "",
+      "error": "",
+      "pool": 500,
+      "cands": 100,
+      "items": [
+        {
+          "name": "青春",
+          "artist": "侃侃",
+          "score": 0.51
+        },
+        {
+          "name": "落了白",
+          "artist": "蒋雪儿Snow.J",
+          "score": 0.473
+        },
+        {
+          "name": "蒲公英的约定",
+          "artist": "周杰伦",
+          "score": 0.436
+        },
+        {
+          "name": "一个人想着一个人",
+          "artist": "曾沛慈",
+          "score": 0.423
+        },
+        {
+          "name": "如果累了就回故乡 (微醺版)",
+          "artist": "落日微醺",
+          "score": 0.416
+        }
+      ]
+    },
+    {
+      "i": 65,
+      "ok": true,
+      "ms": 29.4,
+      "reason": "",
+      "error": "",
+      "pool": 500,
+      "cands": 100,
+      "items": [
+        {
+          "name": "执着",
+          "artist": "许巍",
+          "score": 0.469
+        },
+        {
+          "name": "不露声色",
+          "artist": "Jam",
+          "score": 0.457
+        },
+        {
+          "name": "小城",
+          "artist": "任素汐",
+          "score": 0.457
+        },
+        {
+          "name": "请不要一时兴起",
+          "artist": "陆景钧",
+          "score": 0.401
+        },
+        {
+          "name": "Talking to the Moon",
+          "artist": "Bruno Mars",
+          "score": 0.39
+        }
+      ]
+    },
+    {
+      "i": 66,
+      "ok": true,
+      "ms": 15.2,
+      "reason": "",
+      "error": "",
+      "pool": 500,
+      "cands": 100,
+      "items": [
+        {
+          "name": "一壶沸水 (Live)",
+          "artist": "薛之谦",
+          "score": 0.449
+        },
+        {
           "name": "借戏成双 (一声娘子只敢在戏里唱)",
           "artist": "许九生",
-          "score": 0.447
+          "score": 0.445
+        },
+        {
+          "name": "你走",
+          "artist": "松紧先生 李宗锦",
+          "score": 0.388
+        },
+        {
+          "name": "茶花开了，该回家了",
+          "artist": "王睿卓 / 加木",
+          "score": 0.383
+        },
+        {
+          "name": "爱乐之城 (lalaland钢琴间奏)",
+          "artist": "Kam Ridr",
+          "score": 0.382
+        }
+      ]
+    },
+    {
+      "i": 67,
+      "ok": true,
+      "ms": 86.5,
+      "reason": "",
+      "error": "",
+      "pool": 500,
+      "cands": 100,
+      "items": [
+        {
+          "name": "今夜你是否会想起我 (女版)",
+          "artist": "山野葫芦妹",
+          "score": 0.475
+        },
+        {
+          "name": "左转灯 (1000 Times +1)",
+          "artist": "派伟俊 / mac ova seas",
+          "score": 0.455
+        },
+        {
+          "name": "不再奢望谁能懂我 (深情版)",
+          "artist": "林渡 / 雨霖枫",
+          "score": 0.426
+        },
+        {
+          "name": "季候风",
+          "artist": "王菲",
+          "score": 0.382
+        },
+        {
+          "name": "传奇",
+          "artist": "王菲",
+          "score": 0.381
+        }
+      ]
+    },
+    {
+      "i": 68,
+      "ok": true,
+      "ms": 14.7,
+      "reason": "",
+      "error": "",
+      "pool": 500,
+      "cands": 100,
+      "items": [
+        {
+          "name": "归去来兮",
+          "artist": "花粥",
+          "score": 0.443
+        },
+        {
+          "name": "不必恳求 (Live)",
+          "artist": "刘宇宁",
+          "score": 0.443
+        },
+        {
+          "name": "偏偏在错的时光爱你 (深情版)",
+          "artist": "暮雨浔踪",
+          "score": 0.417
+        },
+        {
+          "name": "遇上你是我的缘 (啦啦啦啦)",
+          "artist": "小米儿Slap",
+          "score": 0.406
+        },
+        {
+          "name": "Angel",
+          "artist": "尹美莱 / Tiger JK / Bizzy",
+          "score": 0.374
+        }
+      ]
+    },
+    {
+      "i": 69,
+      "ok": true,
+      "ms": 133.4,
+      "reason": "",
+      "error": "",
+      "pool": 500,
+      "cands": 100,
+      "items": [
+        {
+          "name": "多想在平庸的生活拥抱你",
+          "artist": "隔壁老樊_樊凯杰",
+          "score": 0.516
+        },
+        {
+          "name": "给我一首歌的时间",
+          "artist": "周杰伦",
+          "score": 0.48
+        },
+        {
+          "name": "只对你有感觉",
+          "artist": "飞轮海 / 田馥甄",
+          "score": 0.464
+        },
+        {
+          "name": "枫",
+          "artist": "周杰伦",
+          "score": 0.451
+        },
+        {
+          "name": "一夜寒风起 人间又一冬",
+          "artist": "草原兄弟",
+          "score": 0.428
+        }
+      ]
+    },
+    {
+      "i": 70,
+      "ok": true,
+      "ms": 13.6,
+      "reason": "",
+      "error": "",
+      "pool": 500,
+      "cands": 100,
+      "items": [
+        {
+          "name": "让思绪都随风吧",
+          "artist": "供销社乐队",
+          "score": 0.464
+        },
+        {
+          "name": "逆勇者",
+          "artist": "刘二狗",
+          "score": 0.441
+        },
+        {
+          "name": "姬和不如",
+          "artist": "隔壁老樊_樊凯杰",
+          "score": 0.431
+        },
+        {
+          "name": "告白气球",
+          "artist": "周杰伦",
+          "score": 0.426
+        },
+        {
+          "name": "带我走",
+          "artist": "杨丞琳",
+          "score": 0.425
+        }
+      ]
+    },
+    {
+      "i": 71,
+      "ok": true,
+      "ms": 9.8,
+      "reason": "",
+      "error": "",
+      "pool": 500,
+      "cands": 100,
+      "items": [
+        {
+          "name": "你不懂我多累 (越深情越狼狈)",
+          "artist": "今夜微醺",
+          "score": 0.419
+        },
+        {
+          "name": "Light the night (点亮夜晚)",
+          "artist": "小恐龙",
+          "score": 0.413
+        },
+        {
+          "name": "琵琶行",
+          "artist": "奇然 / 沈谧仁",
+          "score": 0.411
+        },
+        {
+          "name": "成全",
+          "artist": "江辰",
+          "score": 0.37
+        },
+        {
+          "name": "多想在平庸的生活拥抱你",
+          "artist": "隔壁老樊_樊凯杰",
+          "score": 0.336
+        }
+      ]
+    },
+    {
+      "i": 72,
+      "ok": true,
+      "ms": 12.4,
+      "reason": "",
+      "error": "",
+      "pool": 500,
+      "cands": 100,
+      "items": [
+        {
+          "name": "空空如也",
+          "artist": "任然",
+          "score": 0.407
+        },
+        {
+          "name": "情不自控 (千嬅版live)",
+          "artist": "杨千千",
+          "score": 0.407
+        },
+        {
+          "name": "人间",
+          "artist": "王菲",
+          "score": 0.398
+        },
+        {
+          "name": "多想在平庸的生活拥抱你",
+          "artist": "隔壁老樊_樊凯杰",
+          "score": 0.336
+        },
+        {
+          "name": "忘记你不如忘记自己 (烟嗓版)",
+          "artist": "白兰的",
+          "score": 0.309
+        }
+      ]
+    },
+    {
+      "i": 73,
+      "ok": true,
+      "ms": 19.7,
+      "reason": "",
+      "error": "",
+      "pool": 500,
+      "cands": 100,
+      "items": [
+        {
+          "name": "不是我不珍惜 (烟嗓女版)",
+          "artist": "梦姐",
+          "score": 0.404
+        },
+        {
+          "name": "爱你 (把我们衣服纽扣互扣)",
+          "artist": "徐俊雅",
+          "score": 0.387
+        },
+        {
+          "name": "Lonely",
+          "artist": "Nana",
+          "score": 0.386
+        },
+        {
+          "name": "多想在平庸的生活拥抱你",
+          "artist": "隔壁老樊_樊凯杰",
+          "score": 0.336
+        },
+        {
+          "name": "忘记你不如忘记自己 (烟嗓版)",
+          "artist": "白兰的",
+          "score": 0.309
+        }
+      ]
+    },
+    {
+      "i": 74,
+      "ok": true,
+      "ms": 127.3,
+      "reason": "",
+      "error": "",
+      "pool": 500,
+      "cands": 100,
+      "items": [
+        {
+          "name": "求命运高抬贵手 (烟嗓版)",
+          "artist": "陈磐",
+          "score": 0.505
+        },
+        {
+          "name": "踏马寻花向自由 (烟嗓版)",
+          "artist": "不知名烟嗓",
+          "score": 0.488
+        },
+        {
+          "name": "搁浅",
+          "artist": "周杰伦",
+          "score": 0.469
+        },
+        {
+          "name": "等你下课 (with 杨瑞代)",
+          "artist": "周杰伦",
+          "score": 0.457
+        },
+        {
+          "name": "不能说的秘密",
+          "artist": "周杰伦",
+          "score": 0.432
+        }
+      ]
+    },
+    {
+      "i": 75,
+      "ok": true,
+      "ms": 44.9,
+      "reason": "",
+      "error": "",
+      "pool": 500,
+      "cands": 100,
+      "items": [
+        {
+          "name": "窗外的泪光 (烟嗓版)",
+          "artist": "烟嗓安野",
+          "score": 0.48
+        },
+        {
+          "name": "想把我唱给你听",
+          "artist": "老狼 / 王婧",
+          "score": 0.464
+        },
+        {
+          "name": "出现又离开 (Live)",
+          "artist": "梁博",
+          "score": 0.462
+        },
+        {
+          "name": "我心咋能不慌呢 (烟嗓女版)",
+          "artist": "梦姐",
+          "score": 0.426
+        },
+        {
+          "name": "静待清光",
+          "artist": "许明明",
+          "score": 0.426
+        }
+      ]
+    },
+    {
+      "i": 76,
+      "ok": true,
+      "ms": 16.3,
+      "reason": "",
+      "error": "",
+      "pool": 500,
+      "cands": 100,
+      "items": [
+        {
+          "name": "陪你一起走天涯",
+          "artist": "海来阿木",
+          "score": 0.454
+        },
+        {
+          "name": "연애의 조건 (恋爱的条件)",
+          "artist": "BESTie",
+          "score": 0.44
+        },
+        {
+          "name": "回到你身边 (让你知道)",
+          "artist": "h3R3刘清云",
+          "score": 0.394
+        },
+        {
+          "name": "想你的风吹到了冬",
+          "artist": "烟嗓超哥",
+          "score": 0.393
+        },
+        {
+          "name": "推开世界的门",
+          "artist": "杨乃文",
+          "score": 0.391
+        }
+      ]
+    },
+    {
+      "i": 77,
+      "ok": true,
+      "ms": 17.2,
+      "reason": "",
+      "error": "",
+      "pool": 500,
+      "cands": 100,
+      "items": [
+        {
+          "name": "心冻在冬天",
+          "artist": "杜小白",
+          "score": 0.462
+        },
+        {
+          "name": "归来",
+          "artist": "满江",
+          "score": 0.436
+        },
+        {
+          "name": "你像爱情的蜂窝煤 (对唱版)",
+          "artist": "马耀火 / 金禾安",
+          "score": 0.389
+        },
+        {
+          "name": "我是真的爱上你",
+          "artist": "王杰",
+          "score": 0.379
+        },
+        {
+          "name": "不潮不用花钱",
+          "artist": "林俊杰",
+          "score": 0.379
+        }
+      ]
+    },
+    {
+      "i": 78,
+      "ok": true,
+      "ms": 12.7,
+      "reason": "",
+      "error": "",
+      "pool": 500,
+      "cands": 100,
+      "items": [
+        {
+          "name": "万物灵 (Live)",
+          "artist": "周深",
+          "score": 0.433
+        },
+        {
+          "name": "Call your name (Gv)",
+          "artist": "澤野弘之 / R!N/Gemie",
+          "score": 0.417
+        },
+        {
+          "name": "我知道我不懂爱",
+          "artist": "六哲",
+          "score": 0.413
+        },
+        {
+          "name": "情根儿",
+          "artist": "沈春阳",
+          "score": 0.378
+        },
+        {
+          "name": "空心",
+          "artist": "光泽",
+          "score": 0.376
+        }
+      ]
+    },
+    {
+      "i": 79,
+      "ok": true,
+      "ms": 74.7,
+      "reason": "",
+      "error": "",
+      "pool": 500,
+      "cands": 100,
+      "items": [
+        {
+          "name": "譬如我 (枕头下发霉的梦)",
+          "artist": "洛天依 / 姜洄",
+          "score": 0.507
+        },
+        {
+          "name": "说好再见却再也不见 (催泪版)",
+          "artist": "迟嘉良",
+          "score": 0.495
+        },
+        {
+          "name": "一路向北",
+          "artist": "周杰伦",
+          "score": 0.445
+        },
+        {
+          "name": "下一个天亮",
+          "artist": "郭静",
+          "score": 0.432
+        },
+        {
+          "name": "人间共鸣",
+          "artist": "李健",
+          "score": 0.419
+        }
+      ]
+    },
+    {
+      "i": 80,
+      "ok": true,
+      "ms": 17.9,
+      "reason": "",
+      "error": "",
+      "pool": 500,
+      "cands": 100,
+      "items": [
+        {
+          "name": "小宇",
+          "artist": "蓝心羽",
+          "score": 0.488
+        },
+        {
+          "name": "烂奇迹 (不小心惹了上帝)",
+          "artist": "杨羊烊",
+          "score": 0.485
+        },
+        {
+          "name": "南山南 (Live)",
+          "artist": "陈楚生 / 张碧晨",
+          "score": 0.468
+        },
+        {
+          "name": "你走以后我才敢说爱你",
+          "artist": "山野葫芦妹",
+          "score": 0.403
+        },
+        {
+          "name": "借二两清风",
+          "artist": "霍东风",
+          "score": 0.392
+        }
+      ]
+    },
+    {
+      "i": 81,
+      "ok": true,
+      "ms": 19.4,
+      "reason": "",
+      "error": "",
+      "pool": 500,
+      "cands": 100,
+      "items": [
+        {
+          "name": "花好月圆 (雷鬼版)",
+          "artist": "白兰的",
+          "score": 0.466
+        },
+        {
+          "name": "漠河舞厅",
+          "artist": "戴羽彤",
+          "score": 0.459
+        },
+        {
+          "name": "一直很安静",
+          "artist": "阿桑",
+          "score": 0.426
+        },
+        {
+          "name": "爱如潮水",
+          "artist": "张信哲",
+          "score": 0.39
+        },
+        {
+          "name": "故乡",
+          "artist": "许巍",
+          "score": 0.386
+        }
+      ]
+    },
+    {
+      "i": 82,
+      "ok": true,
+      "ms": 14.7,
+      "reason": "",
+      "error": "",
+      "pool": 500,
+      "cands": 100,
+      "items": [
+        {
+          "name": "没烦恼 (天大的事慢慢说)",
+          "artist": "听见菩提 / 一念禅音",
+          "score": 0.47
+        },
+        {
+          "name": "乌兰巴托的夜 (烟嗓版)",
+          "artist": "烟嗓船长",
+          "score": 0.453
+        },
+        {
+          "name": "年轮",
+          "artist": "张碧晨",
+          "score": 0.441
+        },
+        {
+          "name": "沦陷",
+          "artist": "贾格JuggShots",
+          "score": 0.385
+        },
+        {
+          "name": "三生三世",
+          "artist": "张杰",
+          "score": 0.379
+        }
+      ]
+    },
+    {
+      "i": 83,
+      "ok": true,
+      "ms": 13.6,
+      "reason": "",
+      "error": "",
+      "pool": 500,
+      "cands": 100,
+      "items": [
+        {
+          "name": "王招君 (你看你拉住我的模样)",
+          "artist": "任素汐",
+          "score": 0.459
+        },
+        {
+          "name": "父亲的散文诗",
+          "artist": "徐俊雅",
+          "score": 0.449
+        },
+        {
+          "name": "半壶纱",
+          "artist": "刘珂矣",
+          "score": 0.373
+        },
+        {
+          "name": "手放开",
+          "artist": "李圣杰",
+          "score": 0.373
+        },
+        {
+          "name": "IVORY TOWER (feat. SennaRin)",
+          "artist": "澤野弘之 / SennaRin",
+          "score": 0.369
+        }
+      ]
+    },
+    {
+      "i": 84,
+      "ok": true,
+      "ms": 21.9,
+      "reason": "",
+      "error": "",
+      "pool": 500,
+      "cands": 100,
+      "items": [
+        {
+          "name": "人生路漫漫",
+          "artist": "刘轩瑞",
+          "score": 0.516
+        },
+        {
+          "name": "小熊 (依然依然)",
+          "artist": "金志文",
+          "score": 0.493
+        },
+        {
+          "name": "退后",
+          "artist": "周杰伦",
+          "score": 0.463
+        },
+        {
+          "name": "圣诞星 (feat. 杨瑞代)",
+          "artist": "周杰伦",
+          "score": 0.441
+        },
+        {
+          "name": "不该 (with aMEI)",
+          "artist": "周杰伦 / 张惠妹",
+          "score": 0.441
+        }
+      ]
+    },
+    {
+      "i": 85,
+      "ok": true,
+      "ms": 15.3,
+      "reason": "",
+      "error": "",
+      "pool": 500,
+      "cands": 100,
+      "items": [
+        {
+          "name": "二十岁的某一天 (Live)",
+          "artist": "花粥",
+          "score": 0.48
+        },
+        {
+          "name": "白羊",
+          "artist": "徐秉龙 / 沈以诚",
+          "score": 0.468
+        },
+        {
+          "name": "枕着光的她",
+          "artist": "任素汐",
+          "score": 0.466
+        },
+        {
+          "name": "慌啥子嘛 (洒脱版)",
+          "artist": "石敢当",
+          "score": 0.438
+        },
+        {
+          "name": "讲不出再见",
+          "artist": "谭咏麟",
+          "score": 0.437
+        }
+      ]
+    },
+    {
+      "i": 86,
+      "ok": true,
+      "ms": 13.9,
+      "reason": "",
+      "error": "",
+      "pool": 500,
+      "cands": 100,
+      "items": [
+        {
+          "name": "旗帜上的中国",
+          "artist": "青士",
+          "score": 0.451
+        },
+        {
+          "name": "梦伴",
+          "artist": "李悦君",
+          "score": 0.449
+        },
+        {
+          "name": "蒲公英的约定",
+          "artist": "周杰伦",
+          "score": 0.436
+        },
+        {
+          "name": "珊瑚海",
+          "artist": "周杰伦 / Lara梁心颐",
+          "score": 0.432
+        },
+        {
+          "name": "七里香",
+          "artist": "周杰伦",
+          "score": 0.429
+        }
+      ]
+    },
+    {
+      "i": 87,
+      "ok": true,
+      "ms": 11.6,
+      "reason": "",
+      "error": "",
+      "pool": 500,
+      "cands": 100,
+      "items": [
+        {
+          "name": "栀子花开",
+          "artist": "何炅",
+          "score": 0.438
+        },
+        {
+          "name": "松花",
+          "artist": "浮萍草 / 东北宣传队",
+          "score": 0.428
+        },
+        {
+          "name": "落花雨 (尘飞舞缓落旧纸扇)",
+          "artist": "姜姜",
+          "score": 0.423
+        },
+        {
+          "name": "美人鱼",
+          "artist": "林俊杰",
+          "score": 0.417
+        },
+        {
+          "name": "说好的幸福呢",
+          "artist": "周杰伦",
+          "score": 0.408
+        }
+      ]
+    },
+    {
+      "i": 88,
+      "ok": true,
+      "ms": 11.8,
+      "reason": "",
+      "error": "",
+      "pool": 500,
+      "cands": 100,
+      "items": [
+        {
+          "name": "一壶沸水 (Live)",
+          "artist": "薛之谦",
+          "score": 0.449
+        },
+        {
+          "name": "借戏成双 (一声娘子只敢在戏里唱)",
+          "artist": "许九生",
+          "score": 0.445
         },
         {
           "name": "命里再无她 (戏腔版)",
@@ -3542,57 +3218,417 @@
           "score": 0.405
         },
         {
-          "name": "过火",
-          "artist": "张信哲",
-          "score": 0.403
+          "name": "有些",
+          "artist": "颜人中",
+          "score": 0.405
         },
         {
-          "name": "爱情讯息",
-          "artist": "郭静",
-          "score": 0.4
+          "name": "茶花开了",
+          "artist": "王睿卓",
+          "score": 0.403
         }
       ]
     },
     {
-      "i": 98,
+      "i": 89,
       "ok": true,
-      "ms": 8.4,
+      "ms": 304.4,
       "reason": "",
       "error": "",
       "pool": 500,
       "cands": 100,
       "items": [
         {
-          "name": "不必恳求 (Live)",
-          "artist": "刘宇宁",
-          "score": 0.445
+          "name": "骗子 (R&B版)",
+          "artist": "微醺日落",
+          "score": 0.491
         },
         {
-          "name": "为证共此生",
-          "artist": "蓝鲸",
+          "name": "忘记你不如忘记自己 (烟嗓版)",
+          "artist": "白兰的",
+          "score": 0.489
+        },
+        {
+          "name": "爱情废柴",
+          "artist": "周杰伦",
+          "score": 0.44
+        },
+        {
+          "name": "天下有情人 (合唱版)",
+          "artist": "澜雨临汀",
+          "score": 0.414
+        },
+        {
+          "name": "谁的人生能够没有遗憾",
+          "artist": "艺凌",
+          "score": 0.411
+        }
+      ]
+    },
+    {
+      "i": 90,
+      "ok": true,
+      "ms": 13.9,
+      "reason": "",
+      "error": "",
+      "pool": 500,
+      "cands": 100,
+      "items": [
+        {
+          "name": "弯弯的月亮 (男女对唱版)",
+          "artist": "石头组合",
+          "score": 0.483
+        },
+        {
+          "name": "无奈的思绪",
+          "artist": "嘉慧",
+          "score": 0.473
+        },
+        {
+          "name": "南山的艳阳北海的风",
+          "artist": "全幺九",
+          "score": 0.465
+        },
+        {
+          "name": "红尘误此生",
+          "artist": "宋晓峰",
+          "score": 0.406
+        },
+        {
+          "name": "遇上你是我的缘 (啦啦啦啦)",
+          "artist": "小米儿Slap",
+          "score": 0.406
+        }
+      ]
+    },
+    {
+      "i": 91,
+      "ok": true,
+      "ms": 18.1,
+      "reason": "",
+      "error": "",
+      "pool": 500,
+      "cands": 100,
+      "items": [
+        {
+          "name": "侥心 (你不爱我)",
+          "artist": "王唯旖",
+          "score": 0.464
+        },
+        {
+          "name": "完美世界 (自由版)",
+          "artist": "水木年华",
+          "score": 0.457
+        },
+        {
+          "name": "枫",
+          "artist": "周杰伦",
+          "score": 0.451
+        },
+        {
+          "name": "I Miss You",
+          "artist": "罗百吉 / 宝贝",
+          "score": 0.401
+        },
+        {
+          "name": "顺流逆流 (烟嗓女版)",
+          "artist": "金冬妍",
+          "score": 0.398
+        }
+      ]
+    },
+    {
+      "i": 92,
+      "ok": true,
+      "ms": 11.5,
+      "reason": "",
+      "error": "",
+      "pool": 500,
+      "cands": 100,
+      "items": [
+        {
+          "name": "月满西楼约",
+          "artist": "如梦",
+          "score": 0.455
+        },
+        {
+          "name": "朝阳花开",
+          "artist": "高进",
+          "score": 0.425
+        },
+        {
+          "name": "慢倍速",
+          "artist": "方了个木",
+          "score": 0.394
+        },
+        {
+          "name": "玫瑰花的葬礼",
+          "artist": "许嵩",
+          "score": 0.388
+        },
+        {
+          "name": "你走",
+          "artist": "松紧先生 李宗锦",
+          "score": 0.388
+        }
+      ]
+    },
+    {
+      "i": 93,
+      "ok": true,
+      "ms": 10.9,
+      "reason": "",
+      "error": "",
+      "pool": 500,
+      "cands": 100,
+      "items": [
+        {
+          "name": "再唱梅花谣",
+          "artist": "李玉刚",
+          "score": 0.425
+        },
+        {
+          "name": "未给姐姐递出的信",
+          "artist": "赵雷",
+          "score": 0.422
+        },
+        {
+          "name": "你不懂我多累 (越深情越狼狈)",
+          "artist": "今夜微醺",
+          "score": 0.419
+        },
+        {
+          "name": "空空如也",
+          "artist": "任然",
+          "score": 0.407
+        },
+        {
+          "name": "秋天不回来",
+          "artist": "王强",
+          "score": 0.385
+        }
+      ]
+    },
+    {
+      "i": 94,
+      "ok": true,
+      "ms": 22.5,
+      "reason": "",
+      "error": "",
+      "pool": 500,
+      "cands": 100,
+      "items": [
+        {
+          "name": "交给时间斑驳 (微醺氛围版)",
+          "artist": "温客落",
+          "score": 0.526
+        },
+        {
+          "name": "青春",
+          "artist": "侃侃",
+          "score": 0.51
+        },
+        {
+          "name": "给我一首歌的时间",
+          "artist": "周杰伦",
+          "score": 0.48
+        },
+        {
+          "name": "如果累了就回故乡 (少年版)",
+          "artist": "酷酷里 / 面妹孔佳奇",
+          "score": 0.433
+        },
+        {
+          "name": "告白气球",
+          "artist": "周杰伦",
+          "score": 0.426
+        }
+      ]
+    },
+    {
+      "i": 95,
+      "ok": true,
+      "ms": 13.3,
+      "reason": "",
+      "error": "",
+      "pool": 500,
+      "cands": 100,
+      "items": [
+        {
+          "name": "借过一下 (Live)",
+          "artist": "陈小春",
+          "score": 0.473
+        },
+        {
+          "name": "落了白",
+          "artist": "蒋雪儿Snow.J",
+          "score": 0.473
+        },
+        {
+          "name": "只对你有感觉",
+          "artist": "飞轮海 / 田馥甄",
+          "score": 0.464
+        },
+        {
+          "name": "淋雨的一直是我",
+          "artist": "金发发",
+          "score": 0.424
+        },
+        {
+          "name": "指纹",
+          "artist": "杜宣达",
+          "score": 0.419
+        }
+      ]
+    },
+    {
+      "i": 96,
+      "ok": true,
+      "ms": 12.4,
+      "reason": "",
+      "error": "",
+      "pool": 500,
+      "cands": 100,
+      "items": [
+        {
+          "name": "窗外的泪光 (烟嗓版)",
+          "artist": "烟嗓安野",
+          "score": 0.48
+        },
+        {
+          "name": "酒千盅 憾无穷",
+          "artist": "瀚无穷",
+          "score": 0.46
+        },
+        {
+          "name": "偏偏在错的时光爱你 (深情版)",
+          "artist": "暮雨浔踪",
+          "score": 0.417
+        },
+        {
+          "name": "如果累了就回故乡 (微醺版)",
+          "artist": "落日微醺",
+          "score": 0.416
+        },
+        {
+          "name": "不遗憾",
+          "artist": "李荣浩",
+          "score": 0.412
+        }
+      ]
+    },
+    {
+      "i": 97,
+      "ok": true,
+      "ms": 11.9,
+      "reason": "",
+      "error": "",
+      "pool": 500,
+      "cands": 100,
+      "items": [
+        {
+          "name": "望故乡",
+          "artist": "宋天存",
+          "score": 0.453
+        },
+        {
+          "name": "归去来兮",
+          "artist": "花粥",
           "score": 0.443
         },
         {
-          "name": "回望风雨路",
-          "artist": "王超然",
-          "score": 0.393
+          "name": "琵琶行",
+          "artist": "奇然 / 沈谧仁",
+          "score": 0.411
         },
         {
-          "name": "借二两清风",
-          "artist": "霍东风",
-          "score": 0.392
+          "name": "好想再爱你",
+          "artist": "潘广益",
+          "score": 0.41
         },
         {
-          "name": "爱你 (把我们衣服纽扣互扣)",
-          "artist": "徐俊雅",
-          "score": 0.39
+          "name": "天外来物",
+          "artist": "薛之谦",
+          "score": 0.406
+        }
+      ]
+    },
+    {
+      "i": 98,
+      "ok": true,
+      "ms": 10,
+      "reason": "",
+      "error": "",
+      "pool": 500,
+      "cands": 100,
+      "items": [
+        {
+          "name": "走马",
+          "artist": "摩登兄弟",
+          "score": 0.441
+        },
+        {
+          "name": "연애의 조건 (恋爱的条件)",
+          "artist": "BESTie",
+          "score": 0.44
+        },
+        {
+          "name": "不是我不珍惜 (烟嗓女版)",
+          "artist": "梦姐",
+          "score": 0.404
+        },
+        {
+          "name": "请不要一时兴起",
+          "artist": "陆景钧",
+          "score": 0.401
+        },
+        {
+          "name": "人间",
+          "artist": "王菲",
+          "score": 0.398
         }
       ]
     },
     {
       "i": 99,
       "ok": true,
-      "ms": 34.7,
+      "ms": 16.3,
+      "reason": "",
+      "error": "",
+      "pool": 500,
+      "cands": 100,
+      "items": [
+        {
+          "name": "窗外的泪光 (窗外照着我的月亮)",
+          "artist": "浅浅微醺",
+          "score": 0.537
+        },
+        {
+          "name": "求命运高抬贵手 (烟嗓版)",
+          "artist": "陈磐",
+          "score": 0.505
+        },
+        {
+          "name": "我乘着风飞过来",
+          "artist": "洪辰 / 宁桓宇",
+          "score": 0.463
+        },
+        {
+          "name": "情不自控 (千嬅版live)",
+          "artist": "杨千千",
+          "score": 0.407
+        },
+        {
+          "name": "铁血丹心 (烟嗓版)",
+          "artist": "湫小沐",
+          "score": 0.406
+        }
+      ]
+    },
+    {
+      "i": 100,
+      "ok": true,
+      "ms": 14.6,
       "reason": "",
       "error": "",
       "pool": 500,
@@ -3601,63 +3637,27 @@
         {
           "name": "我在等你",
           "artist": "沐乐团",
-          "score": 0.491
+          "score": 0.49
         },
         {
-          "name": "给我一首歌的时间",
-          "artist": "周杰伦",
-          "score": 0.483
+          "name": "今夜你是否会想起我 (女版)",
+          "artist": "山野葫芦妹",
+          "score": 0.475
         },
         {
-          "name": "南山的艳阳北海的风",
-          "artist": "全幺九",
-          "score": 0.467
-        },
-        {
-          "name": "带我走",
-          "artist": "杨丞琳",
-          "score": 0.427
-        },
-        {
-          "name": "如果累了就回故乡 (微醺版)",
-          "artist": "落日微醺",
-          "score": 0.417
-        }
-      ]
-    },
-    {
-      "i": 100,
-      "ok": true,
-      "ms": 9.9,
-      "reason": "",
-      "error": "",
-      "pool": 500,
-      "cands": 100,
-      "items": [
-        {
-          "name": "想把我唱给你听",
-          "artist": "老狼 / 王婧",
-          "score": 0.465
-        },
-        {
-          "name": "错过缘分也错过了你 (错过了缘分错过你)",
-          "artist": "宸枫",
-          "score": 0.462
-        },
-        {
-          "name": "漠河舞厅",
-          "artist": "戴羽彤",
+          "name": "光阴的故事",
+          "artist": "孙露",
           "score": 0.458
         },
         {
-          "name": "Light the night (点亮夜晚)",
-          "artist": "小恐龙",
-          "score": 0.415
+          "name": "窗外的泪光 (大莉现场版)",
+          "artist": "大莉唱现场",
+          "score": 0.397
         },
         {
-          "name": "Moonride",
-          "artist": "Hearts2Hearts",
-          "score": 0.396
+          "name": "一场游戏一场梦",
+          "artist": "王杰",
+          "score": 0.395
         }
       ]
     }

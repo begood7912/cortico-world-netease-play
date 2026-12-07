@@ -48,7 +48,7 @@ export const MANIFEST = [
 
   // L2 业务层
   { id: 'chain', layer: 'L2', status: 'current', kind: 'internal', entry: ['chain.js'], affects: ['panel', 'chain', 'cards', 'voice'], note: '接力状态机与事件' },
-  { id: 'listen', layer: 'L2', status: 'current', kind: 'internal', entry: ['listening.js'], affects: ['panel', 'chain', 'cards'], note: '采样节拍、30/60/90 触发、安静判定' },
+  { id: 'listen', layer: 'L2', status: 'current', kind: 'internal', entry: ['listening.js', 'listenstats.js'], affects: ['panel', 'chain', 'cards'], note: '采样节拍、30/60/90 触发、安静判定；listenstats.js 是听歌聚合表（唯一权威表，老流水只读一次迁移后归档）' },
   { id: 'cards', layer: 'L2', status: 'current', kind: 'mixed', endpoints: ['model', 'voice'], entry: ['cards.js', 'take.js', 'like.js', 'comment.js', 'her-reply.js', 'liked.js', 'lyric.js'], affects: ['panel', 'cards', 'voice'], note: '三张卡的生成、赞数、歌词、出声' },
   { id: 'reco', layer: 'L2', status: 'current', kind: 'mixed', endpoints: ['netease', 'model'], entry: ['recommend.js', 'chart.js', 'charts.js', 'qweather.js', 'wxreco.js', 'songpool.js'], affects: ['panel', 'reco'], note: '候选合并、打分、缓存与榜单目录；天气实况与「按天气挑歌」（卡片5）' },
   { id: 'idle', layer: 'L2', status: 'current', kind: 'mixed', endpoints: ['model', 'voice', 'netease'], entry: ['idle.js', 'wants.js', 'quiet.js', 'answers.js'], affects: ['panel', 'cards', 'voice'], note: '安静提议、想听清单、气泡回弹' },
