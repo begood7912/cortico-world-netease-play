@@ -993,9 +993,14 @@ export default {
           pNm.textContent = title || (zh ? '没在放歌' : 'Nothing playing');
           pAr.textContent = artist;
           /* 播放器小标签：MPV · 酷狗 / 网易云客户端 …（`ctlState.label`，按 source 上色） */
+          /* #77：本地文件放的那首写「MPV · 本地」，两条标签都一样。 */
+          const localNow = n && n.localFile === true;
+          const localLabel = zh ? 'MPV · 本地' : 'MPV · Local';
           const pkSrc = String((n && n.source) || '');
-          const pkAlias = { netease: 'ne', kugou: 'kg', qq: 'qq' }[pkSrc] || '';
-          const pkLabel = String((n && (zh ? (n.label || n.backend) : (n.labelEn || n.label || n.backend))) || '');
+          const pkAlias = localNow ? '' : ({ netease: 'ne', kugou: 'kg', qq: 'qq' }[pkSrc] || '');
+          const pkLabel = localNow
+            ? localLabel
+            : String((n && (zh ? (n.label || n.backend) : (n.labelEn || n.label || n.backend))) || '');
           pSrcTag.textContent = pkLabel;
           curPlayerLabel = pkLabel;
           pSrcTag.hidden = !pkLabel;
@@ -1012,7 +1017,7 @@ export default {
             ? ({ netease: '网易云', kugou: '酷狗', qq: 'QQ音乐' }[trSrc] || '')
             : ({ netease: 'NetEase', kugou: 'Kugou', qq: 'QQ' }[trSrc] || '');
           const isMpvNow = String((n && n.backend) || '').startsWith('mpv');
-          const trLabel = trName ? `${isMpvNow ? 'MPV · ' : ''}${trName}` : '';
+          const trLabel = localNow ? localLabel : (trName ? `${isMpvNow ? 'MPV · ' : ''}${trName}` : '');
           pSrcTag2.textContent = trLabel;
           pSrcTag2.hidden = !trLabel;
           pSrcTag2.classList.remove('ne', 'kg', 'qq');
@@ -1227,13 +1232,19 @@ export default {
                       : `Did not start: ${want}`, 'bad');
                     setTimeout(() => void tickCtl(), 300);
                   } else if (got && /试听|preview/i.test(got)) {
-                    /* 是这一首，但只给到试听片段（票据没被认 / 版权受限）—— 说清，别当成整首在放。 */
-                    const nm2 = FAIL_SRC_NAME[srcNow] || '';
-                    toast(zh
-                      ? (nm2
-                        ? `${nm2}这个源只给到试听片段（要 VIP / 版权受限）—— 要听整首请选其他源`
-                        : '这首只给到试听片段（要 VIP / 版权受限）—— 要听整首请选其他源')
-                      : 'Only a preview segment — pick another source for the full song', 'bad');
+                    /* 是这一首，但只给到试听片段 —— 说清。
+                       后端已经判好原因（会员到期 / 登录失效带会员到期日），优先照它的原话，
+                       不再一律甩「要 VIP / 版权受限」。 */
+                    if (r && (r.needLogin || r.vipExpired) && (r.message || r.error)) {
+                      toast(String(r.message || r.error), 'bad');
+                    } else {
+                      const nm2 = FAIL_SRC_NAME[srcNow] || '';
+                      toast(zh
+                        ? (nm2
+                          ? `${nm2}这个源只给到试听片段（要 VIP / 版权受限）—— 要听整首请选其他源`
+                          : '这首只给到试听片段（要 VIP / 版权受限）—— 要听整首请选其他源')
+                        : 'Only a preview segment — pick another source for the full song', 'bad');
+                    }
                   }
                 } catch { /* 读不到就不打扰 */ }
               }, 1600);
@@ -2924,10 +2935,12 @@ export default {
               ctx.invoke('dlStart', [{
                 title: String(it.name || ''),
                 artist: String(it.artist || ''),
-                /* 只有网易云那一栏的 id 是网易云 songId，可以直接认；
-                   酷狗给的是 hash / MixSongID，QQ 给的是 songmid / songid，
-                   数字长得像但不是同一套编号，传进去会下错歌 —— 一律交给后端按名搜。 */
-                id: c === 'netease' ? String(it.id || '') : '',
+                /* 2026-12-08（用户口径）：下载跟着**这一栏的音源**走，不再一律去网易云搜。
+                   网易云给 songId；酷狗给 hash（32 位）或 MixSongID；QQ 给 songmid（+ mediaMid）。 */
+                id: c === 'netease' ? String(it.id || '') : String(it.mixSongId || ''),
+                hash: c === 'kugou' ? String(it.hash || '') : '',
+                songmid: c === 'qq' ? String(it.songmid || it.id || '') : '',
+                mediaMid: c === 'qq' ? String(it.mediaMid || '') : '',
                 source: c,
               }]),
               new Promise((_, rej) => {
@@ -3773,9 +3786,12 @@ export default {
           lastCtl = pc;
           const caps = pc.caps || {};
           const label = String(pc.label || '');
+          /* #77（用户口径 2026-12-08）：本地文件放的时候，标签写「MPV · 本地」。 */
+          const localNow = pc.localFile === true;
+          const localLabel = zh ? 'MPV · 本地' : 'MPV · Local';
           const playing = pc.playing === true;
           const idle = !pc.ok || (!playing && !String(pc.title || '').trim());
-          ctlSrc.textContent = label || (zh ? '播放器' : 'Player');
+          ctlSrc.textContent = localNow ? localLabel : (label || (zh ? '播放器' : 'Player'));
           const viaText = String((zh ? pc.via : pc.viaEn) || pc.via || '');
           ctlVia.textContent = viaText ? `${zh ? '识别' : 'via'} · ${viaText}` : '';
           ctlVia.title = pc.detected ? `detected: ${pc.detected}` : '';
@@ -3787,7 +3803,7 @@ export default {
             ? ({ netease: '网易云', kugou: '酷狗', qq: 'QQ音乐' }[trSrc] || '')
             : ({ netease: 'NetEase', kugou: 'Kugou', qq: 'QQ' }[trSrc] || '');
           const isMpvNow = String(pc.backend || '').startsWith('mpv');
-          const trLabel = trName ? `${isMpvNow ? 'MPV · ' : ''}${trName}` : '';
+          const trLabel = localNow ? localLabel : (trName ? `${isMpvNow ? 'MPV · ' : ''}${trName}` : '');
           ctlSrc2.textContent = trLabel;
           ctlSrc2.hidden = !trLabel;
           ctlSrc2.classList.remove('ne', 'kg', 'qq');
@@ -3798,6 +3814,13 @@ export default {
           btnPrev.disabled = !caps.prev;
           btnNext.disabled = !caps.next;
           btnToggle.disabled = !caps.playpause;
+          /* #77（用户口径 2026-12-08）：这首就是本机文件放的 → 下载没有必要，按钮直接不可用（变灰）。
+             下载进行中（dlBusy / busy 标记）时也保持不可用，别被这一帧重新点亮。 */
+          const dlLock = localNow || btnDl.classList.contains('np-ctl-busy');
+          btnDl.disabled = dlLock;
+          btnDl.title = localNow
+            ? (zh ? '这首就是本机文件，不用再下载' : 'This track is already on this PC')
+            : (zh ? '把这首存到本机（MP3 / FLAC，带标题歌手专辑与封面）' : 'Save this track to this PC (MP3 / FLAC with tags and cover)');
           btnToggle.textContent = playing ? (zh ? '暂停' : 'Pause') : (zh ? '播放' : 'Play');
           /* 播放列表 / 播放模式：只有 MPV 有这些队列；客户端后端按钮禁用但位置留着（变灰不可点）。 */
           if (!caps.list) { queueOpen = false; queueSig = ''; }
@@ -4089,8 +4112,12 @@ export default {
             const r = await ctx.invoke('dlStart', [{
               title: nowTitle,
               artist: String(pc.artist || ''),
-              // 网易云的歌带 songId 就直接认（不搜）；酷狗 hash / QQ songmid 不是网易云 key，交给后端按名搜
+              /* 2026-12-08（用户口径）：下载跟着当前音源走 —— 下的是正在听的这一版，不跨源搜。
+                 三家的 key 各给各的：网易云 songId / 酷狗 32 位 hash / QQ songmid+mediaMid。 */
               id: String(pc.trackId || ''),
+              hash: String(pc.trackHash || ''),
+              songmid: String(pc.trackSongmid || ''),
+              mediaMid: String(pc.trackMediaMid || ''),
               source: String(pc.trackSource || ''),
             }]);
             /* 3.0.14：同搜索页 —— 宿主回 { error } 也算没开始。 */
@@ -5155,7 +5182,7 @@ export default {
               vipQuery: '正在查…',
               vipNoPwd: '缺登录凭据 · 点上面「登录并获取 ID」补一次',
               vipHint: '点这一行查 / 刷新（直接问酷狗会员中心）',
-              foot: 'token 只存本机配置；浏览器登录态在 %LOCALAPPDATA%\\netease-play\\kugou-profile，删掉那个目录等于退出登录。mpv 默认装在 D:\\Dev\\mpvx（这台机器没有可写的 D 盘时会自动落到 C 盘），路径不用手改 —— 下载和状态那一行在「播放器」卡里（三档 MPV 共用）。',
+              foot: 'token 只存本机配置；浏览器登录态在 %LOCALAPPDATA%\\netease-play\\kugou-profile，删掉那个目录等于退出登录。',
             }
             : {
               title: 'Kugou account',
@@ -5187,7 +5214,7 @@ export default {
               vipQuery: 'Checking…',
               vipNoPwd: 'sign-in proof missing · hit "Sign in & fetch ID" once',
               vipHint: 'Click to check / refresh (asks the kugou membership center)',
-              foot: 'The token lives in the local config only; the login state lives in %LOCALAPPDATA%\\netease-play\\kugou-profile. mpv defaults to D:\\Dev\\mpvx (falls back to C: when no writable D: drive exists); its download row lives in the player card (shared by all MPV backends).',
+              foot: 'The token lives in the local config only; the login state lives in %LOCALAPPDATA%\\netease-play\\kugou-profile. ',
             };
 
           const opts = { title: k.title, en: k.en, desc: '', defaultOpen: true };
@@ -6522,7 +6549,6 @@ export default {
               guid: '设备 guid',
               at: '上次登录',
               tier: '音质',
-              mpv: 'MPV',
               none: '未配置',
               login: '登录并获取',
               logging: '正在等窗口里的登录…（最多 20 秒）',
@@ -6547,7 +6573,7 @@ export default {
               vipQuery: '正在查…',
               vipHint: '点这一行查 / 刷新（直接问 QQ 音乐会员接口）',
               vipLevel: '会员等级',
-              foot: 'cookie 只存本机配置；登录窗口的 profile 在 %LOCALAPPDATA%\\netease-play\\qq-profile，删掉那个目录等于退出登录。mpv 默认装在 D:\\Dev\\mpvx（没有可写的 D 盘时自动落到 C 盘）。',
+              foot: 'cookie 只存本机配置；登录窗口的 profile 在 %LOCALAPPDATA%\\netease-play\\qq-profile，删掉那个目录等于退出登录。',
             }
             : {
               title: 'QQ Music account',
@@ -6558,7 +6584,6 @@ export default {
               guid: 'Device guid',
               at: 'Signed in at',
               tier: 'Quality',
-              mpv: 'MPV',
               none: 'not set',
               login: 'Sign in & fetch',
               logging: 'Waiting for the sign-in… (up to 20s)',
@@ -6583,7 +6608,7 @@ export default {
               vipQuery: 'Checking…',
               vipHint: 'Click to check / refresh (asks the QQ Music VIP endpoint)',
               vipLevel: 'VIP level',
-              foot: 'The cookie stays in the local config; the login window profile lives in %LOCALAPPDATA%\\netease-play\\qq-profile. mpv defaults to D:\\Dev\\mpvx (falling back to C:).',
+              foot: 'The cookie stays in the local config; the login window profile lives in %LOCALAPPDATA%\\netease-play\\qq-profile. Deleting that folder signs you out.',
             };
 
           const opts = { title: k.title, en: k.en, desc: '', defaultOpen: true };
@@ -6692,7 +6717,6 @@ export default {
             addRow(rows, k.guid, snap.guid || k.none, !snap.guid);
             addRow(rows, k.at, snap.at ? new Date(snap.at).toLocaleString() : k.none, !snap.at);
             addRow(rows, k.tier, snap.tier || '320k');
-            addRow(rows, k.mpv, snap.mpv ? (snap.mpvPath || 'mpv.exe') : '未找到', !snap.mpv);
             paintQqVipNote();
           }
 
@@ -6797,6 +6821,264 @@ export default {
         }
 
 
+        function buildLyricCard() {
+          const c = typeof ui.foldSheet === 'function'
+            ? ui.foldSheet.call(ui, 'set-lyric', { title: zh ? '歌词窗' : 'Lyric window', en: 'Lyric', desc: '', defaultOpen: false })
+            : ui.sheet({ title: zh ? '歌词窗' : 'Lyric', desc: '', defaultOpen: false });
+
+          let lyr = {};
+          const conf = () => (lyr && lyr.conf) || {};
+
+          async function save(patch) {
+            try {
+              const r = await call('lyricSet', { patch });
+              if (r && r.conf) lyr = { ...lyr, conf: r.conf, running: r.conf.on === true };
+            } catch (e) { /* 下一次 snapshot 会纠正 */ }
+            paint();
+          }
+
+          const onBox = ui.checkbox(zh ? '显示歌词窗' : 'Show window', { checked: false, onChange: (v) => void save({ on: v === true }) });
+          const ctBox = ui.checkbox(zh ? '鼠标穿透（勾上点不到，取消后可拖动和缩放）' : 'Click-through', { checked: true, onChange: (v) => void save({ clickThrough: v === true }) });
+          const bgBox = ui.checkbox(zh ? '显示背景' : 'Background', { checked: true, onChange: (v) => void save({ showBg: v === true }) });
+          const textBgBox = ui.checkbox(zh ? '不显示背景时，给每行文字垫一块底色' : 'Text backdrop when no background', { checked: false, onChange: (v) => void save({ textBg: v === true }) });
+          // 浓淡：0 = 完全看不见，100 = 现在的效果（歌词）
+          const opRange = doc.createElement('input');
+          opRange.type = 'range'; opRange.min = '0'; opRange.max = '100'; opRange.step = '1'; opRange.value = '100';
+          opRange.className = 'np-ly-range';
+          const opVal = el('span', 'np-ly-rangeval', '100');
+          const opRow = el('div', 'np-ly-row');
+          opRow.append(el('span', 'np-ly-src', zh ? '歌词不透明度' : 'Lyric opacity'), opRange, opVal);
+          // 拖动时只更新数字，松手才写配置（避免每像素写一次文件）
+          opRange.addEventListener('input', () => { opVal.textContent = opRange.value; });
+          opRange.addEventListener('change', () => {
+            const v = Math.max(0, Math.min(100, Math.round(Number(opRange.value) || 0)));
+            void save({ textOpacity: v });
+          });
+          // AI 那一行单独一档浓淡
+          const aiOpRange = doc.createElement('input');
+          aiOpRange.type = 'range'; aiOpRange.min = '0'; aiOpRange.max = '100'; aiOpRange.step = '1'; aiOpRange.value = '100';
+          aiOpRange.className = 'np-ly-range';
+          const aiOpVal = el('span', 'np-ly-rangeval', '100');
+          const aiOpRow = el('div', 'np-ly-row');
+          aiOpRow.append(el('span', 'np-ly-src', zh ? 'AI字体不透明度' : 'AI opacity'), aiOpRange, aiOpVal);
+          aiOpRange.addEventListener('input', () => { aiOpVal.textContent = aiOpRange.value; });
+          aiOpRange.addEventListener('change', () => {
+            const v = Math.max(0, Math.min(100, Math.round(Number(aiOpRange.value) || 0)));
+            void save({ aiOpacity: v });
+          });
+          const themeBox = ui.checkbox(zh ? '跟随宿主主题（颜色取客户端当前配色）' : 'Follow host theme', { checked: false, onChange: (v) => void save({ themeFollow: v === true }) });
+
+          /* 跟随主题的取色区：勾上才展开。五条槽位，点一行摊开这行的全部主题色卡，
+             点色卡就直接给这个槽位换色 —— 面板里也能「看到颜色再挑」。 */
+          const TSLOTS = [
+            ['lyric', zh ? '当前歌词' : 'Lyric'],
+            ['speak', zh ? '下一句' : 'Next'],
+            ['ai', zh ? 'AI 行' : 'AI'],
+            ['outline', zh ? '描边' : 'Outline'],
+            ['bg', zh ? '背景底板' : 'Backdrop'],
+          ];
+          let tpal = null;
+          let tmode = 'light';
+          let tactive = '';
+          let tlast = 0;
+          const themeWrap = el('div', 'np-ly-theme');
+          const themeHead = el('div', 'np-ly-theme-hd');
+          const themeRowsBox = el('div', 'np-ly-theme-rows');
+          themeWrap.append(themeHead, themeRowsBox);
+          themeWrap.style.display = 'none';
+
+          const tmap = () => (conf().themeMap || {});
+          const tcur = () => (!tpal ? {} : (tmode === 'dark' ? (tpal.darkPal || {}) : (tpal.light || {})));
+
+          async function loadTheme() {
+            try {
+              const r = await call('lyricThemePalette');
+              tpal = r && r.ok ? r : null;
+              if (tpal) tmode = tpal.dark ? 'dark' : 'light';
+            } catch (e) { tpal = null; }
+            renderTheme();
+          }
+          /* 主题文件可能被用户在客户端里换掉，节流 30 秒重读一次。 */
+          function ensureTheme() {
+            const now = Date.now();
+            if (tpal && now - tlast < 30000) return;
+            tlast = now;
+            void loadTheme();
+          }
+
+          function renderTheme() {
+            const on = conf().themeFollow === true;
+            themeWrap.style.display = on ? '' : 'none';
+            if (!on) return;
+            const cur = tcur();
+            const map = tmap();
+            themeHead.replaceChildren();
+            if (!tpal) {
+              themeHead.append(el('span', 'np-ly-theme-s', zh ? '读不到客户端的 theme.json' : 'theme.json not found'));
+            } else {
+              themeHead.append(el('span', 'np-ly-theme-s', (tpal.name || (zh ? '当前方案' : 'theme')) + (tmode === 'dark' ? (zh ? ' · 深色' : ' · dark') : (zh ? ' · 浅色' : ' · light'))));
+              [['light', zh ? '浅色' : 'Light'], ['dark', zh ? '深色' : 'Dark']].forEach(([v, label]) => {
+                const b = el('button', 'np-ly-mode' + (tmode === v ? ' on' : ''), label);
+                b.onclick = () => { tmode = v; renderTheme(); };
+                themeHead.append(b);
+              });
+            }
+            themeRowsBox.replaceChildren();
+            TSLOTS.forEach(([k, label]) => {
+              const row = el('div', 'np-ly-th-row' + (tactive === k ? ' on' : ''));
+              const sw = el('span', 'np-ly-th-sw');
+              sw.style.background = cur[map[k]] ? String(cur[map[k]]) : 'transparent';
+              row.append(el('span', 'np-ly-th-nm', label), sw,
+                el('span', 'np-ly-th-key', ((map[k] || '-') + ' ' + (cur[map[k]] || '')).trim()),
+                el('span', 'np-ly-th-more', tactive === k ? '▲' : '▼'));
+              row.onclick = () => { tactive = (tactive === k ? '' : k); renderTheme(); };
+              themeRowsBox.append(row);
+              if (tactive !== k) return;
+              const tray = el('div', 'np-ly-th-tray');
+              Object.keys(cur).forEach((ck) => {
+                const sc = el('div', 'np-ly-th-sc' + (map[k] === ck ? ' on' : ''));
+                const dot = el('span', 'np-ly-th-i');
+                dot.style.background = String(cur[ck] || '');
+                sc.append(dot, el('span', 'np-ly-th-b', ck));
+                sc.onclick = (e) => {
+                  e.stopPropagation();
+                  void save({ themeMap: { ...map, [k]: ck } });
+                };
+                tray.append(sc);
+              });
+              themeRowsBox.append(tray);
+            });
+          }
+          const aiBox = ui.checkbox(zh ? '显示第一行：AI 说的话' : 'AI line', { checked: true, onChange: (v) => void save({ showAi: v === true }) });
+          const lyricBox = ui.checkbox(zh ? '显示歌词' : 'Lyric lines', { checked: true, onChange: (v) => void save({ showLyric: v === true }) });
+
+          const layoutHost = el('div', 'np-pl-sel');
+          const rowsHost = el('div', 'np-pl-sel');
+          const zorderHost = el('div', 'np-pl-sel');
+          /* 只留字号：颜色由「跟随宿主主题」决定；字号也只有一套，不再按音源分。 */
+          const sizeIn = doc.createElement('input');
+          sizeIn.type = 'number'; sizeIn.min = '10'; sizeIn.max = '80'; sizeIn.step = '1';
+          sizeIn.className = 'np-list-num';
+          const aiSizeIn = doc.createElement('input');
+          aiSizeIn.type = 'number'; aiSizeIn.min = '8'; aiSizeIn.max = '60'; aiSizeIn.step = '1';
+          aiSizeIn.className = 'np-list-num';
+
+          const applyStyle = () => {
+            const size = Math.min(80, Math.max(10, Number(sizeIn.value) || 20));
+            void save({ lyricSize: size, speakSize: size });
+          };
+          sizeIn.addEventListener('change', applyStyle);
+          // AI 那一行单独一个字号：窗口那边按「窗口宽度 + 这个字号」量宽度切屏
+          const applyAiSize = () => {
+            const v = Math.min(60, Math.max(8, Math.round(Number(aiSizeIn.value) || 14)));
+            void save({ aiSize: v });
+          };
+          aiSizeIn.addEventListener('change', applyAiSize);
+
+          const styleRow = el('div', 'np-ly-row');
+          styleRow.append(
+            el('span', 'np-ly-src', zh ? '字号' : 'size'), sizeIn,
+            el('span', 'np-ly-src', zh ? 'AI字号' : 'AI size'), aiSizeIn,
+          );
+
+          const previewBtn = ui.button(zh ? '试一句' : 'Preview', { size: 'sm', variant: 'primary', onClick: () => void preview() });
+          const status = el('p', 'np-muted np-ly-status', '');
+
+          c.body.append(
+            onBox.el,
+            el('div', 'np-kg-label', zh ? '版式' : 'Layout'),
+            layoutHost,
+            el('div', 'np-kg-label', zh ? '歌词行数' : 'Lyric rows'),
+            rowsHost,
+            el('p', 'np-muted np-ly-status', zh ? '单行＝只有当前这句；双行＝当前句＋下一句。AI 那句算第一行，不算在歌词行数里。' : 'One = current line only; two = current + next.'),
+            el('div', 'np-kg-label', zh ? '层级' : 'Z-order'),
+            zorderHost,
+            ctBox.el,
+            bgBox.el,
+            textBgBox.el,
+            opRow,
+            aiOpRow,
+            themeBox.el,
+            themeWrap,
+            aiBox.el,
+            lyricBox.el,
+            el('div', 'np-kg-label', zh ? '字号' : 'Size'),
+            styleRow,
+            previewBtn,
+            status,
+          );
+
+          async function preview() {
+            try {
+              const r = await call('lyricPreview', {
+                text: zh ? '背负着梦 也扛着生活' : 'Carrying a dream',
+                next: zh ? '以为翻过这座山丘' : 'Thought I crossed the hill',
+                ai: zh ? '她说：这一句我挺喜欢的' : 'She says: I like this line',
+              });
+              status.textContent = r && r.running ? (zh ? '已拉起窗口，看屏幕' : 'Window up') : (zh ? '窗口没起来，看 data\\lyricwin.log' : 'Not started');
+            } catch (e) {
+              status.textContent = String((e && e.message) || e);
+            }
+          }
+
+          function paint() {
+            const cfg = conf();
+            if (onBox.setChecked) onBox.setChecked(cfg.on === true);
+            if (ctBox.setChecked) ctBox.setChecked(cfg.clickThrough !== false);
+            if (bgBox.setChecked) bgBox.setChecked(cfg.showBg !== false);
+            if (textBgBox.setChecked) textBgBox.setChecked(cfg.textBg === true);
+            const opv = Number(cfg.textOpacity);
+            opRange.value = String(Number.isFinite(opv) ? Math.round(opv) : 100);
+            opVal.textContent = opRange.value;
+            const aopv = Number(cfg.aiOpacity);
+            aiOpRange.value = String(Number.isFinite(aopv) ? Math.round(aopv) : 100);
+            aiOpVal.textContent = aiOpRange.value;
+            if (themeBox.setChecked) themeBox.setChecked(cfg.themeFollow === true);
+            if (aiBox.setChecked) aiBox.setChecked(cfg.showAi !== false);
+            if (lyricBox.setChecked) lyricBox.setChecked(cfg.showLyric !== false);
+            layoutHost.innerHTML = '';
+            layoutHost.append(ui.segmented(
+              [{ value: 'bar', label: zh ? '横条' : 'Bar' }, { value: 'column', label: zh ? '竖排' : 'Column' }],
+              { value: cfg.layout || 'bar', onSelect: (v) => void save({ layout: v }) },
+            ).el);
+            rowsHost.innerHTML = '';
+            rowsHost.append(ui.segmented(
+              [{ value: 'single', label: zh ? '单行' : 'One' }, { value: 'double', label: zh ? '双行' : 'Two' }],
+              { value: cfg.lyricRows === 'single' ? 'single' : 'double', onSelect: (v) => void save({ lyricRows: v }) },
+            ).el);
+            zorderHost.innerHTML = '';
+            zorderHost.append(ui.segmented(
+              [
+                { value: 'top', label: zh ? '置顶' : 'Top' },
+                { value: 'normal', label: zh ? '普通' : 'Normal' },
+                { value: 'bottom', label: zh ? '沉到桌面' : 'Desktop' },
+              ],
+              { value: cfg.zorder || 'top', onSelect: (v) => void save({ zorder: v }) },
+            ).el);
+            ensureTheme();
+            renderTheme();
+            const st = cfg;
+            sizeIn.value = String(st.lyricSize || 20);
+            aiSizeIn.value = String(Math.max(8, Math.round(Number(st.aiSize) || 14)));
+
+            status.textContent = lyr && lyr.running
+              ? (zh ? ('窗口在跑 · ' + (cfg.layout === 'column' ? '竖排' : '横条') + ' · ' + (cfg.clickThrough ? '穿透中' : '可拖可缩放'))
+                    : 'running')
+              : (zh ? '窗口没跑（打开「显示歌词窗」或点「试一句」会自动拉起）' : 'not running');
+          }
+
+          async function loadSnapshot() {
+            try {
+              const s = await call('snapshot');
+              if (s && s.lyric) { lyr = s.lyric; paint(); }
+            } catch (e) { /* 读不到就保持上一次的 */ }
+          }
+
+          cardPainters.push(function () { paint(); void loadSnapshot(); });
+          return c;
+        }
+
+        const lyricCard = buildLyricCard();
         const modelCard = buildModelCard();
         const playerCard = buildPlayerCard();
         const neteaseCard = buildNeteaseCard();
@@ -6807,7 +7089,7 @@ export default {
         const qqCard = buildQQCard();
 
         /* 0.2.48：新顺序 —— 天气 / 播放器 / 网易云账号 / 酷狗账号 / QQ 音乐 / 模型来源 / 页脚。 */
-        root.append(qweatherCard.el, playerCard.el, neteaseCard.el, kugouCard.el, qqCard.el, modelCard.el, foot);
+        root.append(qweatherCard.el, lyricCard.el, playerCard.el, neteaseCard.el, kugouCard.el, qqCard.el, modelCard.el, foot);
 
         function paintNote() {
           statusLine.textContent = note ? note.text : '';

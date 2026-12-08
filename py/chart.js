@@ -114,6 +114,9 @@ function normalize(list, trackCount) {
       album: String((s.al && s.al.name) || (s.album && s.album.name) || ''),
       // 第 111 节：时长（毫秒）。tracks 本来就有 dt，以前白扔了
       durMs: Number(s.dt || s.duration || 0) || 0,
+      /* 2026-12-08（用户口径）：把接口自带的付费标识存下来（0 免费 / 1 VIP / 4 付费专辑 / 8 免费低音质）。
+         原始 /api/song/detail 每条都有 fee，以前 normalize 只挑名字/歌手，把这格丢了。 */
+      fee: Number(s.fee) || 0,
       // 榜内名次（1 = 榜首），顺序就是榜单自己排的位置；rankOf = 该榜总曲数，
       // 跨榜比较必须用 rank/rankOf 的百分位，不能拿绝对名次直接比。
       rank: i + 1,

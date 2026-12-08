@@ -150,7 +150,7 @@
     },
     {
       "name": "netease_ctl",
-      "description": "控制当前播放器。对方说「停止播放 / 别放了 / 先停一下」时用 action=stop；stop 只暂停出声，不退出客户端、也不关 MPV。也支持 pause / play / toggle / next / prev / volume。当前是 QQ 音乐档时，这五个动作都走它自己的命令行（约 0.2 秒）；客户端没开着会回「QQ 音乐没打开」——**别为了暂停去点歌把客户端拉起来**，把这句话原样告诉对方即可。不要用它点歌；点歌仍用 netease_play。",
+      "description": "控制当前播放器。对方说「停止播放 / 别放了 / 先停一下」时用 action=stop；stop 只暂停出声，不退出客户端、也不关 MPV。也支持 pause / play / toggle / next / prev / volume。队列（只有 MPV 那三档有）：action=list 报队列和播到第几首；jump 跳到第 N 首（index 从 1 数）；remove 删掉第 N 首；mode 切播放模式（off 顺序 / loop 列表循环 / shuffle 随机 / single 单曲循环）。当前是 QQ 音乐档时，这五个动作都走它自己的命令行（约 0.2 秒）；客户端没开着会回「QQ 音乐没打开」——**别为了暂停去点歌把客户端拉起来**，把这句话原样告诉对方即可。不要用它点歌；点歌仍用 netease_play。",
       "parameters": {
         "type": "object",
         "properties": {
@@ -163,13 +163,31 @@
               "toggle",
               "next",
               "prev",
-              "volume"
+              "volume",
+              "list",
+              "jump",
+              "remove",
+              "mode"
             ],
-            "description": "stop 和 pause 都是暂停；play 继续；toggle 切换；next/prev 上下首；volume 需要同时给 volume"
+            "description": "stop 和 pause 都是暂停；play 继续；toggle 切换；next/prev 上下首；volume 需要同时给 volume；list 读队列；jump/remove 需要同时给 index（第几首，从 1 数）；mode 需要同时给 mode"
           },
           "volume": {
             "type": "number",
             "description": "action=volume 时的目标音量 0-100"
+          },
+          "index": {
+            "type": "number",
+            "description": "action=jump/remove 时第几首，从 1 数（队列里第一首是 1）"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "off",
+              "loop",
+              "shuffle",
+              "single"
+            ],
+            "description": "action=mode 时的模式：off 顺序、loop 列表循环、shuffle 随机、single 单曲循环"
           }
         },
         "required": [

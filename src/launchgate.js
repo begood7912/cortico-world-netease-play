@@ -8,44 +8,38 @@
  *
  * 只挡「冷启」：已经跑着的客户端该用就用，不受这个闸影响。
  */
-import { readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { DATA_DIR, ensureDir } from './store.js';
 
-const GATE_FILE = join(DATA_DIR, '.launch-gate.json');
+/* 一个音源一个文件（data\.launch-gate\<音源>.json）。
+   以前是一张总表 .launch-gate.json，谁写都整份覆盖：并行跑测试时几个进程互相把别人的
+   记录刷掉，跨进程闸就时灵时不灵。改成按音源分文件，各写各的，不再互相踩。 */
+const GATE_DIR = join(DATA_DIR, '.launch-gate');
 
-function readAll() {
-  try {
-    const j = JSON.parse(readFileSync(GATE_FILE, 'utf8'));
-    return j && typeof j === 'object' ? j : {};
-  } catch {
-    return {};
-  }
+function fileOf(name) {
+  const key = str(name).replace(/[^\w\-.]/g, '_') || '_';
+  return join(GATE_DIR, `${key}.json`);
 }
 
 /** 这个音源最近 ms 毫秒内被冷启过没有（看落盘时间戳，跨进程有效）。 */
 export function launchRecent(name, ms = 45000) {
-  const at = Number(readAll()[str(name)] || 0);
+  let at = 0;
+  try { at = Number(JSON.parse(readFileSync(fileOf(name), 'utf8')).at || 0); } catch { at = 0; }
   return at > 0 && Date.now() - at < ms;
 }
 
 /** 记一笔冷启时间。 */
 export function noteLaunch(name) {
   try {
-    const all = readAll();
-    all[str(name)] = Date.now();
-    ensureDir(DATA_DIR);
-    writeFileSync(GATE_FILE, JSON.stringify(all), 'utf8');
+    ensureDir(GATE_DIR);
+    writeFileSync(fileOf(name), JSON.stringify({ at: Date.now() }), 'utf8');
   } catch { /* 记不下就退回「没闸」，不影响启动 */ }
 }
 
 /** 清掉某个音源的记录（用户手动重启客户端后想立刻再拉一次时用）。 */
 export function clearLaunch(name) {
-  try {
-    const all = readAll();
-    delete all[str(name)];
-    writeFileSync(GATE_FILE, JSON.stringify(all), 'utf8');
-  } catch { /* 忽略 */ }
+  try { unlinkSync(fileOf(name)); } catch { /* 没有就不挡 */ }
 }
 
 function str(v) {

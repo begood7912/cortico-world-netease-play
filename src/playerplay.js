@@ -29,6 +29,7 @@ import { logPlay } from './play.js';
 import { sourceOfBackend, deriveSong, readinessOf, readinessFor, stripPreviewTitle } from './playspec.js';
 import { qqPlaySongid, qqExe } from './qqclient.js';
 import { songidOf, rememberMid } from './qqid.js';
+import { findLocalSong } from './localplay.js';
 
 const str = (v) => String(v == null ? '' : v).trim();
 
@@ -206,6 +207,62 @@ export async function playOnce(cfg, s, by, backendId, opts = {}) {
      这段判定已收进 playspec.deriveSong（看 idSource 和 id 的形状），这里只取结果。 */
   let mixSongId = str(carried.mixSongId);
 
+  /* #77（用户口径 2026-12-08）：**动手放之前先对一眼本地库** ——
+     下载目录里已经有这首歌（歌名完全对上、歌手对得上）就直接标「本地已有」并把本地文件交给 MPV；
+     不看音源、不取链、不查 ID（后面的串号核对/时长补查也一律跳过）。
+     只对 MPV 三档生效；客户端档（网易云客户端 / 酷狗客户端）原样不动。
+     本地文件放不进去（删了 / 坏了）才落回远端链路，不在这里报失败。 */
+  if (/^mpv-/.test(backendId) && opts.localFile !== false) {
+    const hit = findLocalSong(c, { title, artist });
+    if (hit) {
+      let lr = null;
+      try {
+        const lmeta = {
+          title, artist, id, hash, albumId, mixSongId,
+          songmid: str(carried.songmid), mediaMid: str(carried.mediaMid),
+          source: backendSource, ...listOpts,
+        };
+        lr = enqueue ? await mpvio.enqueueUrl(hit.file, lmeta) : await mpvio.playUrl(hit.file, lmeta);
+      } catch (e) {
+        lr = { ok: false, error: String((e && e.message) || e) };
+      }
+      if (lr && lr.ok) {
+        logPlay({ ev: 'local.file', backend: backendId, title, artist, file: hit.file });
+        /* 2026-12-08：本地文件这条路以前直接 return，账本和「安静」状态都跳过了 ——
+           用本机文件放歌时点歌次数永远是 0。记账口径与远端那条完全一致。 */
+        if (by === 'user' || by === undefined) {
+          try {
+            recordPick({
+              songId: id || hash || mixSongId || str(carried.songmid),
+              name: title, artist, client: backendId,
+            });
+          } catch { /* 记账失败不影响播放 */ }
+        }
+        markIdleAnswered();
+        clearQuiet('played');
+        let dm = 0;
+        try {
+          const rec = getTrack(backendSource, { id, hash: hash || highHash || sqHash, songmid: str(carried.songmid) });
+          dm = Number(rec && rec.durationMs) || 0;
+        } catch { /* 查不到时长不影响播放 */ }
+        return {
+          ok: true,
+          title,
+          artist,
+          reason: 'local-file',
+          origin,
+          local: true,
+          localFile: hit.file,
+          message: enqueue ? `已加入队列：${title}（本地已有）` : `MPV 正在放：${title}（本地已有）`,
+          ms: Date.now() - t0,
+          backend: backendId,
+          ...(dm > 0 ? { durationMs: Math.round(dm) } : {}),
+        };
+      }
+      logPlay({ ev: 'local.fail', backend: backendId, title, file: hit.file, why: String((lr && (lr.error || lr.reason)) || '').slice(0, 120) });
+    }
+  }
+
   /* 0.2.40：先核对 ID/hash 和歌名是不是同一首。
      切歌串 ID 时（如《斑马》拿着《永夜》的 hash），旧歌手也不能信；
      自动反查出正式原唱后再按歌名+歌手重搜，绝不拿旧 hash 去取链。 */
@@ -357,6 +414,7 @@ export async function playOnce(cfg, s, by, backendId, opts = {}) {
     }
     return out;
   };
+
 
   try {
     if (backendId === 'kugou-client') {
@@ -632,9 +690,16 @@ export async function playOnce(cfg, s, by, backendId, opts = {}) {
            否则是票据（qm_keyst）没被服务端认，文案要说对，别一律甩「VIP 到期」。 */
         const vip = (got.recheck && got.recheck.vip) || {};
         const expired = Boolean(vip.ok && vip.expired);
+        /* 会员还在有效期内却只给试听 = 票据（qm_keyst）废了，不是没会员。
+           这时即使 qqVkey 那边因为 60 秒冷却没把 needLogin 带回来（qqNeedLogin=false），
+           也要按会员数据自己判一次 —— 否则提示会降级成「只拿到试听片段」，把原因说错。 */
+        const vipValid = Boolean(vip.ok && !vip.expired);
+        const vipEnd = String(vip.endDate || vip.endAt || '');
         const txt = expired
-          ? `《${title}》QQ 音乐 VIP 已到期，只能试听 60 秒`
-          : `《${title}》QQ 音乐只给到 60 秒试听（登录票据没被认，重新登录一次再试）`;
+          ? `《${title}》QQ 音乐 VIP 已到期${vipEnd ? `（${vipEnd}）` : ''}，只能试听 60 秒`
+          : vipValid
+            ? `《${title}》QQ 音乐登录失效了（会员到 ${vipEnd || '未过期'} 仍有效），只能试听 60 秒 —— 重新登录一次就能整首`
+            : `《${title}》QQ 音乐只给到 60 秒试听（登录票据没被认，重新登录一次再试）`;
         return finish({
           ok: false,
           error: txt,
@@ -644,7 +709,8 @@ export async function playOnce(cfg, s, by, backendId, opts = {}) {
           durationSource: 'qq',
           state: 'need-vip',
           vipExpired: expired,
-          needLogin: qqNeedLogin && !expired,
+          needLogin: Boolean(qqNeedLogin || vipValid),
+          vipEnd: expired ? '' : vipEnd,
           recheck: got.recheck || null,
         });
       }
@@ -681,6 +747,10 @@ export async function playOnce(cfg, s, by, backendId, opts = {}) {
           title: nm, artist: ar, durationMs: durMs0,
         });
       } catch { /* 写不进去不影响这次播放 */ }
+      /* 落到试听档但允许入队（非 fullOnly）时同理：会员有效就不是「没会员」，是票据废了。
+         冷却期内 qqVkey 可能没带 needLogin，这里按会员数据自己补一次。 */
+      const vpv = (got.recheck && got.recheck.vip) || {};
+      const pvLogin = Boolean(qqNeedLogin || (vpv.ok && !vpv.expired));
       return finish({
         ok: true,
         title: finalTitle,
@@ -692,7 +762,8 @@ export async function playOnce(cfg, s, by, backendId, opts = {}) {
         durationSource: 'qq',
         preview: Boolean(got.preview),
         tier: got.tier,
-        needLogin: qqNeedLogin && Boolean(got.preview),
+        needLogin: pvLogin && Boolean(got.preview),
+        vipEnd: pvLogin && got.preview ? String(vpv.endDate || vpv.endAt || '') : '',
       });
     }
 

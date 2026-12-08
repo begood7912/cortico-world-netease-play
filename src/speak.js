@@ -18,6 +18,9 @@ import { fileURLToPath } from 'node:url';
 import { external } from './log.js';
 import * as winvoice from './winvoice.js';
 import * as edgevoice from './edgevoice.js';
+/* 4.0.20（用户口径）：她开口说的这句话同时进歌词窗第一行。
+   只在这里挂一处 —— 播报、回答、任何走 speak() 的地方都算「AI 说的话」。 */
+import { lyricAi } from './lyricfeed.js';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const PKG_ROOT = join(HERE, '..');
@@ -351,6 +354,8 @@ export async function speak({ text, url = DEFAULT_URL, voice, speed, timeoutMs =
 
   // mp3 48kbps ≈ 6 KB/秒，够给日志和「播了多久」估个值
   const secs = mp3 ? Math.round(((mp3Bytes(mp3) / 6000) + 0) * 10) / 10 : Math.round(wavSec(buf) * 10) / 10;
+  /* 歌词窗第一行 = 她刚说的这句；念完再留 3 秒，念多久就留多久 */
+  try { lyricAi(say, Math.max(4000, Math.round((Number(secs) || 0) * 1000) + 3000), Math.round((Number(secs) || 0) * 1000)); } catch { /* 窗口没开就算了 */ }
   return { ok: true, bytes: mp3 ? mp3Bytes(mp3) : buf.length, msSynth, secs, segs, padMs: mp3 ? 0 : PAD_HEAD_MS, engine: mp3 ? 'edge' : (useWin ? 'windows' : 'gpt') };
 }
 

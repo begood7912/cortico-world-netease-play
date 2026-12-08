@@ -67,6 +67,8 @@ import { searchOne } from './searchpanel.js';
 import { activeSource, isHistoryActive, isWeatherActive } from './source.js';
 // 0.17.36：天气只有一个来源 —— 后台每 qwInterval（15 分钟）查一次并落盘
 import { startWeatherAuto } from './qweather.js';
+/* 4.0.20（用户口径）：歌词窗的数据源 —— 每 500ms 读一次真实进度，写三行文本给它。 */
+import { startLyricFeed } from './lyricfeed.js';
 import { readProgress } from './progress.js';
 import { addWant } from './wants.js';
 import { makeTools } from './tools.js';
@@ -641,6 +643,8 @@ export class NeteasePlayWorld {
     // 0.17.36：天气自动查询挂在这里 —— 世界一启动就每 15 分钟查一次并落盘，
     // 面板（模型页那张卡）和卡片5 都只读这一份，谁都不再单独打接口。
     startWeatherAuto(c);
+    // 歌词窗喂数据：窗口没开时它自己空转（500ms 一跳，只读内存里的开关）
+    startLyricFeed(() => (this.ctx && this.ctx.cfg) || {});
     // 0.2.53：MPV 一直在跑时，`ensureRunning` 那条路永远轮不到 —— 启动补一次播放模式（默认「随机」）
     ensureMpvMode().catch(() => {});
     /* 3.0.20（用户口径）：MPV 随不随宿主动作，由设置页那个开关决定（默认常驻）。

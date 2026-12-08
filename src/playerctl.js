@@ -25,6 +25,7 @@ import { rememberTrackDur } from './trackdur.js';
 import { state, ensureDir } from './store.js';
 import { event } from './log.js';
 import { cachedCover } from './covers.js';
+import { isLocalPath } from './localplay.js';
 
 /* 4.0.0（用户口径）：此刻页的播放列表照记忆页那张抽屉做，行里要有封面。
    队列项本身只有歌名/歌手/音源，这里用封面索引同步补一枪（只读内存+磁盘，不联网）；
@@ -486,6 +487,8 @@ export async function ctlState(cfg, nowIn) {
     playing: false,
     title: '', artist: '',
     trackId: '', trackHash: '', trackSource: '',
+    /* #77：这一首是不是直接从本机文件放的（下载目录命中就让面板标「MPV · 本地」）。 */
+    localFile: false,
     /* 0.2.71：QQ 专用 —— 歌名+歌手对不上时，歌单/流水靠 songmid 认歌（直链 22 小时就废）。 */
     trackSongmid: '', trackMediaMid: '',
     trackTitleFromMpv: false, trackArtistFromMpv: false,
@@ -525,6 +528,9 @@ export async function ctlState(cfg, nowIn) {
       ? mpvio.current(s.playlistPos)
       : ((await mpvio.ensureCurrentIdentity(cfg, 3000)) || mpvio.current(s.playlistPos));
     const q = mpvio.queueSnapshot(s.playlistPos);
+    /* #77：当前这一条如果是本机文件（下载目录命中直接放的那首），面板上的音源标签
+       要标成「MPV · 本地」，不能还写着这个档位对应的音源。 */
+    const localNow = s.idle ? false : isLocalPath(str(cur && cur.url));
     const md = (s.metadata && typeof s.metadata === 'object') ? s.metadata : {};
     /* 0.2.29：MPV 的标签先定歌名/歌手。
        MPV 有歌名 → 标题绝对以 MPV 为准；有歌手 → 歌手也以 MPV 为准。
@@ -558,6 +564,7 @@ export async function ctlState(cfg, nowIn) {
       trackId: ident.id,
       trackHash: ident.hash,
       trackSource: ident.source,
+      localFile: localNow,
       trackSongmid: str(cur && cur.songmid),
       trackMediaMid: str(cur && cur.mediaMid),
       trackTitleFromMpv: ident.titleFromMpv === true,

@@ -6,9 +6,8 @@
  * 它的 Node 不一定有全局 WebSocket。所以按 fastplay 的老办法：spawn 一个
  * `D:\Dev\node\node.exe` 去跑 `py\lyric.js`，用它拿 cookie、搜歌、取歌词。
  *
- * 缓存 6 小时：同一首歌反复问没必要，CDP + 两次 HTTP 加起来一秒多。
+ * 缓存放在 data\lyrics\（一首一个文件，取一次就留着，见 lyricstore.js）。
  */
-import { cachePath, songKey, readJson, writeJson } from './store.js';
 import { runProc, payloadOf, parseLastJson, logParseFail, msgOf } from './proc.js';
 // 0.1.48：卡②/③ 歌词跟当前播放器音源走；酷狗只走酷狗，不回退网易云。
 import { readKgLyric } from './kugoulyric.js';
@@ -16,33 +15,22 @@ import { readKgLyric } from './kugoulyric.js';
 import { readQQLyric } from './qqlyric.js';
 import { playerNeeds } from './playerpanel.js';
 import { current as mpvCurrent } from './mpvio.js';
+// 4.0.20（用户口径）：歌词单独一个缓存夹，一首一个文件，取一次就留着。
+import { getCached, putCached, migrateLegacy } from './lyricstore.js';
 
-const CACHE_FILE = cachePath('lyric-cache.json');
-
-const TTL_MS = 6 * 60 * 60 * 1000;
-
-const key = (title, artist, source = 'netease') => (
-  source === 'netease' ? songKey(title, artist) : `${songKey(title, artist)}|${source}`
-);
-
-let cache = null;
-function readCache() {
-  // 0.16.99：读写都走 store；内存里那份仍在，命中就不碰盘
-  if (!cache) cache = readJson(CACHE_FILE, {});
-  return cache;
-}
-
-function writeCache(obj) {
-  cache = obj;
-  writeJson(CACHE_FILE, obj);
+/* 老的单文件缓存（data\lyric-cache.json）在第一次用到歌词时搬到 data\lyrics\，
+   之后就不再读它了。搬完改名 .bak-migrated，想回退还有一遍。 */
+let migrated = false;
+function ensureMigrated() {
+  if (migrated) return;
+  migrated = true;
+  try { migrateLegacy(); } catch { /* 搬家失败就当没缓存，重新取就是 */ }
 }
 
 /** 同步读缓存（面板渲染要的是同步值）。没缓存返回 null。 */
 export function peekLyric(title, artist, source = 'netease') {
-  const c = readCache()[key(title, artist, source)];
-  if (!c) return null;
-  if (Date.now() - (c.at || 0) > TTL_MS) return null;
-  return c.data || null;
+  ensureMigrated();
+  return getCached(source, title, artist);
 }
 
 /**
@@ -81,11 +69,7 @@ export async function readLyric({ title, artist, cdpPort, wantTimed = false, sou
   // 0.1.48（用户口径）：酷狗音源只走酷狗歌词；搜不到就空着，不拿网易云兜底。
   if (src === 'kugou') {
     const kg = await readKgLyric({ title, artist, hash: kgHash });
-    if (kg && kg.ok && kg.text) {
-      const c = readCache();
-      c[key(title, artist, src)] = { at: Date.now(), data: kg };
-      writeCache(c);
-    }
+    if (kg && kg.ok && kg.text) putCached(src, title, artist, kg);
     return kg || { ok: false, error: '酷狗歌词没返回' };
   }
 
@@ -93,11 +77,7 @@ export async function readLyric({ title, artist, cdpPort, wantTimed = false, sou
      （同名另一首的歌词贴过来比没有更糟）。 */
   if (src === 'qq') {
     const qq = await readQQLyric({ title, artist, songmid: qqMid });
-    if (qq && qq.ok && qq.text) {
-      const c = readCache();
-      c[key(title, artist, src)] = { at: Date.now(), data: qq };
-      writeCache(c);
-    }
+    if (qq && qq.ok && qq.text) putCached(src, title, artist, qq);
     return qq || { ok: false, error: 'QQ 音乐歌词没返回' };
   }
 
@@ -123,9 +103,7 @@ export async function readLyric({ title, artist, cdpPort, wantTimed = false, sou
 
   if (data && data.ok && data.text) {
     data.source = 'netease';
-    const c = readCache();
-    c[key(title, artist, src)] = { at: Date.now(), data };
-    writeCache(c);
+    putCached('netease', title, artist, data);
   }
   return data || { ok: false, error: '没返回' };
 }

@@ -1,3 +1,16 @@
+## 4.0.20
+
+本地优先播放 + 下载跟当前音源 + 听歌排名「听歌次数归零」修复。
+
+- 新增 `src/localplay.js`：扫下载目录建索引（15 秒缓存，歌名归一全等 + 歌手相等/互含打分，同名取大、剥 `(2)` 副本）；`playerplay.js` 的 `playOnce()` 在身份核对之前先查本地库，命中即用 MPV 放本地文件，`source` 仍写当前音源不污染曲库。仅 MPV 三档生效，客户端两档不动。
+- 面板：本地文件在播时标签写「MPV · 本地」，下载按钮置灰；`playerctl.ctlState()` 多返一个 `localFile`。
+- 本地播放入账：本地分支补 `recordPick`（用户点歌才记）+ `markIdleAnswered` + `clearQuiet('played')`，用本机文件放歌点歌次数照常涨。
+- 下载跟当前音源：重写 `dlStart`，按网易云 songId / 酷狗 hash+MixSongID / QQ songmid+vkey 三源分派；本地已有同文件直接跳过不重下。只有数字 id 不再当「知道是哪一首」（`_t_dl` 第 7 条口径）。
+- 记忆页下载图标失效修复：空参时用 `ctlState` 补当前曲目。
+- 听歌排名「晴天 点歌 11 / 听歌 0」修复：流水贴回曲目时同时登记 id 键与「歌名|歌手」键，命中后两把键一起删；账本 id 与流水 id 不一致的歌不再归零（同数据重算 晴天 11/166）。
+- `src/manifest.js`：补登记 `localplay.js`（player 块）与 `lyricfeed/lyricstore/lyricwin`（新 lyricwin 块，L3 mixed/proc）。
+- `src/launchgate.js`：冷启动闸从一张总表 `.launch-gate.json`（整份覆盖、并行进程互相刷掉记录）改成**一个音源一个文件**（`data\.launch-gate\<音源>.json`），跨进程不再互踩。
+
 ## 4.0.19
 
 系统策略（Smart App Control / 代码完整性 / 杀软 HIPS）拦掉自编译 exe 时，静音判断不再崩，自动降级。

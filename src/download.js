@@ -17,8 +17,10 @@ import fs, { appendFileSync } from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { DATA_DIR, LOG_DIR, ensureDir } from './store.js';
-import { neteaseUrl, neteaseCandidates } from './playlink.js';
+import { neteaseUrl, neteaseCandidates, kugouUrl } from './playlink.js';
+import { qqVkey, qqTierOf } from './qqpanel.js';
 import { getNeteaseCookie, neteaseTierOf } from './neteasepanel.js';
+import { findLocalSong } from './localplay.js';
 
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/146.0.0.0 Safari/537.36';
 
@@ -250,15 +252,50 @@ export function uniquePath(dir, name, ext) {
 
 /* ---------------- 主流程 ---------------- */
 
+/** 拿字节猜真是哪种格式（酷狗/QQ 的直链不保证后缀，标签写法要按真格式来）。 */
+function sniffExt(buf, fallback = 'mp3') {
+  if (!buf || !buf.length) return fallback;
+  const head4 = buf.subarray(0, 4).toString('latin1');
+  if (head4 === 'fLaC') return 'flac';
+  if (head4.startsWith('ID3')) return 'mp3';
+  if (buf[0] === 0xFF && (buf[1] & 0xE0) === 0xE0) return 'mp3';
+  if (head4 === 'OggS') return 'ogg';
+  if (head4 === 'RIFF') return 'wav';
+  if (buf.subarray(4, 8).toString('latin1') === 'ftyp') return 'm4a';
+  return fallback;
+}
+
+/** 一次普通 GET（带 UA 与超时）；失败抛错，交给上层写进 job.error。 */
+async function fetchBytes(url, timeoutMs = 60000) {
+  const r = await fetch(url, { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(timeoutMs) });
+  if (!r.ok) throw new Error(`直链返回 ${r.status}`);
+  const buf = Buffer.from(await r.arrayBuffer());
+  if (!buf.length) throw new Error('直链是空的');
+  return buf;
+}
+
+/** 封面：任一家都用封面索引里记着的地址（下载目录里的封面索引由 covers.js 维护）。 */
+async function coverBytes(title, artist) {
+  try {
+    const { cachedCover } = await import('./covers.js');
+    const url = String(cachedCover(title, artist) || '');
+    if (!/^https?:/i.test(url)) return null;
+    const r = await fetch(url, { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(8000) });
+    if (!r.ok) return null;
+    return Buffer.from(await r.arrayBuffer());
+  } catch { return null; }
+}
+
 /**
  * 开始下载当前这一首。
- * a: { id, title, artist, source, tier }
- *   · id 是网易云 songId 时直接用（ID 对齐，不搜）；
- *   · 不是（酷狗 hash / QQ songmid / 没有）→ 按歌名+歌手搜一次，只认「歌名完全一致 + 歌手对得上」。
+ * a: { id, hash, songmid, mediaMid, title, artist, source, tier }
+ *   · **跟着当前音源取链**（用户口径 2026-12-08）：网易云用 songId、酷狗用 hash、QQ 用 songmid，
+ *     下的是「正在听的这一版」，不再拿歌名去别家搜；
+ *   · 不知道 ID 时才退回旧做法：按歌名+歌手去**当前音源**搜一次，只认歌名完全一致的那条。
  * 返回 { ok, started, ...status }：立刻返回，下载在后台继续。
  */
 export function dlStart(cfg, aIn = {}) {
-  dlog(`start src=${aIn.source || '-'} id=${aIn.id || '-'} title=${aIn.title || '-'} artist=${aIn.artist || '-'} dir=${cfg && cfg.dlDir ? cfg.dlDir : '(default)'}`);
+  dlog(`start src=${aIn.source || '-'} id=${aIn.id || '-'} hash=${aIn.hash || '-'} songmid=${aIn.songmid || '-'} title=${aIn.title || '-'} artist=${aIn.artist || '-'} dir=${cfg && cfg.dlDir ? cfg.dlDir : '(default)'}`);
   /* 注意顺序：dlStatus() 里也有 error 字段（job.error），展开放前面，明确的原因放后面才不被冲成空串。 */
   if (job.state === 'downloading') {
     dlog('skip: 上一首还在下');
@@ -266,81 +303,129 @@ export function dlStart(cfg, aIn = {}) {
   }
   const title = String(aIn.title || '').trim();
   const artist = String(aIn.artist || '').trim();
-  const source = String(aIn.source || '').trim();
-  let id = String(aIn.id || '').trim();
-  /* 只有网易云的 id 才是网易云 songId。酷狗给 hash / MixSongID、QQ 给 songmid / songid，
-     其中 MixSongID 和 songid 看着也是一串数字，直接当 songId 用会下成别人的歌 —— 按来源挡掉。 */
-  if (source && source !== 'netease') id = '';
-  if (!/^\d{4,}$/.test(id)) id = '';
-  if (!id && !title) {
+  const sourceWant = String(aIn.source || '').trim() || 'netease';
+  const src = ['netease', 'kugou', 'qq'].includes(sourceWant) ? sourceWant : 'netease';
+  const idIn = String(aIn.id || '').trim();
+  const hashIn = /^[0-9A-Fa-f]{32}$/.test(String(aIn.hash || '')) ? String(aIn.hash) : '';
+  const songmidIn = String(aIn.songmid || '').trim();
+  /* 只有数字 id 也不算「知道是哪一首」：酷狗 MixSongID / QQ songid 都是纯数字，
+     跟网易云 songId 长得一样，光凭它下会把别人的歌下回来（_t_dl.mjs 第 7 条守的就是这个）。
+     要按 id 下，必须来自当前音源且带着歌名；网易云那栏例外（id 本身就是它的主键）。 */
+  const idUsable = /^\d{4,}$/.test(idIn) && (src === 'netease' ? true : Boolean(title));
+  if (!title && !hashIn && !songmidIn && !idUsable) {
     dlog('abort: 没有 id 也没有歌名');
     return { ...dlStatus(), ok: false, started: false, error: '不知道要下哪一首（没有歌名）' };
   }
-  dlog(`plan id=${id || '(按名搜)'}`);
 
   job = {
     state: 'downloading', got: 0, total: 0, pct: 0, note: '准备中', file: '', error: '',
     title, artist, at: Date.now(),
   };
 
+  /* 2026-12-08：本地已经有这首（歌名+歌手对得上）就不再下一次 ——
+     否则每点一次就在下载目录里多一份「(2)」，听的时候反而分不清哪份是新的。 */
+  if (title && artist) {
+    const already = findLocalSong(cfg || {}, { title, artist });
+    if (already) {
+      dlog(`skip: 本地已有 ${already.file}`);
+      job = {
+        state: 'done', got: already.size, total: already.size, pct: 100,
+        note: '已经在本机', file: already.file, error: '',
+        title, artist, at: Date.now(),
+      };
+      return { ok: true, started: false, already: true, ...dlStatus(cfg) };
+    }
+  }
+
   (async () => {
     try {
-      /* ① 定 id：不是网易云的 key 就搜一次。
-         这里不照抄 neteaseResolve 那个「必须唯一命中」的严格口径 ——
-         《海阔天空》这种一搜一堆同名的，下载要的是**这一版最对的那个**，
-         所以在「歌名完全一致」的候选里按分数取第一，而不是因为多于一条就放弃。 */
-      if (!id) {
-        const cand = await neteaseCandidates(title, artist, 10000);
-        const list = (cand.list || []);
-        const exact = list.filter((c) => c.exact)
-          .sort((x, y) => (Number(y.score) || 0) - (Number(x.score) || 0));
-        dlog(`candidates ok=${cand.ok} n=${list.length} exact=${exact.length} err=${cand.error || ''}`);
-        if (!exact.length) {
-          throw new Error((cand.list && cand.list.length)
-            ? `搜到 ${cand.list.length} 条但没有歌名完全一致的，请先点播放确认是哪一版`
-            : (cand.error || `搜不到「${title}」`));
+      let buf = null;
+      let ext = 'mp3';
+      let meta = { title, artist, album: '' };
+      let viaText = '';
+
+      if (src === 'netease') {
+        /* ① 定 id：网易云这一栏的 id 是 songId 就直接用；否则按歌名搜一次（旧行为不变）。 */
+        let id = idIn;
+        if (!/^\d{4,}$/.test(id)) id = '';
+        if (!id) {
+          const cand = await neteaseCandidates(title, artist, 10000);
+          const list = (cand.list || []);
+          const exact = list.filter((c) => c.exact)
+            .sort((x, y) => (Number(y.score) || 0) - (Number(x.score) || 0));
+          dlog(`candidates ok=${cand.ok} n=${list.length} exact=${exact.length} err=${cand.error || ''}`);
+          if (!exact.length) {
+            throw new Error((cand.list && cand.list.length)
+              ? `搜到 ${cand.list.length} 条但没有歌名完全一致的，请先点播放确认是哪一版`
+              : (cand.error || `搜不到「${title}」`));
+          }
+          const hit = exact[0];
+          id = String(hit.id);
+          job = { ...job, note: `按歌名搜到 id ${id}` };
         }
-        const hit = exact[0];
-        id = String(hit.id);
-        job = {
-          ...job,
-          title: hit.name || title,
-          artist: hit.artist || artist,
-          note: `按歌名搜到 id ${id}${exact.length > 1 ? `（同名 ${exact.length} 条，取分最高）` : ''}`,
+        const sm = await songMeta(cfg, id);
+        meta = { ...sm, title: sm.title || title, artist: sm.artist || artist };
+        const tier = aIn.tier || neteaseTierOf(cfg || {});
+        dlog(`meta id=${id} title=${meta.title} artist=${meta.artist} tier=${tier}`);
+        const got = await fetchSong(cfg, id, tier);
+        buf = got.buf;
+        ext = got.ext;
+        viaText = `网易云 ${String(tier).toUpperCase()}`;
+        dlog(`fetched id=${id} bytes=${buf ? buf.length : 0} ext=${ext}`);
+      } else if (src === 'kugou') {
+        /* ② 酷狗：按 hash（没有就用 MixSongID 或按名搜）直接取当前档位的直链。 */
+        const song = {
+          title, name: title, artist,
+          hash: hashIn,
+          id: /^[0-9A-Za-z]+$/.test(idIn) && !hashIn ? idIn : '',
+          mixSongId: idIn, albumId: String(aIn.albumId || ''),
         };
+        const tier = String((cfg && cfg.kugouTier) || '320');
+        const got = await kugouUrl(cfg || {}, song, 15000, { tier, autoRefresh: true });
+        if (!got || got.ok === false || !got.url) throw new Error((got && got.error) || '酷狗没给直链');
+        meta = { title: String(got.name || title), artist: String(got.artist || artist), album: '' };
+        dlog(`kugou url ok hash=${got.hash || hashIn} bitrate=${got.bitrate || 0}`);
+        buf = await fetchBytes(String(got.url));
+        ext = sniffExt(buf, /^flac$/i.test(tier) ? 'flac' : 'mp3');
+        viaText = `酷狗 ${String(got.bitrate || tier).toUpperCase()}`;
+      } else {
+        /* ③ QQ：按 songmid + mediaMid 直取；只拿到试听档就不下（60 秒片段不是一首歌）。 */
+        let mid = songmidIn;
+        if (!mid) throw new Error('不知道这首歌的 songmid（先在 QQ 那一栏点一首再下载）');
+        let mm = String(aIn.mediaMid || '').trim();
+        if (!mm || mm === mid) mm = mid;
+        const tier = qqTierOf(cfg || {});
+        const got = await qqVkey(cfg || {}, mid, { mediaMid: mm, tier });
+        if (!got || got.ok === false || !got.url) throw new Error((got && got.error) || 'QQ 音乐没给直链');
+        if (got.preview === true) throw new Error('QQ 只给了试听片段（60 秒），完整整首要会员或重新登录后再下');
+        meta = { title, artist, album: '' };
+        dlog(`qq url ok songmid=${mid} mediaMid=${mm} tier=${got.tierLabel || tier}`);
+        buf = await fetchBytes(String(got.url));
+        ext = sniffExt(buf, /ape|flac/.test(String(tier)) ? 'flac' : 'mp3');
+        viaText = `QQ ${String(got.tierLabel || tier)}`;
       }
-      /* ② 详情（写标签用）+ 取链 + 下载 */
-      const meta = await songMeta(cfg, id);
-      const tier = aIn.tier || neteaseTierOf(cfg || {});
-      dlog(`meta id=${id} title=${meta.title} artist=${meta.artist} tier=${tier}`);
-      const got = await fetchSong(cfg, id, tier);
-      dlog(`fetched id=${id} bytes=${got.buf ? got.buf.length : 0} ext=${got.ext}`);
+
+      if (!buf || !buf.length) throw new Error('没拿到音频数据');
       job = { ...job, pct: 99, note: '下载完成，正在写标签' };
 
-      /* ③ 封面：拿不到就跳过，别让整首失败 */
-      let jpg = null;
-      if (meta.cover) {
-        try {
-          const r = await fetch(meta.cover, { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(8000) });
-          if (r.ok) jpg = Buffer.from(await r.arrayBuffer());
-        } catch { jpg = null; }
-      }
+      /* ④ 封面：拿不到就跳过，别让整首失败 */
+      const jpg = await coverBytes(meta.title || title, meta.artist || artist);
 
-      const name = safeName({ ...meta, title: meta.title || title, artist: meta.artist || artist, id });
-      const outBuf = got.ext === 'flac'
-        ? tagFlac(got.buf, {
+      const name = safeName({ ...meta, title: meta.title || title, artist: meta.artist || artist });
+      const outBuf = ext === 'flac'
+        ? tagFlac(buf, {
           TITLE: meta.title, ARTIST: meta.artist, ALBUM: meta.album, ALBUMARTIST: meta.artist,
           DATE: meta.date, TRACKNUMBER: String(meta.track || 1),
         }, jpg)
-        : tagMp3(got.buf, { ...meta, title: meta.title || title, artist: meta.artist || artist }, jpg);
+        : tagMp3(buf, { ...meta, title: meta.title || title, artist: meta.artist || artist }, jpg);
 
-      const file = uniquePath(dlDirOf(cfg), name, got.ext);
+      const file = uniquePath(dlDirOf(cfg), name, ext);
       fs.writeFileSync(file, outBuf);
       dlog(`write ok ${file} ${outBuf.length}B`);
       job = {
         ...job,
         state: 'done', pct: 100, got: outBuf.length, total: outBuf.length,
-        file, note: `${(outBuf.length / 1048576).toFixed(2)} MB · ${got.ext.toUpperCase()}`,
+        file, note: `${(outBuf.length / 1048576).toFixed(2)} MB · ${ext.toUpperCase()}${viaText ? ` · ${viaText}` : ''}`,
         title: meta.title || title, artist: meta.artist || artist, at: Date.now(),
       };
     } catch (e) {
@@ -351,7 +436,6 @@ export function dlStart(cfg, aIn = {}) {
 
   return { ok: true, started: true, ...dlStatus() };
 }
-
 /** 在资源管理器里打开下载目录（Windows）。 */
 export function dlOpen(cfg) {
   const dir = dlDirOf(cfg);

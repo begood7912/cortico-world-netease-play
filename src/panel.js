@@ -56,6 +56,9 @@ import { playerSnapshot, playerSet, playerSetCharts, playerNeeds } from './playe
 import { ctlState, ctlDo } from './playerctl.js';
 // 0.17.30：天气查询独立成模块，模型页与此刻页共用
 import { weatherNow, fetchWeather, wxProbe, peekWeather } from './qweather.js';
+/* 4.0.20：歌词窗 —— powershell 宿主跑 WPF，绕开 SAC 对自编译 exe 的拦截。
+   设置项在「模型」页天气卡下面那一张（用户口径：就在天气窗口下面加一条）。 */
+import { lyricSnapshot, lyricSet, lyricStart, lyricStop, lyricPreview, lyricSource, lyricText, lyricHide, lyricThemePalette } from './lyricwin.js';
 // 0.17.30：卡片5 —— 按天气挑歌（此刻页，卡①下面那张）
 import { peekWxReco, rerollWxPick, dropWxSong, peekNextWx, nextWxSong, takeWxCand, undoWxPick, resetWxReco, refreshWxReco, isWxRerollBusy } from './wxreco.js';
 // 0.17.39：来源开关（设置里那个 2 选 1）—— 决定哪张卡有数据、哪张卡显示「已停用」。
@@ -341,27 +344,38 @@ async function rankSnapshot(limits = { rankTracks: 100, rankArtists: 30 }, cfg =
   /* 0.17.52（B3 配套）：听歌流水的标题现在可能来自「官方详情接口」，和账本里的
      窗口标题（「歌名 - 歌手」）不一定一模一样 —— 所以先用 **id** 配，配不上再按歌名+歌手。
      否则同一首会被拆成两行。 */
-  const rest = new Map(); // key -> listen item（id 优先，其次名字）
+  /* 4.0.20（用户口径 2026-12-08）：挂两把钥匙，id 一把、名字一把。
+     以前每条流水只登记一把（有 id 就只登记 id），账本里的 id 和流水里的 id 不是
+     同一个（QQ 老 songmid / 酷狗 MixSongID / 网易云旧 id 换了版）时，id 配不上、
+     名字那把根本没登记 —— 「晴天」点了 11 次、流水听了 166 次，表里听歌次数却是 0。
+     现在两条键都登记，谁先来谁占位，命中后两把一起删。 */
+  const rest = new Map(); // key -> listen item（id / 名字都登记）
+  const nmKeyOf = (t, a) => `nm:${String(t || '').trim()}|${String(a || '').trim()}`.toLowerCase();
+  const idKeyOf = (sid) => (String(sid || '') ? `id:${String(sid)}` : '');
+  const keyPair = (it) => [idKeyOf(it.id), nmKeyOf(it.title, it.artist)];
   for (const it of listens.items) {
-    const sid = String(it.id || '');
-    const k = sid ? `id:${sid}` : `nm:${it.title}|${it.artist}`.toLowerCase();
-    if (!rest.has(k)) rest.set(k, { ...it });
+    const rec = { ...it };
+    for (const k of keyPair(it)) {
+      if (k && !rest.has(k)) rest.set(k, rec);
+    }
   }
   const takeFor = (s) => {
-    const sid = String(s.songId || '');
-    if (sid && rest.has(`id:${sid}`)) {
-      const hit = rest.get(`id:${sid}`);
-      rest.delete(`id:${sid}`);
+    const ik = idKeyOf(s.songId);
+    if (ik && rest.has(ik)) {
+      const hit = rest.get(ik);
+      for (const k of keyPair(hit)) if (k) rest.delete(k);
       return hit;
     }
-    const nk = `nm:${s.title}|${s.artist}`.toLowerCase();
+    const nk = nmKeyOf(s.title, s.artist);
     if (rest.has(nk)) {
       const hit = rest.get(nk);
-      rest.delete(nk);
+      for (const k of keyPair(hit)) if (k) rest.delete(k);
       return hit;
     }
     return null;
   };
+  /* 剩下的（只听过没点过）按记录去重：一条记录挂了两把钥匙，不能补两行。 */
+  const seenRest = new Set();
   for (const s of bySong.values()) {
     const hit = takeFor(s);
     s.listens = hit ? hit.listens : 0;
@@ -380,6 +394,8 @@ async function rankSnapshot(limits = { rankTracks: 100, rankArtists: 30 }, cfg =
     s.clients = [...new Set([...(s.clients || []), ...((hit && hit.clients) || [])])];
   }
   for (const it of rest.values()) {
+    if (seenRest.has(it)) continue;
+    seenRest.add(it);
     const key = `${it.title}|${it.artist}`.toLowerCase();
     if (bySong.has(key)) continue;
     bySong.set(key, {
@@ -1199,10 +1215,12 @@ function noticeOf(r, a) {
      error 往往是「取不到直链」这种接口话，念出来没用。 */
   const err = String(r.message || r.error || '').trim();
   if (r.needLogin) {
+    /* 会员还有效却只给试听 = 票据失效（不是没会员）—— 把会员到期日念出来，别让人以为要续费。 */
+    const ve = String(r.vipEnd || '').trim();
     return {
       key: 'qq-login',
-      text: `QQ 音乐登录态过期了${t0 ? `，《${t0}》` : ''}只能放 60 秒试听 —— 到「模型 → QQ 音乐」点「打开登录窗」重新登录一次`,
-      spoken: 'QQ 音乐的登录状态过期了，现在只能放六十秒试听。你去重新登录一下就好。',
+      text: `QQ 音乐登录失效了${ve ? `（会员到 ${ve} 仍有效）` : ''}${t0 ? `，《${t0}》` : ''}只能放 60 秒试听 —— 到「模型 → QQ 音乐账号」点「登录并获取」重新登录一次`,
+      spoken: `QQ 音乐的登录状态过期了${ve ? `，会员到${ve}还有效` : ''}，现在只能放六十秒试听。你去重新登录一下就好。`,
     };
   }
   if (r.vipExpired || st === 'vipExpired' || st === 'need-vip') {
@@ -1401,7 +1419,30 @@ export async function panelInvoke(cfg, panel, method, args, ctx, worldIn) {
      「search 没有 dlStart 这个方法」退回去了 —— 于是框弹出来、永远 0%、
      后台一行日志都没有（dlStart 根本没执行）。
      下载与当前在哪一页无关，放在所有 panel 分支之前统一处理。 */
-  if (method === 'dlStart') return dlStart(c, a);
+  if (method === 'dlStart') {
+    /* 2026-12-08（用户报障：记忆页那个下载图标点了没反应，日志里是「没有 id 也没有歌名」）：
+       记忆页的下载图标 invoke 时本来就不带参数（它下的是**此刻正在放的这首**）——
+       以前库里恰好有同名记录才蒙对，最近这次直接 abort。
+       这里统一补一手：没给歌名就从 ctlState 读当前曲目（歌名/歌手/ID/hash/songmid 一并带上）。 */
+    let args = a && typeof a === 'object' ? a : {};
+    if (!String(args.title || args.name || '').trim() && !args.id && !args.songmid) {
+      try {
+        const st = await ctlState(c);
+        if (st && String(st.title || '').trim()) {
+          args = {
+            title: String(st.title),
+            artist: String(st.artist || ''),
+            id: String(st.trackId || ''),
+            hash: String(st.trackHash || ''),
+            songmid: String(st.trackSongmid || ''),
+            mediaMid: String(st.trackMediaMid || ''),
+            source: String(st.trackSource || ''),
+          };
+        }
+      } catch { /* 读不到就按原样走，让 dlStart 报它自己的错 */ }
+    }
+    return dlStart(c, args);
+  }
   if (method === 'dlStatus') return dlStatus(c);
   if (method === 'dlOpen') return dlOpen(c);
 
@@ -1588,8 +1629,23 @@ export async function panelInvoke(cfg, panel, method, args, ctx, worldIn) {
         // 只读缓存，不抓远端；前端只取 now 那一组，未来两天不往摘要上拼。
         weatherLive: weatherLiveSummary(),
         player: playerSnapshot(c),
+        // 4.0.20：歌词窗 —— 天气卡下面那一张要的当前值（配置 / 进程在不在 / 几何记忆）
+        lyric: lyricSnapshot(),
       };
     }
+    /* 4.0.20：歌词窗四件事 —— 存设置、起、停、试一句。
+       设置写进 data/lyricwin.json（不是宿主 config）：窗口进程 200ms 轮询热重载，
+       所以勾一下不重启就能看到效果。 */
+    if (method === 'lyricSet') return lyricSet(a && a.patch ? a.patch : a);
+    if (method === 'lyricStart') return lyricStart();
+    if (method === 'lyricStop') return lyricStop();
+    if (method === 'lyricPreview') return lyricPreview(a && a.text, a && a.next, a && a.ai);
+    if (method === 'lyricSource') return lyricSource(a && a.source);
+    if (method === 'lyricText') return lyricText(a && a.lyric, a && a.next, a && a.ai);
+    if (method === 'lyricHide') return lyricHide();
+    if (method === 'lyricSnapshot') return lyricSnapshot();
+    /* 跟随宿主题：面板要「看到颜色再挑」，所以把当前主题的两套色板整包给前端。 */
+    if (method === 'lyricThemePalette') return lyricThemePalette();
     if (method === 'playerSet') {
       const r = playerSet(ctx, c, a);
       if (r && r.ok) {

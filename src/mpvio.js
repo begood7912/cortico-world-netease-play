@@ -18,6 +18,7 @@ import { logPath, state as statePath } from './store.js';
 import { ensureTrack, getTrack, putTrack } from './trackdb.js';
 import { songMeta } from './track.js';
 import { detachOpts } from './detach.js';
+import { isLocalPath } from './localplay.js';
 
 /* 3.0.20：允许用环境变量指到另一条管道 —— 自测起独立 mpv 实例，不碰正在用的那只。 */
 export const MPV_PIPE = process.env.MPVIO_PIPE || '\\\\.\\pipe\\netease-play-mpv';
@@ -1366,6 +1367,10 @@ function prevQ(q) {
 
 /** 投前验活：只取 1 字节，200/206 且像音频就算可用。 */
 async function probeUrl(url) {
+  /* #77：本地文件不能走 HTTP —— 判一下文件还在就算可用（删了就当失效，让上层去重取）。 */
+  if (isLocalPath(url)) {
+    try { return existsSync(url); } catch { return false; }
+  }
   try {
     const r = await fetch(url, {
       method: 'GET',

@@ -56,7 +56,7 @@ export const MANIFEST = [
   // L3 服务层（对端全部在这一层，业务层不许直接连）
   { id: 'netease', layer: 'L3', status: 'current', kind: 'endpoint', endpoints: ['netease'], entry: ['client.js', 'playlists.js', 'recoPlaylist.js', 'recoClear.js', 'songid.js'], affects: ['account', 'reco'], note: '客户端在不在、歌单读写、每天清零、歌曲 id 解析（账本/流水/排名页统一按 id 记）' },
   { id: 'play', layer: 'L3', status: 'current', kind: 'endpoint', endpoints: ['netease'], entry: ['play.js', 'fastplay.js', 'recoPick.js'], affects: ['chain', 'account'], note: '快慢路径放歌、落哪张歌单' },
-  { id: 'player', layer: 'L3', status: 'current', kind: 'mixed', endpoints: ['netease', 'kugou', 'proc'], entry: ['playerpanel.js', 'playerctl.js', 'playerplay.js', 'mpvio.js', 'playlink.js', 'neteasepanel.js', 'kgqueue.js'], affects: ['panel', 'chain', 'account'], note: '播放器选择与控制、MPV 起播、酷狗/网易云取链、客户端排队；「这一家要哪几个键」统一问 playspec（L4）' },
+  { id: 'player', layer: 'L3', status: 'current', kind: 'mixed', endpoints: ['netease', 'kugou', 'proc'], entry: ['playerpanel.js', 'playerctl.js', 'playerplay.js', 'mpvio.js', 'playlink.js', 'neteasepanel.js', 'kgqueue.js', 'localplay.js'], affects: ['panel', 'chain', 'account'], note: '播放器选择与控制、MPV 起播、酷狗/网易云取链、客户端排队；localplay.js 是下载目录的本地曲库索引（歌名+歌手匹配，命中优先本地播放）；「这一家要哪几个键」统一问 playspec（L4）' },
   { id: 'kugou', layer: 'L3', status: 'current', kind: 'mixed', endpoints: ['kugou', 'proc'], entry: ['kugoupanel.js', 'kugoucomment.js', 'kugoulyric.js', 'kugoucharts.js'], affects: ['panel', 'cards', 'reco', 'account'], note: '酷狗账号/搜索、歌词、评论、榜单' },
   /* 0.2.68：QQ 音乐一边走公开网页接口取字段，一边起客户端命令行放歌，所以是 mixed + proc。
      0.2.69：加上榜单目录与 MPV 取链（匿名接口，不需要客户端在跑）。 */
@@ -74,6 +74,9 @@ export const MANIFEST = [
   { id: 'voice', layer: 'L3', status: 'current', kind: 'endpoint', endpoints: ['voice'], entry: ['speak.js', 'winvoice.js', 'edgevoice.js'], affects: ['cards', 'voice'], note: 'TTS 合成、分段、校验、播放（0.1.02 起多一条 Windows 自带语音，0.1.09 起多一条微软在线神经语音）' },
   { id: 'covers', layer: 'L3', status: 'current', kind: 'mixed', endpoints: ['netease', 'kugou'], affects: ['panel'], entry: ['covers.js', 'artistcover.js'], note: '封面唯一出处：三家各取一张缩略图（网易云 ?param=500y500、酷狗 /120/、QQ T002R150x150；QQ 那条是 y.qq.com 纯 HTTP，不占 adapter），按图片 URL sha1 落 D:\\陪听MP3\\封面，索引 data\\covers.json；读磁盘不过闸，外网请求共用 600ms 慢速时间线。artistcover.js 是歌手头像：一次定终身，取到就落 data/artist-covers.json、取不到记 miss 不再重试' },
   { id: 'webapi', layer: 'L3', status: 'current', kind: 'internal', entry: ['webapi.js'], affects: ['panel'], note: '网页版的唯一入口：只绑 127.0.0.1:58123，`/` 返回 webui/web.html（同源、改网页不用重启宿主），`/api/invoke` 把 {panel,method,args} 原样转给 panelInvoke（能点歌、能控播放、能读实时数据）' },
+  /* 4.0.19（桌面歌词那一摊）：投递（feed）、磁盘缓存（store）、歌词窗（win，起 PowerShell 进程）。
+     三块一起只服务「歌词窗」这一件事，不碰播放链路。 */
+  { id: 'lyricwin', layer: 'L3', status: 'current', kind: 'mixed', endpoints: ['proc'], entry: ['lyricfeed.js', 'lyricstore.js', 'lyricwin.js'], affects: ['panel'], note: '桌面歌词窗：按当前曲目/进度投递歌词（feed）、按歌名+歌手落盘缓存（store）、窗的起停与文字/主题（win，PowerShell 进程）' },
   { id: 'store', layer: 'L3', status: 'current', kind: 'internal', entry: ['store.js', 'vecstore.js'], affects: ['panel', 'chain', 'cards', 'reco'], note: 'data 路径唯一出处：state / cache / log 三类，文件名不变，只收口路径；vecstore.js 是 3.0.15 的向量持久库与控制台（songvec.jsonl + 榜单快照/历史 + 只算差额的预热），也走 cachePath' },
   { id: 'prune', layer: 'L3', status: 'current', kind: 'internal', entry: ['prune.js'], affects: ['panel', 'account'], note: '垃圾流水清理：某条听歌记录解析不到 id 累计 20 次 → 从 listening.jsonl 删掉那条，派生缓存一并清掉，不拉黑（记录没了自然不再查）' },
 

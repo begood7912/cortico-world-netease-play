@@ -27,12 +27,15 @@ import { cdpAlive, ensureClient } from './client.js';
 import { playOnBackend } from './playerplay.js';
 import { playerNeeds, playerMeta, playerSet, playerSnapshot } from './playerpanel.js';
 import { ctlDo } from './playerctl.js';
+import { queueSnapshot } from './mpvio.js';
 // 4.0.17（用户口径）：听歌事实给 AI，判断由 AI 自己下
 import { tastePack, load as loadStats } from './listenstats.js';
 // 0.1.39（测试3）：酷狗客户端只弹第一首，其余进插件小队列，按「下一首」依次放
 import { clearKugouQueue, setKugouQueue, kugouQueueLen } from './kgqueue.js';
 // 0.17.60（A 方案）：接受她的提议时，歌单按「此刻页」那套算（可能换成 AI 推荐歌单）
 import { pickTargetPlaylist } from './recoPick.js';
+// 4.0.20（用户口径）：歌词窗的开关全部交给 AI —— 显示/关闭、字号、AI 字号、单双行、横竖排、不透明度
+import { lyricSet, lyricSnapshot } from './lyricwin.js';
 
 /**
  * 0.17.60（用户口径，A 方案）：她刚提议完的 30 秒内，用工具放的那首如果就是她提议的那首，
@@ -343,6 +346,8 @@ export const PLAYER_CTL_DECL = {
   description:
     '控制当前播放器。对方说「停止播放 / 别放了 / 先停一下」时用 action=stop；'
     + 'stop 只暂停出声，不退出客户端、也不关 MPV。也支持 pause / play / toggle / next / prev / volume。'
+    + '队列（只有 MPV 那三档有）：action=list 报队列和播到第几首；jump 跳到第 N 首（index 从 1 数）；'
+    + 'remove 删掉第 N 首；mode 切播放模式（off 顺序 / loop 列表循环 / shuffle 随机 / single 单曲循环）。'
     + '当前是 QQ 音乐档时，这五个动作都走它自己的命令行（约 0.2 秒）；'
     + '客户端没开着会回「QQ 音乐没打开」——**别为了暂停去点歌把客户端拉起来**，把这句话原样告诉对方即可。'
     + '不要用它点歌；点歌仍用 netease_play。',
@@ -351,10 +356,17 @@ export const PLAYER_CTL_DECL = {
     properties: {
       action: {
         type: 'string',
-        enum: ['stop', 'pause', 'play', 'toggle', 'next', 'prev', 'volume'],
-        description: 'stop 和 pause 都是暂停；play 继续；toggle 切换；next/prev 上下首；volume 需要同时给 volume',
+        enum: ['stop', 'pause', 'play', 'toggle', 'next', 'prev', 'volume', 'list', 'jump', 'remove', 'mode'],
+        description: 'stop 和 pause 都是暂停；play 继续；toggle 切换；next/prev 上下首；volume 需要同时给 volume；'
+          + 'list 读队列；jump/remove 需要同时给 index（第几首，从 1 数）；mode 需要同时给 mode',
       },
       volume: { type: 'number', description: 'action=volume 时的目标音量 0-100' },
+      index: { type: 'number', description: 'action=jump/remove 时第几首，从 1 数（队列里第一首是 1）' },
+      mode: {
+        type: 'string',
+        enum: ['off', 'loop', 'shuffle', 'single'],
+        description: 'action=mode 时的模式：off 顺序、loop 列表循环、shuffle 随机、single 单曲循环',
+      },
     },
     required: ['action'],
   },
@@ -390,6 +402,37 @@ export const SOURCE_DECL = {
         enum: ['netease-client', 'kugou-client', 'qq-client', 'mpv-netease', 'mpv-kugou', 'mpv-qq'],
         description: '要换到哪一档；不给就只报现状和可选清单',
       },
+    },
+    required: [],
+  },
+  tags: ['act'],
+};
+
+/**
+ * 4.0.20（用户口径）：歌词窗的每一个开关都给 AI。
+ * 一个工具管全部：显示/关闭、歌词字号、AI 字号、单行/双行、横排/竖排、不透明度。
+ * 不传参数 = 只报现状。
+ */
+export const LYRIC_DECL = {
+  name: 'netease_lyric',
+  description:
+    '管桌面歌词窗（浮在桌面上的那行歌词）。能做的：'
+    + '开/关歌词窗（on）、歌词字号（lyricSize）、AI 那句的字号（aiSize）、'
+    + '单行还是双行（rows：single 只有当前句，double 当前句+下一句）、'
+    + '横排还是竖排（layout：bar 横条，column 竖排）、歌词不透明度（opacity 0-100，0 等于看不见、100 满色）、AI 那一行的不透明度（aiOpacity 0-100）。'
+    + '对方说「把歌词关掉 / 打开歌词 / 字小一点 / 字大一点 / 只显示一句 / 加上下一句 / 换个竖的 / 淡一点」这类话时用。'
+    + '字号只给数字（比如 20、24、28），不要给「小一点」这种相对说法；他说「小一点」就按现在的字号减 2 再传。'
+    + '不传任何参数就只报现在的状态，不做改动。',
+  parameters: {
+    type: 'object',
+    properties: {
+      on: { type: 'boolean', description: 'true 显示歌词窗，false 关掉歌词窗' },
+      lyricSize: { type: 'number', description: '歌词字号（像素），常用 14-40，默认 20' },
+      aiSize: { type: 'number', description: 'AI 那句的字号（像素），常用 12-40，默认 20' },
+      rows: { type: 'string', enum: ['single', 'double'], description: 'single 只显示当前一句；double 当前句 + 下一句' },
+      layout: { type: 'string', enum: ['bar', 'column'], description: 'bar 横排横条；column 竖排放在屏幕边' },
+      opacity: { type: 'number', description: '歌词不透明度 0-100，0 完全看不见，100 满色' },
+      aiOpacity: { type: 'number', description: 'AI 那一行的不透明度 0-100，和歌词分开' },
     },
     required: [],
   },
@@ -1126,8 +1169,44 @@ export function makeTools(world) {
         if (!raw) return '没说控制什么动作。';
         // 用户口径：stop 就是暂停，不退出客户端、不关 MPV。
         const action = raw === 'stop' ? 'pause' : raw;
-        if (!['pause', 'play', 'toggle', 'next', 'prev', 'volume'].includes(action)) {
+        if (!['pause', 'play', 'toggle', 'next', 'prev', 'volume', 'list', 'jump', 'remove', 'mode'].includes(action)) {
           return `不认识的控制动作：${raw}`;
+        }
+        /* 队列只有 MPV 那三档有：客户端播放是它自己的列表，我们改不了。 */
+        const mpvNow = () => String((playerSnapshot(c).backend || '')).startsWith('mpv');
+        if (action === 'list') {
+          const q = queueSnapshot();
+          const list = Array.isArray(q.queue) ? q.queue : [];
+          if (!list.length) return 'MPV 队列是空的。';
+          const cur = (q.index >= 0 && list[q.index]) ? list[q.index] : null;
+          const near = list
+            .map((x, i) => ({ i, x }))
+            .filter(({ i }) => i >= Math.max(0, q.index - 2) && i <= Math.min(list.length - 1, q.index + 3))
+            .map(({ i, x }) => `${i + 1}.《${x.title || '没名字'}》${x.artist ? ' - ' + x.artist : ''}${i === q.index ? '（在放）' : ''}`)
+            .join('；');
+          return `MPV 队列共 ${list.length} 首`
+            + (cur ? `，现在第 ${q.index + 1} 首《${cur.title || '没名字'}》` : '，现在没在放')
+            + `。附近：${near}。`;
+        }
+        if (action === 'jump' || action === 'remove') {
+          if (!mpvNow()) return '现在不是 MPV 档，客户端播放没有插件队列，跳/删只对 MPV 那三档有用。';
+          const n = Number(args && args.index);
+          if (!Number.isInteger(n) || n < 1) return '要给第几首（从 1 数），例如 3。';
+          const q = queueSnapshot();
+          const len = (q.queue || []).length;
+          if (n > len) return `队列只有 ${len} 首，没有第 ${n} 首。`;
+          const r = await ctlDo(c, action, { index: n - 1 });
+          if (!r || r.ok === false) return `没${action === 'jump' ? '跳成' : '删成'}：${(r && r.error) || 'MPV 没响应'}`;
+          if (action === 'jump') return `已跳到第 ${n} 首${r.title ? `《${r.title}》` : ''}。`;
+          return `已删掉第 ${n} 首${r.title ? `《${r.title}》` : ''}，现在在第 ${Number(r.index) + 1} 首。`;
+        }
+        if (action === 'mode') {
+          if (!mpvNow()) return '现在不是 MPV 档，播放模式只对 MPV 那三档有用。';
+          const m = String((args && args.mode) || '').trim().toLowerCase();
+          if (!['off', 'loop', 'shuffle', 'single'].includes(m)) return '模式只认 off / loop / shuffle / single。';
+          const r = await ctlDo(c, 'mode', { mode: m });
+          if (!r || r.ok === false) return `没切成：${(r && r.error) || 'MPV 没响应'}`;
+          return `播放模式已切成${{ off: '顺序', loop: '列表循环', shuffle: '随机', single: '单曲循环' }[m]}。`;
         }
         if (action === 'volume') {
           const v = Number(args && args.volume);
@@ -1164,7 +1243,7 @@ export function makeTools(world) {
         }
         /* 切 MPV 前先确认 exe 在 —— 切过去才发现没装，会比不切更糟（她还会说「换好了」）。 */
         if (id.startsWith('mpv-') && snap.ready && snap.ready.mpv === false) {
-          return '这台机器上没找到 mpv.exe，「酷狗账号」卡里有下载入口 —— 先把 MPV 装上，再切 MPV。';
+          return '这台机器上没找到 mpv.exe，「播放器」卡里有下载入口 —— 先把 MPV 装上，再切 MPV。';
         }
         if (id === 'qq-client' && snap.ready && snap.ready.qqClient === false) {
           return '这台机器上没找到 QQMusic.exe（「模型」页的 QQ 音乐卡里可以填客户端路径）—— 先装好或填对路径，再切 QQ 音乐。';
@@ -1177,6 +1256,64 @@ export function makeTools(world) {
           ? 'QQ 音乐没开着的话，点歌时会自动把它拉起来（首次多等 3~5 秒），记得客户端要处于登录状态。'
           : '';
         return `已切到「${label}」。正在放的那首不会跟着换播放器 —— 要接着听，我再用 netease_play 放一遍。${tail}`;
+      },
+    },
+    {
+      ...LYRIC_DECL,
+      handler: async (args) => {
+        const a = args || {};
+        const has = (...ks) => ks.some((k) => a[k] !== undefined && a[k] !== null && a[k] !== '');
+        const snap0 = lyricSnapshot();
+        const c0 = snap0.conf || {};
+        if (!has('on', 'lyricSize', 'aiSize', 'rows', 'layout', 'opacity', 'aiOpacity')) {
+          const st0 = c0;
+          return '歌词窗现在' + (c0.on ? '开着' : '关着')
+            + '：' + (c0.layout === 'column' ? '竖排' : '横排')
+            + '、' + (c0.lyricRows === 'double' ? '双行' : '单行')
+            + '，歌词 ' + st0.lyricSize + ' 号、AI ' + st0.aiSize + ' 号'
+            + '，歌词不透明度 ' + c0.textOpacity + '、AI 不透明度 ' + (c0.aiOpacity === undefined ? 100 : c0.aiOpacity) + '。';
+        }
+        const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, Math.round(Number(v))));
+        const patch = {};
+        if (a.on !== undefined) patch.on = !!a.on;
+        if (a.rows !== undefined) {
+          if (a.rows !== 'single' && a.rows !== 'double') return '单行/双行只认 single 或 double。';
+          patch.lyricRows = a.rows;
+        }
+        if (a.layout !== undefined) {
+          if (a.layout !== 'bar' && a.layout !== 'column') return '横排/竖排只认 bar 或 column。';
+          patch.layout = a.layout;
+        }
+        if (a.opacity !== undefined) {
+          const v = Number(a.opacity);
+          if (!Number.isFinite(v)) return '不透明度要给 0-100 的数字。';
+          patch.textOpacity = clamp(v, 0, 100);
+        }
+        if (a.aiOpacity !== undefined) {
+          const v = Number(a.aiOpacity);
+          if (!Number.isFinite(v)) return 'AI 不透明度要给 0-100 的数字。';
+          patch.aiOpacity = clamp(v, 0, 100);
+        }
+        const ls = Number(a.lyricSize);
+        const as = Number(a.aiSize);
+        const wantL = Number.isFinite(ls) && ls > 0;
+        const wantA = Number.isFinite(as) && as > 0;
+        if (wantL) { patch.lyricSize = clamp(ls, 10, 72); patch.speakSize = patch.lyricSize; }
+        if (wantA) patch.aiSize = clamp(as, 10, 72);
+        const r = lyricSet(patch);
+        if (!r || r.ok === false) return '没改成功：' + ((r && r.error) || '配置没写进去');
+        const c1 = r.conf || {};
+        const st1 = c1;
+        const says = [];
+        if (patch.on !== undefined) says.push(patch.on ? '歌词窗已打开' : '歌词窗已关掉');
+        if (patch.lyricRows) says.push(patch.lyricRows === 'double' ? '改成双行（当前句＋下一句）' : '改成单行（只显示当前句）');
+        if (patch.layout) says.push(patch.layout === 'column' ? '换成竖排' : '换成横排');
+        if (wantL) says.push('歌词字号 ' + st1.lyricSize);
+        if (wantA) says.push('AI 字号 ' + st1.aiSize);
+        if (patch.textOpacity !== undefined) says.push('歌词不透明度 ' + c1.textOpacity);
+        if (patch.aiOpacity !== undefined) says.push('AI 不透明度 ' + c1.aiOpacity);
+        const note = patch.layout ? '（窗口会重开一次）' : '';
+        return says.join('，') + '。' + note;
       },
     },
   ];

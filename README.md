@@ -59,7 +59,8 @@ webui/            客户端面板（panel.js + panel.css）
 | `netease_ledger` | 查点歌次数账本 |
 | `netease_quiet` | 她安静时说了想听哪首 / 接力接到哪首 |
 | `netease_reco` | 看当前来源的推荐；`refresh:true` 立刻返回并后台重算 |
-| `netease_ctl` | 控制播放器；`stop` 按暂停处理，不退出客户端/MPV |
+| `netease_ctl` | 控制播放器：`stop`(按暂停)、pause/play/toggle/next/prev/volume；MPV 队列 `list`/`jump`/`remove`/`mode`（index 从 1 数） |
+| `netease_lyric` | 桌面歌词窗：`on` 开关、`lyricSize`/`aiSize` 字号、`rows` 单/双行、`layout` 横/竖排、`opacity` 歌词不透明度、`aiOpacity` AI 行不透明度 |
 
 ## 配置
 
@@ -121,3 +122,4 @@ node _t_schema.mjs       # 设置项 schema
 需要音乐客户端本身开着才能跑，那块代码长期稳定、平时不动，所以全量默认不跑。
 
 `_t_source.mjs` 默认不碰 `data/`；要在本包目录里跑「设置页切换」那一段，设 `NCM_TEST_LIVE=1`。
+

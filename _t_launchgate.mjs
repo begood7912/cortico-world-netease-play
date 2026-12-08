@@ -14,6 +14,7 @@ check('没记录过 → 不挡', launchRecent('__t_a__') === false);
 
 noteLaunch('__t_a__');
 check('记过 → 挡', launchRecent('__t_a__', 45000) === true);
+await sleep(5); // 1ms 窗口：同一毫秒内记账会算「还在窗口内」，先隔开再判
 check('窗口很短时也不算挡', launchRecent('__t_a__', 1) === false);
 
 clearLaunch('__t_a__');

@@ -2162,3 +2162,31 @@
 .np-qp .npr-qcv { position: relative; overflow: hidden; background: #eef0f3; }
 .np-qp .npr-qcv img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 @keyframes npQpIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+
+/* 歌词窗卡片 */
+.np-ly-row { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.np-ly-src { font-size: 12px; color: #8a8f98; }
+.np-ly-color { width: 28px; height: 20px; padding: 0; border: 1px solid #3a3f46; border-radius: 4px; background: #22262b; cursor: pointer; }
+.np-ly-status { margin-top: 8px; font-size: 12px; }
+.np-ly-range { flex: 0 0 160px; width: 160px; height: 20px; margin: 0 2px; accent-color: #7aa2ff; cursor: pointer; }
+.np-ly-rangeval { min-width: 26px; font-size: 12px; color: #cfd3da; text-align: right; }
+
+/* 跟随主题的取色区（勾上「跟随宿主主题」才露出来） */
+.np-ly-theme { margin: 8px 0 6px; padding: 8px 10px 6px; border: 1px solid rgba(127,127,127,.2); border-radius: 10px; background: rgba(127,127,127,.06); }
+.np-ly-theme-hd { display: flex; align-items: center; gap: 6px; margin-bottom: 4px; }
+.np-ly-theme-s { flex: 1 1 auto; min-width: 0; font-size: 12px; color: #8a8f98; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.np-ly-mode { flex: 0 0 auto; font: inherit; font-size: 12px; line-height: 1.4; padding: 2px 8px; border-radius: 7px; border: 1px solid rgba(127,127,127,.28); background: transparent; color: inherit; cursor: pointer; }
+.np-ly-mode.on { background: rgba(217,45,122,.16); border-color: rgba(217,45,122,.55); color: #e2568f; }
+.np-ly-th-row { display: flex; align-items: center; gap: 8px; padding: 4px 4px; border-radius: 7px; cursor: pointer; }
+.np-ly-th-row:hover { background: rgba(127,127,127,.10); }
+.np-ly-th-row.on { background: rgba(217,45,122,.12); }
+.np-ly-th-nm { flex: 0 0 64px; font-size: 12px; }
+.np-ly-th-sw { flex: 0 0 auto; width: 16px; height: 16px; border-radius: 4px; border: 1px solid rgba(127,127,127,.45); }
+.np-ly-th-key { flex: 1 1 auto; min-width: 0; font-size: 11px; font-family: Consolas, "Cascadia Mono", monospace; color: #8a8f98; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.np-ly-th-more { flex: 0 0 auto; font-size: 11px; color: #8a8f98; }
+.np-ly-th-tray { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; padding: 4px 2px 8px; }
+.np-ly-th-sc { display: flex; align-items: center; gap: 4px; min-width: 0; padding: 3px 5px; border-radius: 6px; border: 1px solid rgba(127,127,127,.22); cursor: pointer; font-size: 11px; }
+.np-ly-th-sc:hover { border-color: rgba(217,45,122,.5); }
+.np-ly-th-sc.on { border-color: rgba(217,45,122,.85); background: rgba(217,45,122,.12); }
+.np-ly-th-i { flex: 0 0 auto; width: 12px; height: 12px; border-radius: 3px; border: 1px solid rgba(127,127,127,.45); }
+.np-ly-th-b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

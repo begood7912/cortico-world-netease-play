@@ -215,6 +215,17 @@ async function kgFetchRank(rankid, take) {
         // 跨音质不变的「歌曲 ID」（搜索接口里叫 MixSongID，榜单里叫 album_audio_id）
         mixSongId: String(x.album_audio_id || ''),
         durMs: Number(x.duration) ? Number(x.duration) * 1000 : 0,
+        /* 2026-12-08（用户口径）：把榜单自带的付费/会员标识一起存下来，留给「没会员只推免费歌」用。
+           原始接口每个 item 都有这些字段，以前只取名字/hash，全扔了。
+           pay320 = x.pay_type_320（0 免费 / 1 ? / 3 会员付费）；priv = privilege（0/8/10）。
+           语义以实测为准，这里只负责原样保留，不做判断。 */
+        pay320: Number(x.pay_type_320) || 0,
+        paySq: Number(x.pay_type_sq) || 0,
+        priv: Number(x.privilege) || 0,
+        priv320: Number(x['320privilege']) || 0,
+        privSq: Number(x.sqprivilege) || 0,
+        price: Number(x.price) || 0,
+        priceSq: Number(x.price_sq) || 0,
         rank: out.length + 1,
         rankOf: total,
       });
@@ -229,10 +240,11 @@ let kgInflight = null;
 
 async function ensureKugouChart(cfg, ids, { force = false } = {}) {
   /* 0.1.38：缓存版本 2 —— v1 的榜单歌曲没有 mixSongId（album_audio_id），
-     拿来当「固定 ID」会全是空串，所以旧缓存直接作废重取。 */
+     拿来当「固定 ID」会全是空串，所以旧缓存直接作废重取。
+     2026-12-08：版本 3 —— v2 没存付费字段（pay320/paySq/priv/…），旧缓存同样作废。 */
   if (!force) {
     const hit = peekChart(ids, 'kugou');
-    if (hit && hit.version === 2) return hit;
+    if (hit && hit.version === 3) return hit;
     const bad = readJson(CHART_KG_FILE);
     if (bad && !bad.ok && matchesIds(bad, ids) && Date.now() - (bad.at || 0) < FAIL_TTL_MS) return bad;
   }
@@ -259,7 +271,7 @@ async function ensureKugouChart(cfg, ids, { force = false } = {}) {
     }
     const rec = {
       at: Date.now(),
-      version: 2,
+      version: 3,
       ok,
       source: 'kugou',
       ids,
@@ -416,7 +428,8 @@ async function ensureChartInner(cfg, { force = false } = {}) {
   if (source === 'qq') return ensureQQChart(cfg, ids, { force });
   if (!force) {
     const hit = peekChart(ids, source);
-    if (hit) return hit;
+    /* 2026-12-08：网易云缓存版本 2 —— v1 的榜单歌曲没存 fee（付费标识），旧缓存作废重取。 */
+    if (hit && Number(hit.version) >= 2) return hit;
     const bad = readJson(CHART_FILE);
     if (bad && !bad.ok && matchesIds(bad, ids) && Date.now() - (bad.at || 0) < FAIL_TTL_MS) return bad;
   }
@@ -432,6 +445,7 @@ async function ensureChartInner(cfg, { force = false } = {}) {
       }
       const rec = {
         at: Date.now(),
+        version: 2,
         ok: !!r.ok,
         source: 'netease',
         ids,
