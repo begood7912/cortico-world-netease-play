@@ -39,7 +39,7 @@ html, body { margin: 0; height: 100%; background: #f7f8fa;
 .npr-tip[hidden] { display: none; }
 `;
 
-const BOOT = `
+const BOOT = (PANEL) => `
 const LOCAL = /^(127\\.0\\.0\\.1|localhost|\\[::1\\])$/.test(location.hostname || '');
 const API = location.protocol === 'http:' && LOCAL ? '' : 'http://127.0.0.1:${PORT}';
 /* 截图/排版验收用：加 ?still=1 就不开定时刷新，渲染一帧就停 */
@@ -51,7 +51,7 @@ const showTip = (html, bad) => {
   tipEl.innerHTML = html || '';
 };
 async function invoke(method, args) {
-  const body = { panel: 'rank', method, args: Array.isArray(args) ? args : (args == null ? [{}] : [args]) };
+  const body = { panel: '${PANEL}', method, args: Array.isArray(args) ? args : (args == null ? [{}] : [args]) };
   const r = await fetch(API + '/api/invoke', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
@@ -69,8 +69,8 @@ async function boot() {
     showTip('');
     if (mounted) return;
     const panels = globalThis.__NPR_PANELS__ && globalThis.__NPR_PANELS__.panels;
-    const page = panels && panels.rank;
-    if (!page || typeof page.mount !== 'function') throw new Error('面板脚本没挂上（__NPR_PANELS__.panels.rank 缺失）');
+    const page = panels && panels['${PANEL}'];
+    if (!page || typeof page.mount !== 'function') throw new Error('面板脚本没挂上（__NPR_PANELS__.panels.' + PANEL + ' 缺失）');
     mounted = true;
     const ctx = {
       root: document.getElementById('root'),
@@ -94,12 +94,12 @@ async function boot() {
 void boot();
 `;
 
-const html = `<!doctype html>
+const htmlOf = (boot, title = '陪听记忆') => `<!doctype html>
 <html lang="zh">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>陪听记忆</title>
+<title>${title}</title>
 <style>${css}</style>
 <style>${WEB_CSS}</style>
 </head>
@@ -107,10 +107,15 @@ const html = `<!doctype html>
 <div id="nprTip" class="npr-tip" hidden></div>
 <div id="root"></div>
 <script type="module">${js}</script>
-<script type="module">${BOOT}</script>
+<script type="module">${boot}</script>
 </body>
 </html>
 `;
+
+/* 4.0.23（用户口径）：「前端只是链接，后面全部是网页内容」——
+   除了记忆页，音乐搜索页也出一张同源的网页（webui/web-search.html，路由 /search）。 */
+const html = htmlOf(BOOT('rank'), '陪听记忆');
+const htmlSearch = htmlOf(BOOT('search'), '陪听音乐搜索');
 
 writeFileSync(OUT, html, 'utf8');
 console.log(`写出 ${OUT}  ${(html.length / 1024).toFixed(1)} KB`);
@@ -120,3 +125,7 @@ console.log(`写出 ${OUT}  ${(html.length / 1024).toFixed(1)} KB`);
 const IN_REPO = join(HERE, 'webui', 'web.html');
 writeFileSync(IN_REPO, html, 'utf8');
 console.log(`写出 ${IN_REPO}  ${(html.length / 1024).toFixed(1)} KB`);
+
+const IN_REPO_SEARCH = join(HERE, 'webui', 'web-search.html');
+writeFileSync(IN_REPO_SEARCH, htmlSearch, 'utf8');
+console.log(`写出 ${IN_REPO_SEARCH}  ${(htmlSearch.length / 1024).toFixed(1)} KB`);

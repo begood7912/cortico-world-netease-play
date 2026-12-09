@@ -421,24 +421,26 @@ export async function ensureChart(cfg, { force = false } = {}) {
   return rec;
 }
 
-async function ensureChartInner(cfg, { force = false } = {}) {
-  const source = chartSourceOf(cfg);
-  const ids = chartIdsOf(cfg);
-  if (source === 'kugou') return ensureKugouChart(cfg, ids, { force });
-  if (source === 'qq') return ensureQQChart(cfg, ids, { force });
+async function ensureChartInner(cfg, { force = false, source = '', ids = [] } = {}) {
+  /* 4.0.23：允许调用方指定「看哪个源、哪几个榜」—— 音乐搜索页要能点开任意一个榜，
+     不是只看设置里勾的那批。不传就还是老口径（跟当前音源 + 设置里勾选的榜）。 */
+  const src = String(source || '') || chartSourceOf(cfg);
+  const list = (Array.isArray(ids) && ids.length ? ids.map(String) : chartIdsOf(cfg));
+  if (src === 'kugou') return ensureKugouChart(cfg, list, { force });
+  if (src === 'qq') return ensureQQChart(cfg, list, { force });
   if (!force) {
-    const hit = peekChart(ids, source);
+    const hit = peekChart(list, src);
     /* 2026-12-08：网易云缓存版本 2 —— v1 的榜单歌曲没存 fee（付费标识），旧缓存作废重取。 */
     if (hit && Number(hit.version) >= 2) return hit;
     const bad = readJson(CHART_FILE);
-    if (bad && !bad.ok && matchesIds(bad, ids) && Date.now() - (bad.at || 0) < FAIL_TTL_MS) return bad;
+    if (bad && !bad.ok && matchesIds(bad, list) && Date.now() - (bad.at || 0) < FAIL_TTL_MS) return bad;
   }
   if (inflight) return inflight;
-  inflight = runChart(ids)
+  inflight = runChart(list)
     .then((r) => {
       // 这一轮没取到，但手里有同一批榜的旧缓存 → 用旧的，别把候选池清空
       if (!r.ok) {
-        const old = peekChartAny(ids, 'netease');
+        const old = peekChartAny(list, 'netease');
         if (old) {
           return { ...old, stale: true, staleMs: Date.now() - (old.at || 0), error: String(r.error || ''), fallback: true };
         }
@@ -448,8 +450,8 @@ async function ensureChartInner(cfg, { force = false } = {}) {
         version: 2,
         ok: !!r.ok,
         source: 'netease',
-        ids,
-        take: fetchTakeOf(ids.length),
+        ids: list,
+        take: fetchTakeOf(list.length),
         charts: Array.isArray(r.charts) ? r.charts : [],
         updateTime: Number(r.updateTime) || 0,
         error: String(r.error || ''),
@@ -460,6 +462,12 @@ async function ensureChartInner(cfg, { force = false } = {}) {
     })
     .finally(() => { inflight = null; });
   return inflight;
+}
+
+/** 4.0.23：取某一个（或几个）榜，不管设置里勾了什么 —— 给音乐搜索页浏览榜用。 */
+export async function chartBoardOf(cfg, { source = '', ids = [], force = false } = {}) {
+  const rec = await ensureChartInner(cfg, { force, source, ids });
+  return rec;
 }
 
 /**

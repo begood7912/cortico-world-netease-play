@@ -1473,6 +1473,32 @@
 .npr-sect { margin: 12px 0 4px 9px; font-size: 11px; color: var(--npr-sub); letter-spacing: .4px; }
 .npr-foot { margin-top: auto; padding: 10px 9px 2px; font-size: 10.5px; line-height: 1.5; color: #b6bbc2; }
 
+/* 音乐搜索：左栏切成上下两块 —— 上「音源」、下「当前音源的排行榜」（下块自己滚） */
+.npr-side.split { overflow: hidden; padding-bottom: 8px; }
+.npr-stk { flex: 0 0 auto; min-height: 0; }
+.npr-srcs { display: flex; flex-direction: column; gap: 2px; }
+.npr-sbots { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; overflow: hidden; margin-top: 4px; }
+.npr-side.split .npr-cat { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding-bottom: 2px; }
+.npr-side.split .npr-foot { flex: 0 0 auto; margin-top: 0; padding: 8px 9px 0; border-top: 1px solid #eceef1; }
+
+/* 搜索页左栏的榜名行：小封面 + 榜名 + 更新周期/曲目数（照 go-music-dl 的卡面信息来） */
+.npr-brow { height: 46px; gap: 9px; }
+.npr-bcv {
+  flex: 0 0 auto;
+  width: 30px;
+  height: 30px;
+  border-radius: 6px;
+  overflow: hidden;
+  background: #eceef1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.npr-bcvi { width: 100%; height: 100%; object-fit: cover; display: block; }
+.npr-btxt { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.npr-bmeta { font-size: 10.5px; line-height: 1.2; color: var(--npr-sub); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+
 /* 右栏 */
 .npr-main { flex: 1 1 auto; min-width: 0; min-height: 0; display: flex; flex-direction: column; padding: 12px 16px 0; position: relative; overflow: hidden; }
 .npr-bar { display: flex; align-items: center; gap: 8px; min-height: 34px; padding-bottom: 8px; }
@@ -5002,563 +5028,276 @@ globalThis.__NPR_PANELS__ = {
 
     search: {
       /**
-       * 0.2.87（用户口径）：「听歌排名」后面那页「音乐搜索」。
-       *
-       * 一次搜三家、三栏并列。每栏一次拿 20 条、首屏只放 5 条，底部「再加载 5 条」——
-       * 先在本地往下翻，翻到 20 条以外才再发一次请求。
-       * 点哪一栏的行，就用那一栏自己的 MPV 后端放那首（ID 直传，不经过模糊匹配）；
-       * 只记播放、不记点歌（noCount）。
+       * 4.0.23（用户口径）：音乐搜索页照「陪听记忆」那套布局重建，主作用是看榜。
+       * 左栏：音源（网易云 / 酷狗 / QQ）→ 分组 → 榜名；右栏：当前榜的曲目列表
+       * （名次 / 封面 / 歌名·歌手 / 时长），点一行用那一家的 MPV 放。
+       * 这一版先把布局放好（骨架 + 真数据），细节排布等用户继续设计。
        */
       mount(ctx) {
-                const doc = ctx.root.ownerDocument ?? document;
+        const doc = ctx.root.ownerDocument ?? document;
         const zh = String(ctx.language ?? 'zh').toLowerCase().startsWith('zh');
-        const BACKEND = { netease: 'mpv-netease', kugou: 'mpv-kugou', qq: 'mpv-qq' };
-        const LABEL = {
-          netease: zh ? '网易云音乐' : 'NetEase',
-          kugou: zh ? '酷狗音乐' : 'Kugou',
-          qq: zh ? 'QQ 音乐' : 'QQ Music',
-        };
-        const COLS = ['netease', 'kugou', 'qq'];
-        const FIRST = 5;   // 首屏每栏 5 条
-        const STEP = 5;    // 每次「再加载」加 5 条
-
+        const isWeb = !!(ctx && ctx.web);
         const el = (tag, cls, text) => {
           const n = doc.createElement(tag);
           if (cls) n.className = cls;
           if (text !== undefined && text !== null) n.textContent = text;
           return n;
         };
-
-        const root = el('div', 'np-sr');
-        /* 0.2.87（用户口径）：先说明这一页点下去是什么行为，免得以为是往当前播放器里加。 */
-        const tip = el('p', 'np-sr-tip', zh
-          ? '本页搜索到的结果，点击后直接用 MPV 播放器播放'
-          : 'Clicking any result here plays it straight through the MPV player');
-        const head = el('div', 'np-sr-head');
-        const input = el('input', 'np-sr-in');
-        input.type = 'text';
-        input.placeholder = zh ? '歌名或歌手，回车搜索' : 'Song or artist, press Enter';
-        const go = el('button', 'np-sr-go', zh ? '搜索' : 'Search');
-        go.type = 'button';
-        head.append(input, go);
-
-        const histWrap = el('div', 'np-sr-hist');
-        const colsWrap = el('div', 'np-sr-cols');
-        const note = el('div', 'np-sr-note', '');
-        root.append(tip, head, histWrap, colsWrap, note);
-        ctx.root.append(root);
-
-        const state = {
-          kw: '',
-          mode: 'title',
-          page: 1,
-          token: 0,
-          busy: false,
-          searched: false,
-          cols: {},
-        };
-        for (const c of COLS) state.cols[c] = { items: [], total: 0, ok: false, error: '', loading: false, shown: FIRST, artistName: '', page: 1 };
-        /* 0.2.90：三家各判各的模式（artist / title），页脚说明按多数派显示。 */
-        state.modes = {};
-
-        const fmtDur = (sec) => {
-          const n = Math.max(0, Math.round(Number(sec) || 0));
-          if (!n) return '—';
-          return `${Math.floor(n / 60)}:${String(n % 60).padStart(2, '0')}`;
-        };
-
-        /* ---------- 搜索历史：最多 10 条，最近的排最左，点一下重搜 ---------- */
-        const paintHistory = (list) => {
-          histWrap.replaceChildren();
-          const words = Array.isArray(list) ? list.slice(0, 10) : [];
-          if (!words.length) {
-            histWrap.hidden = true;
-            return;
-          }
-          histWrap.hidden = false;
-          for (const w of words) {
-            const chip = el('button', 'np-sr-chip', w);
-            chip.type = 'button';
-            chip.addEventListener('click', () => {
-              input.value = w;
-              void doSearch(w);
-            });
-            histWrap.append(chip);
-          }
-          const clear = el('button', 'np-sr-chip np-sr-chip-x', zh ? '清空' : 'Clear');
-          clear.type = 'button';
-          clear.addEventListener('click', async () => {
-            try {
-              const r = await ctx.invoke('histClear', [{}]);
-              paintHistory(r && r.list);
-            } catch { paintHistory([]); }
-          });
-          histWrap.append(clear);
-        };
-
-        /* ---------- 一栏的渲染 ---------- */
-        const colNode = (c) => state.nodes[c];
-
-        /* ---------- 3.0.7：每条结果后面挂「下载」 ----------
-           只做文字不做图标：这一页所有动作都是小字按钮（搜索/清空/再加载），
-           文字还能原地变成「43%」「已存」，一个按钮把状态也交代完。
-           3.0.10（用户口径）：点下载后右下角浮一个进度框，条走到头再消失，
-           按钮上那点百分比不够看。 */
-        let dlBtnBusy = null;   // 正在显示进度的那颗（可能已经被重绘摘掉，无害）
-        let dlBusyAt = 0;       // 3.0.13：占住的时间。卡死超过 15 秒自动放开，不能一直锁着
-        let dlTimer = 0;
-        let dlHideTimer = 0;
-
-        /* 悬浮框：整页只有一个，fixed 在右下角。
-           3.0.13：挂到 body 上而不是搜索页的 root —— 搜索页重绘/切页时 root 会被换掉，
-           框跟着被摘出文档，点了就「什么也不显示」。 */
-        const dlBox = el('div', 'np-dlt');
-        dlBox.hidden = true;
-        const dlBoxTitle = el('div', 'np-dlt-t', '');
-        const dlBoxName = el('div', 'np-dlt-n', '');
-        const dlBoxBar = el('div', 'np-dlt-bar');
-        const dlBoxFill = el('div', 'np-dlt-fill');
-        dlBoxBar.append(dlBoxFill);
-        const dlBoxMeta = el('div', 'np-dlt-m', '');
-        const dlBoxClose = el('button', 'np-dlt-x', '×');
-        dlBoxClose.type = 'button';
-        dlBoxClose.addEventListener('click', () => { dlBox.hidden = true; });
-        dlBox.append(dlBoxTitle, dlBoxName, dlBoxBar, dlBoxMeta, dlBoxClose);
-        document.body.append(dlBox);
-
-        const dlBoxPaint = (j, title, artist) => {
-          const st = String((j && j.state) || '');
-          const pct = Math.max(0, Math.min(100, Number(j && j.pct) || 0));
-          clearTimeout(dlHideTimer);
-          dlBox.hidden = false;
-          dlBox.classList.toggle('np-dlt-done', st === 'done');
-          dlBox.classList.toggle('np-dlt-bad', st === 'error');
-          dlBoxName.textContent = [title || (j && j.title), artist || (j && j.artist)].filter(Boolean).join(' - ') || '—';
-          if (st === 'done') {
-            dlBoxTitle.textContent = zh ? '下载完成' : 'Downloaded';
-            dlBoxFill.style.width = '100%';
-            dlBoxMeta.textContent = String((j && j.file) || '');
-            /* 完成后再停两秒半，让人看清存到哪了 */
-            dlHideTimer = setTimeout(() => { dlBox.hidden = true; }, 2600);
-            return;
-          }
-          if (st === 'error') {
-            dlBoxTitle.textContent = zh ? '下载失败' : 'Download failed';
-            dlBoxFill.style.width = '0%';
-            dlBoxMeta.textContent = String((j && j.error) || '');
-            dlHideTimer = setTimeout(() => { dlBox.hidden = true; }, 5000);
-            return;
-          }
-          dlBoxTitle.textContent = st === 'downloading' ? (zh ? '正在下载' : 'Downloading') : (zh ? '准备中' : 'Preparing');
-          dlBoxFill.style.width = `${pct}%`;
-          dlBoxMeta.textContent = `${pct}%${j && j.note ? ` · ${j.note}` : ''}`;
-        };
-
-        const dlPaintRow = (btn, j) => {
-          if (!btn) return;
-          const st = String((j && j.state) || '');
-          if (st === 'downloading') {
-            btn.textContent = `${Number(j && j.pct) || 0}%`;
-            btn.classList.add('np-sr-dl-on');
-            return;
-          }
-          btn.classList.remove('np-sr-dl-on');
-          if (st === 'done') {
-            btn.textContent = zh ? '已存' : 'Saved';
-            setTimeout(() => { btn.textContent = zh ? '下载' : 'DL'; }, 2500);
-          } else {
-            btn.textContent = zh ? '下载' : 'DL';
-          }
-        };
-
-        const dlWatchRow = async () => {
-          let j = null;
-          try { j = await ctx.invoke('dlStatus', [{}]); } catch { j = null; }
-          if (!j) { dlPaintRow(dlBtnBusy, null); dlBtnBusy = null; dlBoxPaint({ state: 'error', error: zh ? '后台没回应（读不到下载状态）' : 'No response from backend' }); return; }
-          dlPaintRow(dlBtnBusy, j);
-          dlBoxPaint(j);
-          if (j.state === 'downloading') {
-            dlTimer = setTimeout(() => { void dlWatchRow(); }, 900);
-            return;
-          }
-          dlBtnBusy = null;
-          /* 完成/失败都交给悬浮框说，不再弹一条 toast 打架 */
-        };
-
-        const dlRow = async (c, it, btn) => {
-          /* 3.0.13：以前这里只看 dlBtnBusy 是不是空 —— 上一次点击只要中途抛了错，
-               这个标记就永远清不掉，之后每次点都只弹一句「上一首还在下」，
-               既不下载、也不显示进度框，看着就是「点了没反应」。加个 15 秒自动松开。 */
-          if (dlBtnBusy && Date.now() - dlBusyAt < 15000) {
-            toast(zh ? '上一首还在下，等它一下' : 'Still downloading the last one', 'bad');
-            return;
-          }
-          if (!String(it.name || '').trim()) {
-            toast(zh ? '这一条没有歌名，下不了' : 'No title on this row', 'bad');
-            return;
-          }
-          dlBtnBusy = btn;
-          dlBusyAt = Date.now();
-          try {
-            btn.classList.add('np-sr-dl-on');
-            btn.textContent = zh ? '准备中' : '…';
-            dlBoxPaint({ state: 'preparing' }, String(it.name || ''), String(it.artist || ''));
-          } catch { /* 画不出来也得继续往下走，别把整段卡死 */ }
-          /* 3.0.12：先探一下后台通不通。此刻页每次刷新都在问 dlStatus，是通的；
-             这里先问一次，断了就直接说清楚，不用等到 8 秒超时。 */
-          try {
-            const probe = await Promise.race([
-              ctx.invoke('dlStatus', [{}]),
-              new Promise((_, rej) => { setTimeout(() => rej(new Error('timeout')), 3000); }),
-            ]);
-            if (!probe) throw new Error('empty');
-          } catch {
-            dlBtnBusy = null;
-            dlPaintRow(btn, null);
-            dlBoxPaint({ state: 'error', error: zh ? '面板和后台断了（连下载状态都问不到），重载一次插件' : 'Panel lost the backend' });
-            return;
-          }
-          try {
-            /* 3.0.12：宿主那边的 invoke 如果压根没送到（面板与主进程断连、方法没注册），
-               以前这里会一直挂着 —— 框停在「准备中 0%」，看着像点了没反应。
-               加个 8 秒上限，超时就在框里写明白，别让人干等。 */
-            const r = await Promise.race([
-              ctx.invoke('dlStart', [{
-                title: String(it.name || ''),
-                artist: String(it.artist || ''),
-                /* 2026-12-08（用户口径）：下载跟着**这一栏的音源**走，不再一律去网易云搜。
-                   网易云给 songId；酷狗给 hash（32 位）或 MixSongID；QQ 给 songmid（+ mediaMid）。 */
-                id: c === 'netease' ? String(it.id || '') : String(it.mixSongId || ''),
-                hash: c === 'kugou' ? String(it.hash || '') : '',
-                songmid: c === 'qq' ? String(it.songmid || it.id || '') : '',
-                mediaMid: c === 'qq' ? String(it.mediaMid || '') : '',
-                source: c,
-              }]),
-              new Promise((_, rej) => {
-                setTimeout(() => rej(new Error(zh ? '后端 8 秒没回应（下载请求没送到）' : 'Backend did not answer in 8s')), 8000);
-              }),
-            ]);
-            /* 3.0.14：宿主没这个方法时回的是 { error } 而不是 { ok:false }，
-               以前这里认不出来，于是当成「已开始」一直显示准备中 0%。 */
-            if (!r || r.ok === false || (r.error && !r.state)) {
-              dlBtnBusy = null;
-              dlPaintRow(btn, null);
-              dlBoxPaint({ state: 'error', error: String((r && r.error) || (zh ? '没能开始下载' : 'Could not start')) });
-              return;
-            }
-            dlPaintRow(btn, r);
-            dlBoxPaint(r);
-            clearTimeout(dlTimer);
-            dlTimer = setTimeout(() => { void dlWatchRow(); }, 600);
-          } catch (e) {
-            dlBtnBusy = null;
-            dlPaintRow(btn, null);
-            dlBoxPaint({ state: 'error', error: e instanceof Error ? e.message : String(e) });
-          }
-        };
-
-        const rowOf = (c, it) => {
-          const row = el('div', 'np-sr-row');
-          row.dataset.src = c;
-          if (Number(it.rel) >= 4) row.classList.add('np-sr-low');
-          const line1 = el('div', 'np-sr-t');
-          line1.append(el('span', 'np-sr-name', it.name || '—'));
-          if (it.vip) line1.append(el('span', 'np-sr-badge', 'VIP'));
-          if (it.chorus) line1.append(el('span', 'np-sr-chor', zh ? '合唱' : 'duet'));
-          if (Number(it.rel) >= 4) line1.append(el('span', 'np-sr-reltag', zh ? '相关度低' : 'low match'));
-          const line2 = el('div', 'np-sr-s');
-          const meta = el('span', 'np-sr-meta', '');
-          meta.append(el('span', '', it.artist || (zh ? '未知歌手' : 'Unknown')));
-          meta.append(el('span', 'np-sr-dur', ` · ${fmtDur(it.duration)}`));
-          const btn = el('button', 'np-sr-dl', zh ? '下载' : 'DL');
-          btn.type = 'button';
-          btn.title = c === 'netease'
-            ? (zh ? '存到 MP3 下载目录（当前音质档）' : 'Save to the MP3 folder')
-            : (zh ? '这一栏不是网易云，会按歌名去网易云找同一版再存' : 'Searches the same title on NetEase first');
-          btn.addEventListener('click', (ev) => {
-            ev.stopPropagation();   // 别顺带把这行点了播出去
-            /* 3.0.13：这一整段以前是 void dlRow(...)，里面一抛错就彻底静默 ——
-               按钮不动、框不弹、后台也没日志。异常至少要说出来。 */
-            void dlRow(c, it, btn).catch((e) => {
-              dlBtnBusy = null;
-              toast(`下载出错：${e instanceof Error ? e.message : String(e)}`, 'bad');
-            });
-          });
-          line2.append(meta, btn);
-          row.append(line1, line2);
-          row.title = zh ? '点一下就用这一栏的音源放这首' : 'Click to play from this source';
-          row.addEventListener('click', () => void playRow(c, it, row));
-          return row;
-        };
-
-        const paintCol = (c) => {
-          const st = state.cols[c];
-          const node = colNode(c);
-          const count = node.querySelector('.np-sr-count');
-          if (count) count.textContent = st.total > 0 ? (zh ? `共 ${st.total} 首` : `${st.total} songs`) : '';
-
-          const listEl = node.querySelector('.np-sr-list');
-          const moreBtn = node.querySelector('.np-sr-more');
-          listEl.replaceChildren();
-
-          if (st.loading) {
-            for (let i = 0; i < FIRST; i += 1) listEl.append(el('div', 'np-sr-skel'));
-            moreBtn.hidden = true;
-            return;
-          }
-          if (!st.items.length) {
-            const hint = st.error
-              ? (zh ? `${st.error} · 点这里重试` : `${st.error} · retry`)
-              : (state.searched ? (zh ? '没搜到' : 'Nothing found') : (zh ? '等一个关键词' : 'Waiting for a keyword'));
-            const empty = el('div', 'np-sr-empty', hint);
-            if (st.error) empty.addEventListener('click', () => void doSearch(state.kw, { force: true }));
-            listEl.append(empty);
-            moreBtn.hidden = true;
-            return;
-          }
-
-          for (const it of st.items.slice(0, st.shown)) listEl.append(rowOf(c, it));
-
-          /* 全栏都落到最后一档：先说一句，别让人以为是歌名打错了。 */
-          if (st.items.every((x) => Number(x.rel) >= 4)) {
-            listEl.prepend(el('div', 'np-sr-hint', zh ? '没有歌名对得上的，以下是近似结果' : 'No exact match; closest below'));
-          }
-
-          const left = st.items.length - st.shown;
-          const hasRemote = st.total > st.items.length;
-          if (left > 0 || hasRemote) {
-            moreBtn.hidden = false;
-            moreBtn.textContent = zh ? `再加载 ${STEP} 条` : `Load ${STEP} more`;
-          } else {
-            moreBtn.hidden = true;
-          }
-        };
-
-        /* ---------- 点一行：用这一栏的 MPV 后端放，ID 直传 ---------- */
-        const SR_NAME = {
+        const NAME = {
           netease: zh ? '网易云' : 'NetEase',
           kugou: zh ? '酷狗' : 'Kugou',
           qq: zh ? 'QQ 音乐' : 'QQ Music',
         };
-        const playRow = async (c, it, row) => {
-          if (state.busy) {
-            toast(zh ? '上一首还在起播，等它一下' : 'Still starting the last one', 'bad');
+        const DOT = { netease: 'var(--npr-ne)', kugou: 'var(--npr-kg)', qq: 'var(--npr-qq)' };
+        const BACKEND = { netease: 'mpv-netease', kugou: 'mpv-kugou', qq: 'mpv-qq' };
+
+        const root = el('div', isWeb ? 'npr web3' : 'npr');
+        const side = el('aside', 'npr-side split');
+        const mainEl = el('div', 'npr-main');
+        root.append(side, mainEl);
+        ctx.root.append(root);
+
+        /* ---------- 左栏上：音源选择 ---------- */
+        const sideTop = el('div', 'npr-stk');
+        sideTop.append(el('div', 'npr-sect', zh ? '音源' : 'Source'));
+        const srcBox = el('div', 'npr-srcs');
+        const srcBtns = {};
+        for (const k of ['netease', 'kugou', 'qq']) {
+          const b = el('button', 'npr-nav');
+          b.type = 'button';
+          const d = el('i', 'npr-dot');
+          d.style.background = DOT[k];
+          b.append(d, el('span', 'npr-navt', NAME[k]));
+          const em = el('em', 'npr-nave', '');
+          b.append(em);
+          b.addEventListener('click', () => { if (src !== k) void pickSource(k); });
+          srcBtns[k] = { b, em };
+          srcBox.append(b);
+        }
+        sideTop.append(srcBox);
+        side.append(sideTop);
+
+        /* ---------- 左栏下：当前音源的排行榜 ---------- */
+        const sideBot = el('div', 'npr-sbots');
+        sideBot.append(el('div', 'npr-sect', zh ? '当前音源排行榜' : 'Charts'));
+        const catBox = el('div', 'npr-cat');
+        sideBot.append(catBox);
+        const foot = el('div', 'npr-foot', '');
+        sideBot.append(foot);
+        side.append(sideBot);
+
+        /* ---------- 右栏顶栏 ---------- */
+        const bar = el('div', 'npr-bar');
+        const vTitle = el('h2', 'npr-vtitle', zh ? '选一个榜' : 'Pick a chart');
+        const vCnt = el('span', 'npr-vcnt', '');
+        const grow = el('span', 'npr-grow');
+        const refresh = el('button', 'npr-mini', zh ? '刷新' : 'Refresh');
+        refresh.type = 'button';
+        bar.append(vTitle, vCnt, grow, refresh);
+        mainEl.append(bar);
+
+        /* ---------- 右栏表头 ---------- */
+        const thead = el('div', 'npr-thead');
+        const thNum = el('span', 'npr-th', '#');
+        const thMid = el('span', 'npr-th', zh ? '歌名 / 歌手' : 'Title / Artist');
+        const thD = el('span', 'npr-th r npr-thk', zh ? '时长' : 'Time');
+        thead.append(thNum, thMid, thD);
+        mainEl.append(thead);
+
+        const listBox = el('div', 'npr-list');
+        mainEl.append(listBox);
+
+        /* ---------- 状态 ---------- */
+        let cat = null;
+        let src = 'netease';
+        let curId = '';
+        let curName = '';
+        let curInfo = null;
+        let rows = [];
+        let seq = 0;
+        const coverCache = new Map();      // `歌名|歌手` → dataURL
+        const keyOf = (t, a) => `${String(t || '').trim()}|${String(a || '').trim()}`;
+        const fmtDur = (ms) => {
+          const s = Math.round((Number(ms) || 0) / 1000);
+          if (!s) return '—';
+          return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+        };
+
+        /* ---------- 封面：交给后端（先读盘、没有再联网），一次 40 首 ---------- */
+        const fillCovers = async (items) => {
+          const need = items.filter((x) => x.title && !coverCache.has(keyOf(x.title, x.artist))).slice(0, 40);
+          if (!need.length) return false;
+          let byKey = {};
+          try {
+            const r = await ctx.invoke('cover', [{
+              items: need.map((x) => ({ title: x.title, artist: x.artist, source: src })),
+            }]);
+            byKey = (r && r.byKey) || {};
+          } catch { byKey = {}; }
+          let got = 0;
+          for (const it of need) {
+            const k = keyOf(it.title, it.artist);
+            const v = byKey[k] || byKey[keyOf(it.title, String(it.artist || '').split(/[\/、,;]/)[0].trim())];
+            if (v) { coverCache.set(k, v); got += 1; }
+          }
+          return got > 0;
+        };
+
+        /* ---------- 画列表 ---------- */
+        const paintRows = () => {
+          listBox.replaceChildren();
+          if (!rows.length) {
+            listBox.append(el('div', 'npr-empty', zh ? '这个榜还没取到歌' : 'No songs'));
             return;
           }
-          state.busy = true;
-          row.classList.add('np-busy');
+          rows.forEach((it, i) => {
+            const row = el('div', 'npr-row');
+            if (i < 3) row.classList.add('top');
+            row.append(el('span', 'npr-rk', String(it.rank || i + 1)));
+            const mid = el('span', 'npr-mid');
+            const cv = el('span', 'npr-cv', '');
+            const txt = el('span', 'npr-txt');
+            txt.append(el('span', 'npr-nm', it.name || it.title || ''), el('span', 'npr-ar', it.artist || ''));
+            mid.append(cv, txt);
+            row.append(mid);
+            row.append(el('span', 'npr-du', fmtDur(it.durMs)));
+            const key = keyOf(it.name || it.title, it.artist);
+            const url = coverCache.get(key);
+            if (url) {
+              const img = el('img', 'npr-cvi');
+              img.src = url;
+              cv.append(img);
+              setTimeout(() => { img.classList.add('on'); }, 0);
+            } else {
+              cv.append(el('span', 'npr-cvl', String((it.name || it.title || '?').trim().charAt(0))));
+            }
+            row.addEventListener('click', () => void play(it));
+            listBox.append(row);
+          });
+        };
+
+        /* ---------- 点一行：用这一家的 MPV 放 ---------- */
+        const play = async (it) => {
+          const title = it.name || it.title || '';
+          if (!title) return;
           try {
-            const payload = playArgsOf({
-              ...it,
-              title: it.name,
-            }, {
-              /* 点哪栏就用哪栏的 MPV：playSong 只认 forceBackend 才会真的换后端，
-                 单传 source 只是记个来源，播放器还是「播放器」卡里当前选的那档。 */
-              source: BACKEND[c],
-              forceBackend: BACKEND[c],
-              /* 4.0.0（用户口径 2026-12-05）：搜索结果里点的这一条就是「定好的那一版」，
-                 标成 direct —— 后端只按这一条的 ID 放，不再按歌名重搜、不再弹「请按候选定准歌名」。 */
+            const payload = playArgsOf({ ...it, title }, {
+              source: BACKEND[src],
+              forceBackend: BACKEND[src],
               direct: true,
-              /* 2026-12-06（用户口径）：搜索页数据是实时从源拉的 → live，不核对。 */
               origin: 'live',
-              /* 4.0.0（用户口径，2026-12-05）：搜索页点的歌**两边都记** ——
-                 既进听歌流水（本来就记），也进点歌账本。
-                 以前这里带 `noCount: true`（只记播放、不记点歌），现在去掉了。
-                 注意：AI「搜一下」在对话里替你挑的那两路（pickSearchPlay / …All）
-                 仍带 noCount，那是程序挑的，不算你点的。 */
             });
             const r = await ctx.invoke('play', [payload]);
-            /* 2026-12-06（用户口径）：搜索页点下去只有两种结局 —— 放起来（弹
-               「正在用 MPV · 网易云 播放」），或者「这一家没有 / 要 VIP，请选其他源播放」，
-               并且**当场停住**，绝不拿别的歌顶上。 */
-            const nm = SR_NAME[c] || String(c);
-            showPlayResult(r, (m, args) => ctx.invoke(m, args), zh, r && r.ok ? `MPV · ${nm}` : '', c);
-            if (!r || !r.ok) {
-              try { await ctx.invoke('ctl', [{ action: 'stop' }]); } catch { /* 客户端源停不了就算了 */ }
-              return;
-            }
-            /* 后端说 ok 只代表「命令被收了」——VIP / 版权受限的直链 mpv 根本解不开。
-               1.6 秒后回头看一眼到底在放什么，不是这一首就停住并说清。 */
-            const want = String(it.name || it.title || '').trim();
-            setTimeout(async () => {
-              try {
-                const st = await ctx.invoke('ctlState', []);
-                const got = String((st && st.title) || '').trim();
-                if (want && got && !got.includes(want.slice(0, 4)) && !want.includes(got.slice(0, 4))) {
-                  try { await ctx.invoke('ctl', [{ action: 'stop' }]); } catch { /* 停不了就算了 */ }
-                  toast(zh
-                    ? `${nm}这个源没放成：《${want}》——请选其他源播放`
-                    : `Did not start: ${want}`, 'bad');
-                } else if (got && /试听|preview/i.test(got)) {
-                  /* 歌是这一首，但只给到试听片段（票据没被认 / 版权受限）——
-                     得说清，不然会以为整首在放。 */
-                  toast(zh
-                    ? `${nm}这个源只给到试听片段（要 VIP / 版权受限）—— 要听整首请选其他源`
-                    : `${nm} only gave a preview segment — pick another source for the full song`, 'bad');
-                }
-              } catch { /* 读不到就不打扰 */ }
-            }, 1600);
+            showPlayResult(r, (m, args) => ctx.invoke(m, args), zh, r && r.ok ? `MPV · ${NAME[src]}` : '', src);
           } catch (e) {
             toast(e instanceof Error ? e.message : String(e), 'bad');
-          } finally {
-            state.busy = false;
-            row.classList.remove('np-busy');
           }
         };
 
-        /* ---------- 发请求 ---------- */
-        const mergeInto = (c, list, reset) => {
-          const st = state.cols[c];
-          if (reset) {
-            st.items = [];
-          }
-          const seen = new Set(st.items.map((x) => `${x.name}|${x.artist}|${x.duration}`));
-          for (const it of list) {
-            const k = `${it.name}|${it.artist}|${it.duration}`;
-            if (seen.has(k)) continue;
-            seen.add(k);
-            st.items.push(it);
-          }
-        };
-
-        /* 0.2.90（用户口径）：一栏一份结果就画一栏，不再等三家全回来。
-           模式（搜歌名 / 搜歌手）由后端按这一栏自己的 20 条判，各栏各自决定。 */
-        const paintNote = () => {
-          const modes = COLS.map((c) => state.modes[c]).filter(Boolean);
-          const artistCount = modes.filter((m) => m === 'artist').length;
-          note.className = 'np-sr-note';
-          note.textContent = artistCount > modes.length - artistCount && artistCount > 0
-            ? (zh ? `按歌手搜：${state.kw}` : `By artist: ${state.kw}`)
-            : '';
-        };
-
-        const applyCol = (c, r, reset) => {
-          const st = state.cols[c];
-          const col = (r && r.col) || { ok: false, list: [], total: 0, error: (r && r.error) || '搜索失败' };
-          state.modes[c] = String((r && r.mode) || 'title');
-          st.loading = false;
-          st.ok = Boolean(col.ok);
-          st.error = String(col.error || '');
-          st.total = Number(col.total) || 0;
-          st.artistName = String(col.artistName || '');
-          st.page = Number((r && r.page) || 1) || 1;
-          if (reset) st.shown = FIRST;
-          mergeInto(c, col.list || [], reset);
-          /* 总数小于已拿到的条数时（去重后变少），别把「再加载」一直亮着。 */
-          if (st.total && st.total < st.items.length) st.total = st.items.length;
-          paintCol(c);
-          paintNote();
-        };
-
-        const markLoading = () => {
-          for (const c of COLS) {
-            state.cols[c].loading = true;
-            state.cols[c].error = '';
-            paintCol(c);
-          }
-        };
-
-        const doSearch = async (word, opts = {}) => {
-          const kw = String(word === undefined ? input.value : word).trim();
-          if (!kw) return;
-          if (!opts.force && kw === state.kw && state.cols.netease.items.length) return;
-          input.value = kw;
-          state.kw = kw;
-          state.page = 1;
-          state.searched = true;
-          state.modes = {};
-          const my = ++state.token;
-          markLoading();
+        /* ---------- 取一个榜 ---------- */
+        const loadBoard = async (id, force = false) => {
+          curId = String(id || '');
+          const my = ++seq;
+          vCnt.textContent = zh ? '取榜中…' : 'loading…';
+          listBox.replaceChildren(el('div', 'npr-empty', zh ? '正在取榜…' : 'Loading…'));
+          let r = null;
           try {
-            const hr = await ctx.invoke('histPush', [{ kw }]).catch(() => null);
-            if (hr && Array.isArray(hr.list)) paintHistory(hr.list);
-          } catch { /* 历史存不下不影响搜索 */ }
-          /* 2026-12-05（用户口径）：「谁取到谁显示，取到就显示，后面不再刷新」——
-             三家各发一次，谁先回来先画自己那一栏，另外两栏继续转圈；
-             每栏回来只画自己那一栏（不整页重建），画完就定稿。 */
-          const fired = COLS.map(async (c) => {
-            try {
-              const r = await ctx.invoke('query', [{ kw, page: 1, src: c }]);
-              if (my !== state.token) return;
-              applyCol(c, r, true);
-            } catch (e) {
-              if (my !== state.token) return;
-              const st = state.cols[c];
-              st.loading = false;
-              st.ok = false;
-              st.error = e instanceof Error ? e.message : String(e);
-              st.items = [];
-              st.total = 0;
-              paintCol(c);
-            }
-          });
-          await Promise.allSettled(fired);
-        };
-
-        const loadMore = async (c) => {
-          const st = state.cols[c];
-          if (st.shown < st.items.length) {
-            st.shown = Math.min(st.items.length, st.shown + STEP);
-            paintCol(c);
+            r = await ctx.invoke('chartBoard', [{ source: src, id: curId, force }]);
+          } catch (e) {
+            r = { ok: false, error: String((e && e.message) || e) };
+          }
+          if (my !== seq) return;
+          rows = (r && Array.isArray(r.songs)) ? r.songs : [];
+          for (const it of rows) it.title = it.name;
+          const b0 = (r && r.boards && r.boards[0]) || null;
+          curName = (b0 && b0.name) || curName;
+          /* 照 go-music-dl 的「当前榜单」条：音源 · 榜名，下面跟更新周期 / 曲目数 */
+          vTitle.textContent = curName ? `${NAME[src]} · ${curName}` : (zh ? '排行榜' : 'Charts');
+          if (r && !r.ok) {
+            vCnt.textContent = '';
+            listBox.replaceChildren(el('div', 'npr-empty', r.error || (zh ? '这个榜没取到' : 'Failed')));
             return;
           }
-          if (!st.total || st.items.length >= st.total) return;
-          const my = state.token;
-          st.loading = true;
-          paintCol(c);
-          try {
-            const nextPage = (Number(st.page) || 1) + 1;
-            const r = await ctx.invoke('query', [{ kw: state.kw, page: nextPage, src: c }]);
-            if (my !== state.token) return;
-            applyCol(c, r, false);
-            state.cols[c].shown += STEP;
-            paintCol(c);
-          } catch {
-            if (my !== state.token) return;
-            st.loading = false;
-            paintCol(c);
+          paintRows();
+          const cntBits = [];
+          if (b0 && b0.freq) cntBits.push(b0.freq);
+          if (rows.length) cntBits.push(`${rows.length} ${zh ? '首' : 'songs'}`);
+          vCnt.textContent = cntBits.join(' · ');
+          foot.textContent = r && r.at ? `${zh ? '榜单取于' : 'Charts at'} ${new Date(r.at).toLocaleString()}` : '';
+          if (await fillCovers(rows)) paintRows();
+        };
+
+        /* ---------- 画左栏目录（照 go-music-dl：封面 + 榜名 + 更新周期/曲目数） ---------- */
+        const paintCatalog = () => {
+          catBox.replaceChildren();
+          const srcs = (cat && cat.sources) || [];
+          const one = srcs.find((x) => x.key === src);
+          const groups = (one && one.groups) || [];
+          for (const g of groups) {
+            catBox.append(el('div', 'npr-sect', g.label || g.key));
+            for (const it of (g.items || [])) {
+              const b = el('button', 'npr-nav npr-brow');
+              b.type = 'button';
+              const cv = el('span', 'npr-bcv');
+              if (it.cover) {
+                const img = el('img', 'npr-bcvi');
+                img.loading = 'lazy';
+                img.src = it.cover;
+                img.addEventListener('error', () => { img.remove(); cv.append(el('span', 'npr-cvl', String(it.name || '?').trim().charAt(0))); });
+                cv.append(img);
+              } else {
+                cv.append(el('span', 'npr-cvl', String(it.name || '?').trim().charAt(0)));
+              }
+              const txt = el('span', 'npr-btxt');
+              txt.append(el('span', 'npr-navt', it.name || ''));
+              const metaBits = [it.freq, it.count ? `${it.count} 首` : ''].filter(Boolean);
+              txt.append(el('span', 'npr-bmeta', metaBits.join(' · ')));
+              b.append(cv, txt);
+              if (String(it.id) === curId) b.classList.add('on');
+              b.addEventListener('click', () => { curName = it.name; curInfo = it; void loadBoard(it.id); });
+              catBox.append(b);
+            }
+          }
+          for (const k of ['netease', 'kugou', 'qq']) {
+            const s = srcs.find((x) => x.key === k);
+            const n = s ? (s.groups || []).reduce((a, g) => a + (g.items || []).length, 0) : 0;
+            srcBtns[k].em.textContent = n ? String(n) : '';
+            srcBtns[k].b.classList.toggle('on', k === src);
           }
         };
 
-        /* ---------- 搭三栏 ---------- */
-        state.nodes = {};
-        for (const c of COLS) {
-          const box = el('section', 'np-sr-col');
-          box.dataset.src = c;
-          const ch = el('div', 'np-sr-colhead');
-          ch.append(el('span', 'np-sr-ctitle', LABEL[c]), el('span', 'np-sr-count', ''));
-          const listEl = el('div', 'np-sr-list');
-          const moreBtn = el('button', 'np-sr-more', zh ? `再加载 ${STEP} 条` : `Load ${STEP} more`);
-          moreBtn.type = 'button';
-          moreBtn.hidden = true;
-          moreBtn.addEventListener('click', () => void loadMore(c));
-          box.append(ch, listEl, moreBtn);
-          colsWrap.append(box);
-          state.nodes[c] = box;
-        }
-        for (const c of COLS) paintCol(c);
+        const firstOfSource = (k) => {
+          const s = ((cat && cat.sources) || []).find((x) => x.key === k);
+          const g = (s && s.groups && s.groups[0]) || null;
+          const it = (g && g.items && g.items[0]) || null;
+          return it ? { id: it.id, name: it.name, info: it } : null;
+        };
 
-        go.addEventListener('click', () => void doSearch());
-        input.addEventListener('keydown', (e) => {
-          if (e.key === 'Enter') {
-            e.preventDefault();
-            void doSearch();
-          }
-        });
+        const pickSource = async (k) => {
+          src = k;
+          paintCatalog();
+          const first = firstOfSource(k);
+          if (first) { curName = first.name; curInfo = first.info; await loadBoard(first.id); }
+        };
 
-        paintHistory([]);
-        void (async () => {
+        refresh.addEventListener('click', () => { if (curId) void loadBoard(curId, true); });
+
+        const boot = async () => {
           try {
-            const r = await ctx.invoke('history', [{}]);
-            paintHistory(r && r.list);
-            /* 进来就停在最近搜过的那个词上，但不自动发请求，免得一开门就三家跑一遍。 */
-            const list = (r && r.list) || [];
-            if (list.length) input.value = list[0];
-          } catch { paintHistory([]); }
-        })();
+            cat = await ctx.invoke('chartCatalog', [{}]);
+          } catch (e) {
+            listBox.append(el('div', 'npr-empty', String((e && e.message) || e)));
+            return;
+          }
+          const cur = String((cat && cat.current) || 'netease');
+          src = ['netease', 'kugou', 'qq'].includes(cur) ? cur : 'netease';
+          paintCatalog();
+          const first = firstOfSource(src);
+          if (first) { curName = first.name; await loadBoard(first.id); }
+        };
+        void boot();
       },
     },
-
     now: {
       mount(ctx) {
                 // 这一页照抄「一起听歌」的「她此刻」：头部（在放什么 + 进度条）+ 三块卡。
@@ -10443,8 +10182,8 @@ async function boot() {
     showTip('');
     if (mounted) return;
     const panels = globalThis.__NPR_PANELS__ && globalThis.__NPR_PANELS__.panels;
-    const page = panels && panels.rank;
-    if (!page || typeof page.mount !== 'function') throw new Error('面板脚本没挂上（__NPR_PANELS__.panels.rank 缺失）');
+    const page = panels && panels['rank'];
+    if (!page || typeof page.mount !== 'function') throw new Error('面板脚本没挂上（__NPR_PANELS__.panels.' + PANEL + ' 缺失）');
     mounted = true;
     const ctx = {
       root: document.getElementById('root'),

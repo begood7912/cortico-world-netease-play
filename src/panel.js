@@ -41,6 +41,11 @@ import { qqSnapshot, qqSearch, qqPlay, qqControl, qqNowPlaying, qqOpenLogin, qqF
 import { neteaseSnapshot, neteaseFetch, neteaseProbe, neteaseClear, neteaseSetTier, neteaseLogin, neteaseOpenWeb, neteaseWebFetch, neteaseVip } from './neteasepanel.js';
 /* 0.2.87（用户口径）：「音乐搜索」页 —— 三家并行搜 + 四档相关度排序 + 搜索历史。 */
 import { searchAll, searchOne, historyOf, pushHistory, clearHistory } from './searchpanel.js';
+/* 4.0.23（用户口径）：音乐搜索页照「陪听记忆」那套布局重做、主作用是看榜 ——
+   需要三家的榜目录，以及「按 id 现取任意一个榜」 */
+import { chartBoardOf, chartIdsOf, chartSourceOf } from './chart.js';
+import { chartCatalogLive } from './chartcat.js';
+import { compareSnap, snapStatus, snapshotAllCharts } from './chartsnap.js';
 /* 3.0.5：此刻页进度条后面那个「下载」—— 直链下载 + ID3/FLAC 标签（把云主机 np_dl.mjs 搬进 src）。
    3.0.6：加「下载目录」设置与系统选目录对话框。 */
 import { dlStart, dlStatus, dlOpen, dlDirOf } from './download.js';
@@ -1531,6 +1536,88 @@ export async function panelInvoke(cfg, panel, method, args, ctx, worldIn) {
     if (method === 'history' || method === 'snapshot') return { list: historyOf(c) };
     if (method === 'histPush') return { list: pushHistory(c, a.kw, ctx && ctx.persist) };
     if (method === 'histClear') return { list: clearHistory(c, ctx && ctx.persist) };
+    /* 4.0.23（用户口径）：音乐搜索页照「陪听记忆」那套布局重做，主作用是看榜。
+       catalog 给前端左栏的榜目录（三家的分组 + 榜名 + id），board 按 id 现取一个榜。 */
+    /* 4.0.23（用户口径）：榜单快照 —— 全部榜每小时一轮，盘上留三代（现在 / 上次 / 上上次） */
+    if (method === 'chartSnapStatus') {
+      return { ok: true, ...snapStatus() };
+    }
+    if (method === 'chartSnapRun') {
+      /* 立刻跑一轮（后台跑，别把这次调用挂几分钟）；返回「已开始」 */
+      void snapshotAllCharts({ force: true }).catch(() => {});
+      return { ok: true, started: true };
+    }
+    if (method === 'chartCompare') {
+      const src = String((a && a.source) || '') || chartSourceOf(c);
+      const id = String((a && a.id) || '').trim();
+      if (!id) return { ok: false, error: '没给榜 id' };
+      return compareSnap(src, id);
+    }
+    if (method === 'chartCatalog') {
+      /* 4.0.23：目录照 go-music-dl 走三家的实时接口（带封面 / 更新周期 / 曲目数），
+         拿不到才退回静态目录（charts.js 等）。三家各自独立，谁也不拖累谁。 */
+      const rec = await chartCatalogLive({ force: Boolean(a && a.force) });
+      return {
+        ok: true,
+        at: Number(rec.at || 0),
+        sources: (rec.sources || []).map((s) => ({
+          key: s.key,
+          label: s.label,
+          live: Boolean(s.live),
+          error: String(s.error || ''),
+          groups: s.groups || [],
+        })),
+        defaults: {
+          netease: chartIdsOf(c),
+          kugou: chartIdsOf(c),
+          qq: chartIdsOf(c),
+        },
+        current: chartSourceOf(c),
+      };
+    }
+    if (method === 'chartBoard') {
+      const src = String((a && a.source) || '') || chartSourceOf(c);
+      const ids = Array.isArray(a && a.ids) && a.ids.length ? a.ids.map(String) : [];
+      const id = String((a && a.id) || '').trim();
+      const list = ids.length ? ids : (id ? [id] : []);
+      if (!list.length) return { ok: false, error: '没给榜 id' };
+      const cat = await chartCatalogLive({});
+      const catSrc = (cat.sources || []).find((s) => s.key === src);
+      const infoOf = (bid) => {
+        for (const g of ((catSrc && catSrc.groups) || [])) {
+          const hit = (g.items || []).find((it) => String(it.id) === String(bid));
+          if (hit) return hit;
+        }
+        return null;
+      };
+      const rec = await chartBoardOf(c, { source: src, ids: list, force: Boolean(a && a.force) });
+      const boards = (rec && rec.charts) || [];
+      const songs = boards.flatMap((b) => (b.songs || []).map((s, i) => ({ ...s, rank: i + 1, board: b.name || '' })));
+      return {
+        ok: Boolean(rec && rec.ok) && Boolean(songs.length),
+        source: src,
+        sourceLabel: (catSrc && catSrc.label) || src,
+        at: Number((rec && rec.at) || 0),
+        updateTime: Number((rec && rec.updateTime) || 0),
+        stale: Boolean(rec && rec.stale),
+        fallback: Boolean(rec && rec.fallback),
+        error: String((rec && rec.error) || ''),
+        boards: boards.map((b) => {
+          const info = infoOf(b.id) || {};
+          return {
+            id: String(b.id || ''),
+            name: String(b.name || info.name || ''),
+            count: (b.songs || []).length,
+            cover: String(info.cover || ''),
+            freq: String(info.freq || ''),
+            total: Number(info.count) || 0,
+            play: Number(info.play) || 0,
+            group: String(info.group || ''),
+          };
+        }),
+        songs,
+      };
+    }
     return { error: `search 没有 ${method} 这个方法` };
   }
 

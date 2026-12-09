@@ -64,7 +64,7 @@ export const MANIFEST = [
   /* 0.2.87（用户口径）：「听歌排名」后面那页「音乐搜索」——
      一次搜三家、三栏并列、四档相关度重排，点哪栏用哪栏的 MPV 后端。
      自己没有 adapter，三家的搜索各自留在 netease / kugou / qq 三块里。 */
-  { id: 'search', layer: 'L3', status: 'current', kind: 'internal', entry: ['searchpanel.js'], affects: ['panel'], note: '音乐搜索页后端：三家并行搜（各 20 条一页）、歌名/歌手两套四档排序、搜索历史（本机最多 10 条）' },
+  { id: 'search', layer: 'L3', status: 'current', kind: 'internal', entry: ['searchpanel.js', 'chartcat.js', 'chartsnap.js'], affects: ['panel'], note: '音乐搜索页后端：榜单目录（三家人家接口现取，带封面/更新周期/曲目数，chartcat.js）与全部榜每小时三代快照（chartsnap.js）；旧的 searchpanel.js 只留历史' },
   /* 3.0.5（用户口径）：此刻页进度条后面那颗「下载」—— 直链存本机 MP3/FLAC。
      取链复用 netease 那块（neteaseUrl），这里只管下载、校验、写标签、落盘。 */
   { id: 'download', layer: 'L3', status: 'current', kind: 'mixed', endpoints: ['netease'], entry: ['download.js'], affects: ['panel'], note: '下载当前这首：直链多 CDN 重试 + 大小校验 + ID3v2.3/FLAC 标签与封面，落 data/downloads，后台 job 报进度' },

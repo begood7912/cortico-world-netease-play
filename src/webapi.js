@@ -19,11 +19,13 @@ import { createServer } from 'node:http';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { panelInvoke } from './panel.js';
+import { startChartSnap } from './chartsnap.js';
 
 const PORT_DEFAULT = 58123;
 /* 网页版首页：_build_web.mjs 生成的同款单文件（与面板同一套 CSS/JS）。
    从这里打开就是同源，跨域、混合内容、私有网络预检全都不用管。 */
 const PAGE = fileURLToPath(new URL('../webui/web.html', import.meta.url));
+const PAGE_SEARCH = fileURLToPath(new URL('../webui/web-search.html', import.meta.url));
 let srv = null;
 let lastCfg = null;
 let lastCtx = null;
@@ -106,6 +108,18 @@ async function handle(req, res) {
     } catch (e) {
       send(res, 404, `<h1>还没生成网页</h1><p>先跑一次 <code>_build_web.mjs</code>。</p>`
         + `<p style="opacity:.6">${PAGE}</p>`, 'text/html; charset=utf-8');
+    }
+    return;
+  }
+  /* 4.0.23（用户口径）：「前端只是链接，后面全部是网页内容」——
+     音乐搜索页也走同源网页：http://127.0.0.1:58123/search */
+  if (url.pathname === '/search' || url.pathname === '/search.html') {
+    try {
+      const html = readFileSync(PAGE_SEARCH, 'utf8');
+      send(res, 200, html, 'text/html; charset=utf-8');
+    } catch (e) {
+      send(res, 404, `<h1>还没生成搜索页</h1><p>先跑一次 <code>_build_web.mjs</code>。</p>`
+        + `<p style="opacity:.6">${PAGE_SEARCH}</p>`, 'text/html; charset=utf-8');
     }
     return;
   }
@@ -197,5 +211,7 @@ function ensureServer() {
 /** 起服务（重复调用无副作用）。宿主 start() 里调一次即可。 */
 export function startWebApi(cfg, ctx) {
   applyCfg(cfg, ctx);
+  /* 4.0.23（用户口径）：全部榜每小时取一次，盘上留三代快照，供涨跌对比 */
+  try { startChartSnap(); } catch (e) { console.error('[chartSnap] start failed', e); }
   return ensureServer();
 }
