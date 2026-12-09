@@ -79,8 +79,56 @@ export async function ensureCatCover(source, id, url) {
   }
 }
 
-/** 后台把目录里所有榜的封面下一遍（已经有本地文件的跳过）。不阻塞调用方。 */
-export function warmCatCovers(cat) {
+/** 单张 CDN 图取成 dataURL（宿主面板的 webview 断外网时，前端就靠这个显示封面）。
+ *  失败返回空串；返回体超过 1 MB 的不要（列表里用不上那么大的）。 */
+export async function coverDataUrlOf(url) {
+  const u = String(url || '');
+  if (!/^http/i.test(u)) return '';
+  try {
+    const host = new URL(u).hostname;
+    /* 网易云原图动辄几百 KB（转成 dataURL 更大），列表里只要小图 */
+    const fetchUrl = (host.includes('music.126.net') && !/[?&]param=/.test(u))
+      ? `${u}${u.includes('?') ? '&' : '?'}param=90y90`
+      : u;
+    const r = await fetch(fetchUrl, {
+      headers: { 'User-Agent': UA, Referer: refOf(host), Accept: 'image/avif,image/webp,image/*,*/*;q=0.8' },
+      redirect: 'follow',
+      signal: AbortSignal.timeout(12000),
+    });
+    const ct = String(r.headers.get('content-type') || '');
+    if (!r.ok || !ct.startsWith('image/')) return '';
+    const buf = Buffer.from(await r.arrayBuffer());
+    if (!buf.length || buf.length > 1024 * 1024) return '';
+    return `data:${ct};base64,${buf.toString('base64')}`;
+  } catch {
+    return '';
+  }
+}
+
+/** 一批图转 dataURL：并发 4，最多 40 张（够一屏用，别把对端打急） */
+export async function coverDataUrls(urls, { limit = 40, concurrency = 4 } = {}) {
+  const list = [...new Set((Array.isArray(urls) ? urls : []).map(String).filter(Boolean))].slice(0, limit);
+  const out = {};
+  let next = 0;
+  const worker = async () => {
+    while (next < list.length) {
+      const url = list[next++];
+      const data = await coverDataUrlOf(url);
+      if (data) out[url] = data;
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(concurrency, list.length) }, () => worker()));
+  return out;
+}
+
+/** 本地已有的榜封面读成 dataURL（不联网，给面板用） */
+export function catCoverDataUrl(source, id) {
+  const hit = readCatCover(source, id);
+  if (!hit) return '';
+  return `data:${hit.mime};base64,${hit.buf.toString('base64')}`;
+}
+
+/** 后台把目录里所有榜的封面下一遍（已经有本地文件的跳过）。不阻塞调用方。 */export function warmCatCovers(cat) {
   const jobs = [];
   for (const s of (cat && cat.sources) || []) {
     for (const g of (s.groups || [])) {

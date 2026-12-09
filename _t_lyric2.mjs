@@ -1,0 +1,11 @@
+import { spawn } from 'node:child_process';
+const ps = 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe';
+const args = ['-NoProfile','-STA','-ExecutionPolicy','Bypass','-WindowStyle','Hidden','-File','D:\\Dev\\coopanion-world-netease-play\\py\\lyricwin.ps1','-TextFile','D:\\Dev\\coopanion-world-netease-play\\data\\lyric-line.txt','-ConfigFile','D:\\Dev\\coopanion-world-netease-play\\data\\lyricwin.json'];
+const c = spawn(ps, args, { windowsHide: true, cwd: 'D:\\Dev\\coopanion-world-netease-play' });
+c.stdout.on('data', d => console.log('[out]', String(d).trim()));
+c.stderr.on('data', d => console.log('[err]', String(d).trim()));
+c.on('error', e => console.log('[spawn error]', e.message));
+c.on('exit', code => console.log('[exit]', code));
+await new Promise(r => setTimeout(r, 6000));
+console.log('child alive?', c.exitCode === null);
+c.kill();

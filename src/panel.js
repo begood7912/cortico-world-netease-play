@@ -45,6 +45,7 @@ import { searchAll, searchOne, historyOf, pushHistory, clearHistory } from './se
    需要三家的榜目录，以及「按 id 现取任意一个榜」 */
 import { chartIdsOf, chartSourceOf } from './chart.js';
 import { chartCatalogLive } from './chartcat.js';
+import { catCoverDataUrl, coverDataUrls } from './chartcovers.js';
 import { compareSnap, ensureSnap, snapStatus, snapshotAllCharts } from './chartsnap.js';
 /* 3.0.5：此刻页进度条后面那个「下载」—— 直链下载 + ID3/FLAC 标签（把云主机 np_dl.mjs 搬进 src）。
    3.0.6：加「下载目录」设置与系统选目录对话框。 */
@@ -1641,6 +1642,24 @@ export async function panelInvoke(cfg, panel, method, args, ctx, worldIn) {
         boards,
         songs,
       };
+    }
+    /* 4.0.23（用户口径 2026-12-09）：软件里的页签连不上外网图 —— 这些行只给 dataURL。
+       · coverData：给一批 CDN 地址，后端并发 4 现取、转 dataURL 回（一屏 40 张）
+       · catCoverData：左栏榜封面早就存本地了，直接读盘转 dataURL              */
+    if (method === 'coverData') {
+      const urls = Array.isArray(a && a.urls) ? a.urls : [];
+      const byUrl = await coverDataUrls(urls, { limit: Number(a && a.limit) || 40 });
+      return { ok: true, byUrl };
+    }
+    if (method === 'catCoverData') {
+      const src = String((a && a.source) || 'netease');
+      const ids = (Array.isArray(a && a.ids) ? a.ids : []).map(String).slice(0, 80);
+      const byKey = {};
+      for (const id of ids) {
+        const d = catCoverDataUrl(src, id);
+        if (d) byKey[`${src}|${id}`] = d;
+      }
+      return { ok: true, byKey };
     }
     return { error: `search 没有 ${method} 这个方法` };
   }

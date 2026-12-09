@@ -5115,8 +5115,11 @@ globalThis.__NPR_PANELS__ = {
         let curInfo = null;
         let rows = [];
         let seq = 0;
-        /* 4.0.23：宿主面板的 webview 直连不了外网封面 —— 统一转给本机
-           /img?u=…（后端现场去 CDN 取，不落盘、不按歌名匹配）。 */
+        /* 4.0.23（用户口径 2026-12-09）：分两种环境——
+           · 网页（ctx.web）：图片直接走浏览器拉 CDN，跟 go-music-dl 一样；
+           · 软件页签：webview 连外网图会被挡（还容易被对端限流），
+             所以只收后端转好的 dataURL（一批 40 张，后端并发 4）。 */
+        const dataMode = !isWeb;
         const IMG_BASE = (() => {
           try {
             const o = String((typeof location !== 'undefined' && location.origin) || '');
@@ -5124,25 +5127,37 @@ globalThis.__NPR_PANELS__ = {
           } catch { /* 不在网页里就算了 */ }
           return 'http://127.0.0.1:58123';
         })();
-        const imgSrc = (u) => {
-          const s = String(u || '');
-          if (!/^https?:\/\//i.test(s)) return s;
-          return `${IMG_BASE}/img?u=${encodeURIComponent(s)}`;
+        const coverData = new Map();     // CDN 地址 → dataURL
+        const imgByUrl = new Map();      // CDN 地址 → 这一屏里的 <img>
+        const pendingUrls = [];
+        let flushTimer = null;
+        const bindImg = (url, img) => {
+          const u = String(url || '');
+          if (!u) return;
+          const hit = coverData.get(u);
+          if (hit) { img.src = hit; return; }
+          const list = imgByUrl.get(u) || [];
+          list.push(img);
+          imgByUrl.set(u, list);
+          if (!pendingUrls.includes(u)) pendingUrls.push(u);
         };
-        /* 兜底：本机转图也失败（老宿主还没重启、或图源挂了）时，才回头问一次
-           后端按歌名取图 —— 正常路径永远用不到，不会变成封面缓存。 */
-        const dataTried = new Set();
-        const dataCoverOf = async (it) => {
-          const t = String((it && (it.name || it.title)) || '');
-          if (!t) return '';
-          const k = `${t}|${String((it && it.artist) || '')}`;
-          if (dataTried.has(k)) return '';
-          dataTried.add(k);
-          try {
-            const r = await ctx.invoke('cover', [{ items: [{ title: t, artist: it.artist || '', source: src }] }]);
-            const byKey = (r && r.byKey) || {};
-            return byKey[k] || byKey[`${t}|${String((it.artist || '')).split(/[\/、,;]/)[0].trim()}`] || '';
-          } catch { return ''; }
+        const flushCovers = () => {
+          if (flushTimer) return;
+          flushTimer = setTimeout(async () => {
+            flushTimer = null;
+            if (pendingUrls.length) {
+              const batch = pendingUrls.splice(0, 40);
+              try {
+                const r = await ctx.invoke('coverData', [{ urls: batch, limit: 40 }]);
+                const by = (r && r.byUrl) || {};
+                for (const [u, d] of Object.entries(by)) {
+                  coverData.set(u, d);
+                  for (const img of (imgByUrl.get(u) || [])) img.src = d;
+                }
+              } catch { /* 这一批没拿到就留首字 */ }
+            }
+            if (pendingUrls.length) flushCovers();
+          }, 150);
         };
         const fmtDur = (ms) => {
           const s = Math.round((Number(ms) || 0) / 1000);
@@ -5153,6 +5168,7 @@ globalThis.__NPR_PANELS__ = {
         /* ---------- 画列表 ---------- */
         const paintRows = () => {
           listBox.replaceChildren();
+          imgByUrl.clear();
           if (!rows.length) {
             listBox.append(el('div', 'npr-empty', zh ? '这个榜还没取到歌' : 'No songs'));
             return;
@@ -5172,15 +5188,17 @@ globalThis.__NPR_PANELS__ = {
                不走本地缓存/匹配；没图或加载失败才退首字色块。 */
             if (it.cover) {
               const img = el('img', 'npr-cvi on');
-              img.loading = 'lazy';
-              img.src = imgSrc(it.cover);
+              if (dataMode) {
+                /* 软件里：等后端把这张转成 dataURL 再上屏 */
+                bindImg(it.cover, img);
+                flushCovers();
+              } else {
+                img.loading = 'lazy';
+                img.src = it.cover;
+              }
               img.addEventListener('error', () => {
-                void (async () => {
-                  const data = await dataCoverOf(it);
-                  if (data) { img.src = data; return; }
-                  img.remove();
-                  cv.append(el('span', 'npr-cvl', String((it.name || it.title || '?').trim().charAt(0))));
-                })();
+                img.remove();
+                cv.append(el('span', 'npr-cvl', String((it.name || it.title || '?').trim().charAt(0))));
               });
               cv.append(img);
             } else {
@@ -5242,8 +5260,23 @@ globalThis.__NPR_PANELS__ = {
         };
 
         /* ---------- 画左栏目录（照 go-music-dl：封面 + 榜名 + 更新周期/曲目数） ---------- */
+        const catData = new Map();        // `${源}|${榜id}` → dataURL（软件里用）
+        const catNodes = new Map();       // `${源}|${榜id}` → 这一屏里的 <img>
+        const fillCatCovers = async (s, ids) => {
+          const ask = ids.filter((id) => !catData.has(`${s}|${id}`)).slice(0, 80);
+          if (!ask.length) return;
+          try {
+            const r = await ctx.invoke('catCoverData', [{ source: s, ids: ask }]);
+            const by = (r && r.byKey) || {};
+            for (const [k, d] of Object.entries(by)) {
+              catData.set(k, d);
+              for (const img of (catNodes.get(k) || [])) img.src = d;
+            }
+          } catch { /* 没取到就留首字 */ }
+        };
         const paintCatalog = () => {
           catBox.replaceChildren();
+          catNodes.clear();
           const srcs = (cat && cat.sources) || [];
           const one = srcs.find((x) => x.key === src);
           const groups = (one && one.groups) || [];
@@ -5255,9 +5288,20 @@ globalThis.__NPR_PANELS__ = {
               const cv = el('span', 'npr-bcv');
               if (it.cover) {
                 const img = el('img', 'npr-bcvi');
-                img.loading = 'lazy';
-                /* 榜名基本不变 —— 封面后端早就存本地了，走 /catimg 读盘，不再现取 */
-                img.src = `${IMG_BASE}/catimg?s=${encodeURIComponent(src)}&id=${encodeURIComponent(String(it.id))}`;
+                const key = `${src}|${it.id}`;
+                if (dataMode) {
+                  const hit = catData.get(key);
+                  if (hit) img.src = hit;
+                  else {
+                    const list = catNodes.get(key) || [];
+                    list.push(img);
+                    catNodes.set(key, list);
+                  }
+                } else {
+                  img.loading = 'lazy';
+                  /* 榜名基本不变 —— 封面后端早就存本地了，走 /catimg 读盘，不再现取 */
+                  img.src = `${IMG_BASE}/catimg?s=${encodeURIComponent(src)}&id=${encodeURIComponent(String(it.id))}`;
+                }
                 img.addEventListener('error', () => { img.remove(); cv.append(el('span', 'npr-cvl', String(it.name || '?').trim().charAt(0))); });
                 cv.append(img);
               } else {
@@ -5278,6 +5322,11 @@ globalThis.__NPR_PANELS__ = {
             const n = s ? (s.groups || []).reduce((a, g) => a + (g.items || []).length, 0) : 0;
             srcBtns[k].em.textContent = n ? String(n) : '';
             srcBtns[k].b.classList.toggle('on', k === src);
+          }
+          if (dataMode && one) {
+            const ids = [];
+            for (const g of groups) for (const it of (g.items || [])) ids.push(String(it.id));
+            void fillCatCovers(src, ids);
           }
         };
 
