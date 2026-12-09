@@ -359,7 +359,7 @@ export default {
         /* 画封面格子：有色底和首字当占位；有图地址就挂 data-cover 等批量回填，
            没有地址也挂上 data-ct/data-ca + data-cs（音源）—— 后端按「歌名+歌手」去**这一家**现搜一张存到本地。
            4.0.0（用户口径 2026-12-05）：哪家的歌就去哪家取图，不跨家兜底。 */
-        const coverBox = (cls, title, url, artist, local, src) => {
+        const coverBox = (cls, title, url, artist, local, src, noSearch) => {
           const box = el('span', cls);
           const [bg, fg] = colorOf(title || '?');
           box.style.background = bg;
@@ -370,7 +370,10 @@ export default {
             box.dataset.cover = u;
             /* 后端已确认这张图在本地磁盘上 → 走「立即读」通道，不排那屏的慢队列 */
             if (local) box.dataset.cl = '1';
-          } else if (box.dataset) {
+          } else if (box.dataset && !noSearch) {
+            /* 4.0.21：noSearch 的格子（此刻页播放队列）**不挂 data-ct** ——
+               挂了就等于让后端按歌名去现搜一张，每源 600ms 一条，
+               队列一百多行时看着就是一行一行慢慢长出来。缺图就停在这个首字色块上。 */
             box.dataset.ct = String(title || '');
             box.dataset.ca = String(artist || '');
             const s0 = String(src || '').toLowerCase();
@@ -680,6 +683,10 @@ export default {
             if (scope !== 'local') setScope('local');
             paintNav();
             render();
+            /* 2026-12-08（用户口径）：「每次点那个本地的时候都刷新一下本地歌曲」——
+               下载目录里新下的歌、外面手动丢进去的歌，点一次左栏就重新读一遍目录，
+               不用等重挂面板。（后端 rankLocalFiles 每次都真读目录，不发网络请求，很轻。） */
+            if (key === 'local') void tickLocal();
           });
           navBtns[key] = { b, em };
           side.append(b);
@@ -1824,13 +1831,78 @@ export default {
           const next = { off: 'loop', loop: 'shuffle', shuffle: 'single', single: 'off' }[now] || 'loop';
           void ctlSend('mode', { mode: next });
         });
+        /* 2026-12-08（用户口径）：这一页的下载图标以前只弹一句「开始下载这首」，
+           下到哪、下没下完全靠猜。给一个小进度框：条走到头显示存到哪个文件再消失。 */
+        const rkDlBox = el('div', 'np-dlt');
+        rkDlBox.hidden = true;
+        const rkDlTitle = el('div', 'np-dlt-t', '');
+        const rkDlName = el('div', 'np-dlt-n', '');
+        const rkDlBar = el('div', 'np-dlt-bar');
+        const rkDlFill = el('div', 'np-dlt-fill');
+        rkDlBar.append(rkDlFill);
+        const rkDlMeta = el('div', 'np-dlt-m', '');
+        const rkDlClose = el('button', 'np-dlt-x', '×');
+        rkDlClose.type = 'button';
+        rkDlClose.addEventListener('click', () => { rkDlBox.hidden = true; });
+        rkDlBox.append(rkDlTitle, rkDlName, rkDlBar, rkDlMeta, rkDlClose);
+        document.body.append(rkDlBox);
+        let rkDlHide = 0;
+        const rkDlPaint = (j, name) => {
+          const st = String((j && j.state) || '');
+          const pct = Math.max(0, Math.min(100, Number(j && j.pct) || 0));
+          clearTimeout(rkDlHide);
+          rkDlBox.hidden = false;
+          rkDlBox.classList.toggle('np-dlt-done', st === 'done');
+          rkDlBox.classList.toggle('np-dlt-bad', st === 'error');
+          rkDlName.textContent = String((j && j.title) || name || '—');
+          if (st === 'done') {
+            rkDlTitle.textContent = zh ? '下载完成' : 'Downloaded';
+            rkDlFill.style.width = '100%';
+            rkDlMeta.textContent = String((j && j.file) || '');
+            rkDlHide = setTimeout(() => { rkDlBox.hidden = true; }, 3500);
+            return;
+          }
+          if (st === 'error') {
+            rkDlTitle.textContent = zh ? '下载失败' : 'Download failed';
+            rkDlFill.style.width = '0%';
+            rkDlMeta.textContent = String((j && j.error) || '');
+            rkDlHide = setTimeout(() => { rkDlBox.hidden = true; }, 5000);
+            return;
+          }
+          rkDlTitle.textContent = st === 'downloading' ? (zh ? '正在下载' : 'Downloading') : (zh ? '准备中' : 'Preparing');
+          rkDlFill.style.width = `${pct}%`;
+          rkDlMeta.textContent = `${pct}%${j && j.note ? ` · ${j.note}` : ''}`;
+        };
+        const rkDlWatch = async (name) => {
+          let j = null;
+          try { j = await ctx.invoke('dlStatus', [{}]); } catch { j = null; }
+          if (!j) { rkDlPaint({ state: 'error', error: zh ? '后台没回应（读不到下载状态）' : 'No response from backend' }, name); return; }
+          rkDlPaint(j, name);
+          if (j.state === 'downloading' || j.state === 'preparing') { setTimeout(() => { void rkDlWatch(name); }, 900); }
+        };
         pDl.addEventListener('click', async () => {
           try {
+            /* 先问一句后台通不通，断了就在框里说清楚，不用干等 */
+            const probe = await Promise.race([
+              ctx.invoke('dlStatus', [{}]),
+              new Promise((_, rej) => { setTimeout(() => rej(new Error('timeout')), 3000); }),
+            ]).catch(() => null);
+            if (!probe) { rkDlPaint({ state: 'error', error: zh ? '面板和后台断了（连下载状态都问不到），重载一次插件' : 'Panel lost the backend' }); return; }
+            const name = String((probe && probe.title) || (cur && cur.title) || '');
+            rkDlPaint({ state: 'preparing' }, name);
             const r = await ctx.invoke('dlStart', [{}]);
-            if (r && r.ok === false) toast(String(r.error || ''), 'bad');
-            else toast(zh ? '开始下载这首' : 'Downloading', 'ok');
+            if (r && r.ok === false) {
+              rkDlPaint({ state: 'error', error: String(r.error || (zh ? '没能开始下载' : 'Could not start')) }, name);
+              return;
+            }
+            /* 已经在本机（同文件跳过）也要交代清楚：写文件路径 */
+            if (r && r.already) {
+              rkDlPaint({ state: 'done', title: name, file: String(r.file || '') || String((probe && probe.file) || '') }, name);
+              return;
+            }
+            void rkDlWatch(name);
           } catch (e) {
-            toast(e instanceof Error ? e.message : String(e), 'bad');
+            rkDlPaint({ state: 'error', error: e instanceof Error ? e.message : String(e) });
           }
         });
         pOpen.addEventListener('click', () => { void openQueue(); });
@@ -1922,7 +1994,7 @@ export default {
             const row = el('div', 'npr-qrow');
             if (i === idx) row.classList.add('on');
             const [bg, fg] = colorOf(x.title || '?');
-            const cv = coverBox('npr-qcv', x.title, x.cover, x.artist, false, x.source || '');
+            const cv = coverBox('npr-qcv', x.title, x.cover, x.artist, x.coverLocal === true, x.source || '', true);
             const box = el('span', 'npr-qt');
             const line1 = el('span', 'npr-qn');
             line1.append(el('span', 'npr-qnm', x.title || ''));
@@ -3771,6 +3843,8 @@ export default {
         let lastCtl = null;
         let queueOpen = false;
         let queueSig = '';
+        /* 4.0.21：队列里缺封面的行，后台补过一次就不再重复要（按 sig 记账） */
+        let queueFillSig = '';
         /* 2026-12-05：切歌时把列表跟到正在放的这首 —— 要分清「用户在滚」和「程序在滚」，
            否则程序自己滚动会把自己当成用户操作，之后再也不敢跟随。 */
         let lastQueueIdx = -2;
@@ -3896,11 +3970,16 @@ export default {
           covTimer = setTimeout(() => { covTimer = 0; void covPump(); }, 40);
         };
         const covPump = async () => {
-          const urls = [...covWant.keys()].filter((u) => !covMem.has(u)).slice(0, 6);
+          /* 4.0.21（用户报障「播放队列读取非常缓慢」）：整条队列只走**本地**那一档 ——
+             `coverLocal` 只读 `封面` 目录里已经在的文件，一次 48 张、10 路并发，不联网、
+             不排限速队列。以前这里调 `cover`（coverBatch 默认一次只给 2 张、还按源 600ms
+             限流），145 行就要跑几十批、好几秒，看着就是图一张张慢慢冒出来。
+             磁盘里没有的那几张不再联网补，直接停在首字色块上（补图交给记忆页）。 */
+          const urls = [...covWant.keys()].filter((u) => !covMem.has(u)).slice(0, 48);
           if (!urls.length) return;
           let map = {};
           try {
-            const r = await ctx.invoke('cover', [{ urls, priority: true }]);
+            const r = await ctx.invoke('coverLocal', [{ urls }]);
             map = (r && r.map) || {};
           } catch { /* 取不到就留首字色块 */ }
           for (const u of urls) {
@@ -3911,10 +3990,10 @@ export default {
             covMem.set(u, d);
             for (const im of imgs) im.src = d;
           }
-          if (covMem.size > 240) covMem.clear();
+          if (covMem.size > 400) covMem.clear();
           if ([...covWant.keys()].some((u) => !covMem.has(u))) {
             if (covTimer) clearTimeout(covTimer);
-            covTimer = setTimeout(() => { covTimer = 0; void covPump(); }, 120);
+            covTimer = setTimeout(() => { covTimer = 0; void covPump(); }, 30);
           }
         };
         const renderQueue = (pc) => {
@@ -3952,6 +4031,12 @@ export default {
             const PAL = ['#e8f1fb', '#fdeeea', '#eaf6ef', '#f3eefb', '#fdf6e3', '#eef0f3'];
             cv.style.background = PAL[(ttl.charCodeAt(0) || 0) % PAL.length];
             cv.style.color = '#5b6470';
+            /* 4.0.21：确实没图（没地址，或磁盘里确实没有）就明说是「无封面」，
+               别让人以为是在加载 —— 悬停能看出是哪一种情况。 */
+            if (!it.cover) {
+              cv.style.borderStyle = 'dashed';
+              cv.title = zh ? `当前音源无封面：${it.source || '未知音源'}` : `No cover for ${it.source || 'this source'}`;
+            }
             if (it.cover) {
               const img = doc.createElement('img');
               img.alt = '';
@@ -3996,6 +4081,16 @@ export default {
               qpListEl.scrollTop += rr.top - br.top - (br.height - rr.height) / 2;
               queueAutoTop = qpListEl.scrollTop;
             }
+          }
+          /* 4.0.21（用户报障「播放那边有图、列表里没有」）：队列图只读本地，磁盘里没有的那几行
+             不会自己长出来。这里按当前队列记一次账，缺图的交给后端后台慢慢按歌名搜（每源 600ms、
+             一次 12 首），补到就写进 covers.json 并落到「封面」目录，下一次刷新就是本地命中。
+             一次队列只请求一次，缺的太多也分前后两批，免得一开队列就刷一片网络。 */
+          const fillNeed = q.filter((x) => !(x.cover && x.coverLocal === true) && x.title)
+            .map((x) => ({ title: x.title, artist: x.artist || '', source: x.source || '' }));
+          if (fillNeed.length && queueFillSig !== sig) {
+            queueFillSig = sig;
+            void ctx.invoke('coverFill', [{ items: fillNeed.slice(0, 12) }]).catch(() => {});
           }
         };
 
@@ -5511,8 +5606,8 @@ export default {
               vipNone: '不是会员',
               vipRow: '会员到期',
               vipNoLoginShort: '未登录',
-              tier: '音质（MPV·网易云）',
-              tierNote: '选中即保存，下一次取直链按这一档；拿不到就自动降一档。',
+              /* 4.0.21（用户口径）：这张卡里的音质选择已删除，音质统一在「播放器卡」那一个下拉里选
+                 （那条下拉按当前音源写 neteaseTier / kugouTier / qqTier，跟这里以前写的字段是同一个）。 */
               foot: 'MUSIC_U 明文保存在 data\\netease-session.json，会跟 data 目录一起备份；别把配置或备份发给别人。',
               loading: '正在读本地状态…',
             }
@@ -5559,8 +5654,8 @@ export default {
               vipNone: 'not a VIP',
               vipRow: 'VIP ends',
               vipNoLoginShort: 'signed out',
-              tier: 'Quality (MPV · NetEase)',
-              tierNote: 'Saved as soon as you pick; the next link uses this tier, falling back one step if unavailable.',
+              /* 4.0.21（用户口径）：音质选择从这张卡里删掉 —— 跟「播放器卡」那个三条源共用的
+                 音质下拉写的是同一个 `neteaseTier`，属于同一条链路的两个入口。 */
               foot: 'MUSIC_U is stored as plaintext in data\\netease-session.json and will be included in data backups. Do not send configs or backups to others.',
               loading: 'Reading local state…',
             };
@@ -5580,16 +5675,12 @@ export default {
           const loginActs = el('div', 'np-netease-login-acts');
           loginBox.append(loginTitle, loginText, loginActs);
           loginBox.hidden = true;
-          const tierLabel = el('div', 'np-kg-label', n.tier);
-          const tierHost = el('div', 'np-pl-sel');
-          const tierNote = el('p', 'np-muted np-kg-note', n.tierNote);
 
           const foot = el('p', 'np-muted np-model-foot', n.foot);
 
           let snap = null;
           let note = null;
           let busy = false;
-          let tierSel = null;
           let vip = null;
           let vipBusy = false;
           let loginPoll = null;
@@ -5605,7 +5696,7 @@ export default {
           loginActs.append(openBtn, loginReadBtn);
           guide.hidden = true;
 
-          c.body.append(loginBox, rows, acts, guide, status, tierLabel, tierHost, tierNote, foot);
+          c.body.append(loginBox, rows, acts, guide, status, foot);
 
           function paintNote() {
             const text = note ? note.text : (snap && snap.error ? snap.error : '');
@@ -5623,21 +5714,6 @@ export default {
             if (!v) return n.noAccount;
             const d = new Date(v);
             return Number.isNaN(d.getTime()) ? String(v) : d.toLocaleString();
-          }
-
-          function paintTier() {
-            if (!snap) return;
-            const list = snap.tiers || [];
-            if (!tierSel && list.length) {
-              tierSel = ui.select({
-                cls: 'np-sel',
-                options: list.map((one) => ({ value: one.id, label: zh ? one.label : (one.labelEn || one.label) })),
-                value: snap.tier || '320',
-                onChange: (v) => void pickTier(v),
-              });
-              tierHost.append(tierSel);
-            }
-            if (tierSel) tierSel.value = snap.tier || '320';
           }
 
           /* ---------- 3.0.2：会员到期（对齐酷狗那一行） ----------
@@ -5728,7 +5804,6 @@ export default {
             } else {
               loginText.textContent = n.loginText;
             }
-            paintTier();
             paintNote();
             paintVipNote();
           }
@@ -5899,18 +5974,6 @@ export default {
             }
           }
 
-          async function pickTier(v) {
-            try {
-              const r = await call('neteaseSetTier', { tier: v });
-              snap = r || snap;
-              if (r && r.ok) setNote(zh ? '已保存，立刻生效' : 'Saved, takes effect now', false);
-              else setNote((r && r.error) || n.fail, true);
-              paint();
-            } catch (e) {
-              setNote(e instanceof Error ? e.message : String(e), true);
-            }
-          }
-
           cardPainters.push(paint);
           void reload();
           return c;
@@ -6075,7 +6138,9 @@ export default {
           keepLabel.hidden = true;
           keepRow.hidden = true;
           keepNote.hidden = true;
-          /* #38：音质下拉只对 MPV·酷狗 露出来 —— 其他后端整行不显示（不是灰掉） */
+          /* 音质下拉**只对三档 MPV 露出来**（客户端那两档整行不显示，不是灰掉）。
+             4.0.21（用户口径）：这是全项目**唯一**的音质入口 —— 「网易云账号」卡里那个
+             已删掉，因为它跟这里写的是同一个 `neteaseTier`（酷狗/QQ 分别是 kugouTier/qqTier）。 */
           const tierLabel = el('div', 'np-kg-label', p.tierTitle);
           const tierHost = el('div', 'np-pl-sel');
           const tierNote = el('p', 'np-muted np-kg-note', p.tierNote);

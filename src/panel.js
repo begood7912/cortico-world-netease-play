@@ -1403,6 +1403,13 @@ export async function panelInvoke(cfg, panel, method, args, ctx, worldIn) {
     const map = await localCovers(c, (a && a.urls) || []);
     return { ok: true, map, dir: coversDirOf(c) };
   }
+  /* 4.0.21：队列缺封面的后台补图 —— 前端打开队列时按 sig 记一次账、调一次，
+     后端按歌名现搜（每源 600ms 限速，别跟播放抢），补到的写进 covers.json 并落盘。 */
+  if (method === 'coverFill') {
+    const items = (Array.isArray(a && a.items) ? a.items : []).slice(0, 40);
+    const byKey = await coverLookupTracks(c, items, { limit: items.length || 12 });
+    return { ok: true, byKey, dir: coversDirOf(c) };
+  }
   /* 4.0.2（用户口径 2026-12-06）：歌手头像 —— 一个歌手只取一次，取到就记进
      data/artist-covers.json 并落到「封面」目录，以后走 coverLocal/cover 直接读盘。
      取不到的记 miss，之后再来问也立刻返回，不再联网。 */

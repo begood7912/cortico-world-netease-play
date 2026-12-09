@@ -88,6 +88,31 @@ function extOf(buf, type) {
 
 const keyOf = (url) => createHash('sha1').update(String(url)).digest('hex').slice(0, 16);
 
+/* 4.0.21（用户报障「列表里明明有图却显示首字」）：同一张封面在**不同档位**下是不同地址
+   —— 酷狗 `stdmusic/120|240|400`、QQ `T002R150x150|300x300`、网易云 `?param=500y500`。
+   队列给前端的是缩略地址（`thumbUrl`），可磁盘里存下来的往往是**原图地址**那一版，
+   两边 sha1 不同 → 读盘永远读不到。这里把「同图的其它档位」都列出来，读盘按它们挨个试，
+   前端拿到的仍是它要的那个 key（内容照给），不再靠地址完全相等。 */
+function sizeVariants(u) {
+  const s = String(u || '');
+  const out = [s];
+  if (/\/stdmusic\/(\d+)\//.test(s)) {
+    for (const n of ['120', '240', '400', '640']) out.push(s.replace(/\/stdmusic\/\d+\//, `/stdmusic/${n}/`));
+  }
+  if (/T002R\d+x\d+M000/.test(s)) {
+    for (const n of ['150x150', '300x300', '500x500', '90x90']) out.push(s.replace(/T002R\d+x\d+M000/, `T002R${n}M000`));
+  }
+  if (/music\.126\.net/.test(s)) {
+    if (/[?&]param=/.test(s)) out.push(s.replace(/[?&]param=[^&]*/g, ''));
+    else out.push(`${s}?param=500y500`);
+  }
+  return [...new Set(out.filter(Boolean))];
+}
+/** 同一张图的候选磁盘 key（按顺序：先自己，再其它档位） */
+function diskKeys(u) {
+  return sizeVariants(u).map((x) => keyOf(x));
+}
+
 function remember(url, dataUrl) {
   if (MEM.has(url)) { memBytes -= MEM.get(url).length; MEM.delete(url); }
   MEM.set(url, dataUrl);
@@ -114,14 +139,15 @@ export async function coverDataUrl(cfg = {}, url = '', { priority = false } = {}
     return hit;
   }
   const dir = coversDirOf(cfg);
-  const base = keyOf(u);
-  for (const ext of ['.jpg', '.png', '.webp']) {
-    try {
-      const buf = await readFile(join(dir, base + ext));
-      const d = `data:${ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : 'image/jpeg'};base64,${buf.toString('base64')}`;
-      remember(u, d);
-      return d;
-    } catch { /* 换下一个后缀 */ }
+  for (const base of diskKeys(u)) {
+    for (const ext of ['.jpg', '.png', '.webp']) {
+      try {
+        const buf = await readFile(join(dir, base + ext));
+        const d = `data:${ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : 'image/jpeg'};base64,${buf.toString('base64')}`;
+        remember(u, d);
+        return d;
+      } catch { /* 换下一个后缀 / 下一档 */ }
+    }
   }
   try {
     await netGate(laneOfUrl(u), priority === true);   // 按这家自己的时间线排队；此刻页可插队
@@ -131,7 +157,9 @@ export async function coverDataUrl(cfg = {}, url = '', { priority = false } = {}
     if (!buf.length || buf.length > MAX_BYTES) { BAD.set(u, Date.now()); return ''; }
     const { ext, mime } = extOf(buf, r.headers.get('content-type'));
     await mkdir(dir, { recursive: true });
-    await writeFile(join(dir, base + ext), buf);
+    /* 落盘文件名仍按**请求到的这个地址**算（keyOf(u)），跟以前一致；读盘那边会用
+       `diskKeys()` 把同图各档位都试一遍，所以这里不要再换口径，免得老文件都读不到。 */
+    await writeFile(join(dir, keyOf(u) + ext), buf);
     const d = `data:${mime};base64,${buf.toString('base64')}`;
     remember(u, d);
     return d;
@@ -167,10 +195,12 @@ export function coverOnDisk(cfg = {}, url = '') {
   /* 有就是有（文件只增不减）；没有的隔 30 秒再看一眼 —— 刚下完的那张下次就能命中 */
   if (memo && (memo === true || now - memo < 30000)) return memo === true;
   const dir = coversDirOf(cfg);
-  const base = keyOf(u);
   let found = false;
-  for (const ext of ['.jpg', '.png', '.webp']) {
-    try { if (existsSync(join(dir, base + ext))) { found = true; break; } } catch { /* 下一个后缀 */ }
+  for (const base of diskKeys(u)) {
+    for (const ext of ['.jpg', '.png', '.webp']) {
+      try { if (existsSync(join(dir, base + ext))) { found = true; break; } } catch { /* 下一个后缀 */ }
+    }
+    if (found) break;
   }
   DISK_MEMO.set(u, found ? true : now);
   if (DISK_MEMO.size > 20000) DISK_MEMO.clear();
@@ -195,16 +225,18 @@ export async function localCovers(cfg = {}, urls = [], { limit = 48, conc = 10 }
         out[u] = hit;
         continue;
       }
-      const base = keyOf(u);
       const dir = coversDirOf(cfg);
-      for (const ext of ['.jpg', '.png', '.webp']) {
-        try {
-          const buf = await readFile(join(dir, base + ext));
-          const d = `data:${ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : 'image/jpeg'};base64,${buf.toString('base64')}`;
-          remember(u, d);
-          out[u] = d;
-          break;
-        } catch { /* 换下一个后缀 */ }
+      for (const base of diskKeys(u)) {
+        for (const ext of ['.jpg', '.png', '.webp']) {
+          try {
+            const buf = await readFile(join(dir, base + ext));
+            const d = `data:${ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : 'image/jpeg'};base64,${buf.toString('base64')}`;
+            remember(u, d);
+            out[u] = d;
+            break;
+          } catch { /* 换下一个后缀 */ }
+        }
+        if (out[u]) break;
       }
     }
   };

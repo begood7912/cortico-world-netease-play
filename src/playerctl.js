@@ -24,12 +24,17 @@ import { getTrack, ensureTrack, putTrack, markTrackInvalid, markVerifyOk, retarg
 import { rememberTrackDur } from './trackdur.js';
 import { state, ensureDir } from './store.js';
 import { event } from './log.js';
-import { cachedCover } from './covers.js';
+import { cachedCover, coverOnDisk } from './covers.js';
 import { isLocalPath } from './localplay.js';
 
 /* 4.0.0（用户口径）：此刻页的播放列表照记忆页那张抽屉做，行里要有封面。
    队列项本身只有歌名/歌手/音源，这里用封面索引同步补一枪（只读内存+磁盘，不联网）；
-   没有就留空，前端退回「首字色块」。地址统一换成小图（行里只有 28px）。 */
+   没有就留空，前端退回「首字色块」。地址统一换成小图（行里只有 28px）。
+   4.0.21（用户报障「播放队列读取非常缓慢」）：额外带一个 `coverLocal` —— 用
+   `coverOnDisk()` 只 stat 磁盘（不联网、不读内容）判断这张图本机到底有没有。
+   前端拿到 true 就走「本地立即读」通道（一屏 48 张并行读回来，几十毫秒）；
+   false 的行不排队、不联网，直接显示首字色块。以前不管有没有都交给前端去「取」，
+   于是缺图的 23 行按歌名现搜、每源 600ms 一条，看着就是列表一行一行慢慢长出来。 */
 const thumbUrl = (u) => {
   let s = String(u || '');
   if (!s) return '';
@@ -41,8 +46,17 @@ const thumbUrl = (u) => {
   s = s.replace(/T002R300x300M000/, 'T002R150x150M000');
   return s;
 };
-const withCover = (q) => (Array.isArray(q)
-  ? q.map((it) => ((it && it.cover) ? it : { ...it, cover: thumbUrl(cachedCover(it && it.title, it && it.artist)) }))
+const withCover = (q, cfg = {}) => (Array.isArray(q)
+  ? q.map((it) => {
+    if (!it || it.cover) return it;
+    const raw = cachedCover(it.title, it.artist);
+    const url = thumbUrl(raw);
+    if (!url) return { ...it, cover: '', coverLocal: false };
+    /* 原始地址和缩略地址两种都查一次：磁盘文件名按请求时用的那个地址算，
+       历史上两种都落过盘，命中任意一个都算「本机已有」。 */
+    const onDisk = coverOnDisk(cfg, url) || (raw !== url && coverOnDisk(cfg, raw));
+    return { ...it, cover: url, coverLocal: onDisk };
+  })
   : q);
 
 const str = (v) => String(v == null ? '' : v).trim();
@@ -513,7 +527,7 @@ export async function ctlState(cfg, nowIn) {
       return {
         ...base,
         volume: mpvio.savedVolume(),
-        queue: withCover(q0.queue),
+        queue: withCover(q0.queue, cfg),
         queueIndex: -1,
         detected: 'mpv',
         via: VIA.mpv,
@@ -573,7 +587,7 @@ export async function ctlState(cfg, nowIn) {
       durSec: caps.progress ? s.duration : null,
       volume: Math.round(s.volume || 0),
       mode: s.mode || 'off',
-      queue: withCover(queueNow),
+      queue: withCover(queueNow, cfg),
       queueIndex: q.index,
     };
   }
