@@ -1,11 +1,13 @@
 /**
  * 拿一首歌的歌词正文。给「此刻」页的第一张卡用。
  *
- * 流程：CDP 取 cookie（MUSIC_U 是 HttpOnly，页面里读不到，只能走 Network.getCookies）
- *      → 用「歌名」搜到 songId（第一条就是原唱，实测如此）
- *      → 取歌词 → 剥时间戳、去元信息行、去重 → 输出单行 JSON
+ * 流程（4.0.21 用户口径：只走网页接口，不碰客户端 CDP）：
+ *   队列里有网易云 songId 就直接按 id 取词，没有才用「歌名 + 歌手」搜；
+ *   cookie 只用宿主透来的 MUSIC_U（data\netease-session.json），没有就匿名 ——
+ *   网易云公开歌词接口匿名本来就能取，绝大多数歌都有词。
+ *   客户端那边只管发歌（发 ID），取词完全由网页接口完成，客户端开不开都一样。
  *
- * 用法：node py/lyric.js <base64 的 {title,artist,cdpPort}>
+ * 用法：node py/lyric.js <base64 的 {title,artist,songId,musicU}>
  * 输出：{"ok":true,"songId":"...","name":"...","artist":"...","text":"...","lines":48}
  */
 const P = (() => {
@@ -16,9 +18,16 @@ const P = (() => {
   }
 })();
 
-const PORT = String(P.cdpPort || process.env.NCM_CDP_PORT || '9229');
 const TITLE = String(P.title || '').trim();
 const ARTIST = String(P.artist || '').trim();
+/* 4.0.21（用户报障「网易云这边不显示歌词」，用户口径：只走网页接口）：
+   以前唯一的路是「用 CDP 去网易云客户端偷 MUSIC_U」，客户端没开（MPV·网易云 播放时就是这样）
+   就整条歌词链断掉。现在不做任何 CDP：
+   ① 宿主把 data\netease-session.json 里的 MUSIC_U 透过 payload 传进来，直接走网页接口；
+   ② 没有 MUSIC_U 就匿名取（公开歌词接口本来就允许匿名，绝大多数歌都有词）。
+   另外队列里已有网易云 songId，给了就直接按 id 取，不再「按歌名搜第一条」——同名歌贴错词也没了。 */
+const SONG_ID = /^\d{4,}$/.test(String(P.songId || '')) ? String(P.songId) : '';
+const MUSIC_U = String(P.musicU || '').trim();
 
 function out(obj) {
   process.stdout.write(JSON.stringify(obj) + '\n');
@@ -88,39 +97,6 @@ function parseTimed(raw) {
   return rows.slice(0, 200);
 }
 
-async function cdpCookies() {
-  const res = await (await fetch(`http://127.0.0.1:${PORT}/json`)).json();
-  const page = res.filter((x) => x.type === 'page')[0];
-  if (!page) throw new Error('没有可用页面');
-  const ws = new WebSocket(page.webSocketDebuggerUrl);
-  let seq = 0;
-  const pend = new Map();
-  const send = (m, p = {}) => new Promise((resolve, reject) => {
-    const id = ++seq;
-    const to = setTimeout(() => { pend.delete(id); reject(new Error('CDP 超时')); }, 6000);
-    pend.set(id, { resolve: (v) => { clearTimeout(to); resolve(v); }, reject: (e) => { clearTimeout(to); reject(e); } });
-    ws.send(JSON.stringify({ id, method: m, params: p }));
-  });
-  ws.onmessage = (e) => {
-    let m;
-    try { m = JSON.parse(e.data); } catch { return; }
-    if (!m.id) return;
-    const p = pend.get(m.id);
-    if (!p) return;
-    pend.delete(m.id);
-    m.error ? p.reject(new Error(JSON.stringify(m.error))) : p.resolve(m.result);
-  };
-  await new Promise((resolve, reject) => {
-    ws.onopen = resolve;
-    ws.onerror = () => reject(new Error('连不上 CDP'));
-  });
-  const r = await send('Network.getCookies', { urls: ['https://music.163.com'] });
-  ws.close();
-  const map = {};
-  for (const c of (r && r.cookies) || []) map[c.name] = c.value;
-  return map;
-}
-
 function headers(cj) {
   return {
     'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36',
@@ -158,50 +134,56 @@ async function lyric(cj, songId) {
 }
 
 async function main() {
-  if (!TITLE) return out({ ok: false, error: '没给歌名' });
+  if (!TITLE && !SONG_ID) return out({ ok: false, error: '没给歌名' });
 
-  let cj;
-  try {
-    cj = await cdpCookies();
-  } catch (e) {
-    return out({ ok: false, error: `取 cookie 失败：${e.message}` });
-  }
-  if (!cj.MUSIC_U) return out({ ok: false, error: '没拿到 MUSIC_U，客户端没登录？' });
+  /* 4.0.21 用户口径：只走网页接口，不再连客户端 CDP。
+     MUSIC_U 由宿主透传（data\netease-session.json），没有就匿名。 */
+  const cj = MUSIC_U ? { MUSIC_U } : {};
 
   let songs = [];
-  // 先「歌名 + 歌手」精确一点，搜不到再只搜歌名
-  try {
-    songs = await search(cj, `${TITLE} ${ARTIST}`.trim());
-    if (!songs.length) songs = await search(cj, TITLE);
-  } catch (e) {
-    return out({ ok: false, error: `搜歌失败：${e.message}` });
-  }
-  if (!songs.length) return out({ ok: false, error: '搜不到这首歌' });
+  let songId = SONG_ID;
+  let hitName = '';
+  let hitArtist = '';
+  if (!songId) {
+    // 先「歌名 + 歌手」精确一点，搜不到再只搜歌名
+    try {
+      songs = await search(cj, `${TITLE} ${ARTIST}`.trim());
+      if (!songs.length) songs = await search(cj, TITLE);
+    } catch (e) {
+      return out({ ok: false, error: `搜歌失败：${e.message}` });
+    }
+    if (!songs.length) {
+      return out({ ok: false, error: '搜不到这首歌' });
+    }
 
-  // 歌手对得上就优先，否则第一条
-  const norm = (s) => String(s || '').replace(/\s/g, '').toLowerCase();
-  const hit = songs.find((s) => {
-    const names = (s.artists || []).map((a) => a.name).join('/');
-    return norm(names).includes(norm(ARTIST)) && norm(s.name).includes(norm(TITLE));
-  }) || songs[0];
+    // 歌手对得上就优先，否则第一条
+    const norm = (s) => String(s || '').replace(/\s/g, '').toLowerCase();
+    const hit = songs.find((s) => {
+      const names = (s.artists || []).map((a) => a.name).join('/');
+      return norm(names).includes(norm(ARTIST)) && norm(s.name).includes(norm(TITLE));
+    }) || songs[0];
+    songId = String(hit.id);
+    hitName = String(hit.name || '');
+    hitArtist = (hit.artists || []).map((a) => a.name).join('/');
+  }
 
   let raw = '';
   try {
-    raw = await lyric(cj, hit.id);
+    raw = await lyric(cj, songId);
   } catch (e) {
-    return out({ ok: false, songId: String(hit.id), error: `取歌词失败：${e.message}` });
+    return out({ ok: false, songId, error: `取歌词失败：${e.message}` });
   }
 
   const { text, lines } = clean(raw);
   if (!lines) {
-    return out({ ok: false, songId: String(hit.id), name: hit.name, error: '这首歌没有歌词（纯音乐或版权受限）' });
+    return out({ ok: false, songId, name: hitName, error: '这首歌没有歌词（纯音乐或版权受限）' });
   }
 
   return out({
     ok: true,
-    songId: String(hit.id),
-    name: String(hit.name || ''),
-    artist: (hit.artists || []).map((a) => a.name).join('/'),
+    songId,
+    name: hitName,
+    artist: hitArtist,
     lines,
     text,
     timed: parseTimed(raw),

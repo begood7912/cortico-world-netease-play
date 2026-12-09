@@ -1,3 +1,12 @@
+## 4.0.22
+
+修网易云歌词链路：以前硬依赖客户端 CDP，MPV·网易云 播放时客户端没开就永远没词。
+
+- 报障现场：`py/lyric.js` 第一步必须连 `127.0.0.1:9229/json` 抠 `MUSIC_U`（HttpOnly 只能从 CDP 拿），客户端没启动 / 没开调试端口就直接返回 `{ok:false,error:"取 cookie 失败：fetch failed"}`，后面搜歌、取词全被跳过。实测当时 9229 未监听、`cloudmusic.exe` 不在，网易云这边一个字都没有；而 `data\netease-session.json` 里早就有可用的 MUSIC_U。
+- `src/lyric.js`：新增 `sessionMusicU()`，直接读 `netease-session.json` 的 `musicU` 随 payload 透给脚本；队列里已有的网易云 `id` 当 `songId` 传下去（`mpvio` 落盘条目本来就带），不再「按歌名搜第一条」。
+- `py/lyric.js`：按用户口径**只走网页接口**，整段 CDP 代码（连 9229 的 `/json`、WebSocket `Network.getCookies`、`PORT`/`NCM_CDP_PORT`）全删；cookie 只认 payload 里的 MUSIC_U，没有就匿名（公开歌词接口匿名也能取）。有 `songId` 直接按 id 取词，同名歌贴错词的问题一并消失。客户端那边只管发歌发 ID，取词与它无关。
+- 实测（9229 关闭、客户端未启动）：MUSIC_U + songId 243 ms 出 21 行 / 30 条时间轴；MUSIC_U 按名搜 397 ms；完全匿名 346 ms；匿名冷门歌《我们都挺好》418 ms 出 16 行；宿主侧 `readLyric` 直接跑《故乡》24 行 / 44 条。
+
 ## 4.0.21
 
 三处小改动：听歌排名页的下载给进度、点「本地和下载」就重读目录、此刻页播放队列只读本地封面。

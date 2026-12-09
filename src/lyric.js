@@ -15,6 +15,9 @@ import { readKgLyric } from './kugoulyric.js';
 import { readQQLyric } from './qqlyric.js';
 import { playerNeeds } from './playerpanel.js';
 import { current as mpvCurrent } from './mpvio.js';
+import { DATA_DIR } from './store.js';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 // 4.0.20（用户口径）：歌词单独一个缓存夹，一首一个文件，取一次就留着。
 import { getCached, putCached, migrateLegacy } from './lyricstore.js';
 
@@ -33,13 +36,27 @@ export function peekLyric(title, artist, source = 'netease') {
   return getCached(source, title, artist);
 }
 
+/* 4.0.21（用户报障「网易云这边不显示歌词」）：根因是网易云取词链第一步就去 CDP 抠 MUSIC_U，
+   MPV·网易云 播放时客户端根本没开（9229 没监听），于是整条链断在「取 cookie 失败」。
+   这里直接把 data\netease-session.json 里现成的 MUSIC_U 透给脚本，客户端开不开都不影响取词；
+   队列里已有网易云 id 时再直接按 id 取词，省掉「按歌名搜第一条」的贴错风险。 */
+const SESSION_FILE = process.env.NETEASE_SESSION_FILE || join(DATA_DIR, 'netease-session.json');
+function sessionMusicU() {
+  try {
+    const j = JSON.parse(readFileSync(SESSION_FILE, 'utf8').replace(/^\uFEFF/, ''));
+    return String((j && j.musicU) || '');
+  } catch {
+    return '';
+  }
+}
+
 /**
  * 取歌词。先看缓存，否则跑一次脚本。
  *
  * `wantTimed`：卡② 要引用「播放到 60 秒时正在唱的那一句」，必须带时间轴。
  * 早先的缓存只有正文（cache 里 29452 字节那批），拿来定位不了，所以这种老记录要重取一次。
  */
-export async function readLyric({ title, artist, cdpPort, wantTimed = false, source = '', cfg = null, hash = '', songmid = '' } = {}) {
+export async function readLyric({ title, artist, cdpPort, wantTimed = false, source = '', cfg = null, hash = '', songmid = '', songId = '' } = {}) {
   const needs = cfg ? playerNeeds(cfg) : null;
   let src = String(source || (needs && needs.source) || 'netease');
   /* 0.2.71：MPV 一条队列里能混三家的歌，歌词得跟**正在放的这一首**走。
@@ -60,6 +77,21 @@ export async function readLyric({ title, artist, cdpPort, wantTimed = false, sou
       ? String((mpvCurrent() || {}).songmid || '')
       : ''
   );
+  /* 网易云同理：MPV 队列里带着 songId，直接按 id 取词，不再按歌名搜。
+     但必须先核对「队列里正在放的那首」跟要取词的这首是同一条 —— 调用方给的
+     可能是画面上的另一首（或队列刚跳下一首），拿错 id 就会把别人的歌词贴过来。 */
+  const wantId = String(songId || '').trim();
+  let neId = '';
+  if (/^\d{4,}$/.test(wantId)) {
+    neId = wantId;
+  } else if (src === 'netease') {
+    const cur = mpvCurrent() || {};
+    const n = (s) => String(s || '').replace(/\s/g, '').toLowerCase();
+    const same = n(cur.title) && n(cur.title) === n(title);
+    const sameArtist = !String(cur.artist || '').trim() || !String(artist || '').trim()
+      || n(cur.artist).includes(n(artist)) || n(artist).includes(n(cur.artist));
+    if (same && sameArtist) neId = String(cur.id || '').trim();
+  }
 
   const hit = peekLyric(title, artist, src);
   if (hit && (!wantTimed || (Array.isArray(hit.timed) && hit.timed.length > 0))) {
@@ -86,6 +118,8 @@ export async function readLyric({ title, artist, cdpPort, wantTimed = false, sou
     title: String(title || ''),
     artist: String(artist || ''),
     cdpPort: Number(cdpPort) || 9229,
+    musicU: sessionMusicU(),
+    songId: String(neId || ''),
   });
   const msg = msgOf('lyric');
   const r = await runProc('lyric', { payload, cdpPort });
