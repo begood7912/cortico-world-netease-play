@@ -2500,6 +2500,503 @@ function showPlayResult(r, invoke, zh, via, srcWant) {
   toast(ok ? msg : failText(msg), ok ? 'ok' : 'bad');
 }
 
+/** 共用的「音乐控件」= 陪听记忆页右下角那条 QQ 风格播放条。
+ *  排行榜页直接把它搬过来用（4.0.23 用户口径）：外观、动作、队列抽屉、下载进度都一套。
+ *  opts.loadCovers: 软件页签里把 CDN 图换成 dataURL 的加载器（网页里不用传，直接 src）。
+ *  返回 { player, mask, panel, paint, sync }，调用方把三个 DOM 挂进自己的布局即可。
+ */
+function createPlayerBar(ctx, opts = {}) {
+  const zh = String(ctx.language ?? 'zh').toLowerCase().startsWith('zh');
+  const NS = 'http://www.w3.org/2000/svg';
+  const el = (tag, cls, txt) => {
+    const n = document.createElement(tag);
+    if (cls) n.className = cls;
+    if (txt != null) n.textContent = String(txt);
+    return n;
+  };
+  const ic = (paths, size = 15, filled = false) => {
+    const s = document.createElementNS(NS, 'svg');
+    s.setAttribute('viewBox', '0 0 24 24');
+    s.setAttribute('width', String(size));
+    s.setAttribute('height', String(size));
+    s.setAttribute('fill', filled ? 'currentColor' : 'none');
+    s.setAttribute('stroke', filled ? 'none' : 'currentColor');
+    s.setAttribute('stroke-width', '1.8');
+    s.setAttribute('stroke-linecap', 'round');
+    s.setAttribute('stroke-linejoin', 'round');
+    for (const d of paths) {
+      const p = document.createElementNS(NS, 'path');
+      p.setAttribute('d', d);
+      s.appendChild(p);
+    }
+    return s;
+  };
+  const fmtClock = (sec) => {
+    const s = Math.max(0, Math.round(Number(sec) || 0));
+    return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+  };
+  const PALETTE = [
+    ['#e8efff', '#3b6ad6'], ['#e6f7ef', '#1f9d63'], ['#fff1e3', '#c9741a'],
+    ['#fdeaf1', '#c2386f'], ['#efe9ff', '#6748c9'], ['#e9f4fb', '#2277a8'],
+  ];
+  const letterColors = (t) => {
+    const s = String(t || '♪');
+    let h = 0;
+    for (let i = 0; i < s.length; i += 1) h = (h * 31 + s.charCodeAt(i)) % 997;
+    return PALETTE[h % PALETTE.length];
+  };
+
+  let cur = null;
+  let coverUrl = '';
+  const coverCache = new Map();          // url → dataUrl（软件页签）
+  const coverQueue = [];
+  let coverBusy = false;
+  const paintCover = (box, letterEl, url) => {
+    const u = String(url || '');
+    const [bg, fg] = letterColors(String((cur && cur.title) || '♪'));
+    box.style.background = bg;
+    box.style.color = fg;
+    if (!u) { letterEl.textContent = (cur && cur.title ? String(cur.title).slice(0, 1) : '♪'); return; }
+    letterEl.textContent = (cur && cur.title ? String(cur.title).slice(0, 1) : '♪');
+    let img = box.querySelector('img.npr-cvi');
+    const set = (src) => {
+      if (!img) {
+        img = document.createElement('img');
+        img.className = 'npr-cvi';
+        img.alt = '';
+        img.addEventListener('load', () => img.classList.add('on'), { once: true });
+        box.append(img);
+      }
+      img.src = src;
+    };
+    if (typeof opts.loadCovers !== 'function') { set(u); return; }
+    if (coverCache.has(u)) { set(coverCache.get(u)); return; }
+    if (!coverQueue.includes(u)) coverQueue.push(u);
+    flushCoverQueue();
+  };
+  const flushCoverQueue = () => {
+    if (coverBusy || !coverQueue.length || typeof opts.loadCovers !== 'function') return;
+    coverBusy = true;
+    const batch = coverQueue.splice(0, 20);
+    Promise.resolve(opts.loadCovers(batch)).then((by) => {
+      for (const [u, d] of Object.entries(by || {})) coverCache.set(u, d);
+    }).catch(() => {}).finally(() => { coverBusy = false; flushCoverQueue(); });
+  };
+
+  /* ---------- 播放条 ---------- */
+  const player = el('div', 'npr-player');
+  const pLeft = el('div', 'npr-pleft');
+  const pCv = el('div', 'npr-pcv');
+  const pCvLetter = el('span', 'npr-cvl', '♪');
+  pCv.append(pCvLetter);
+  const pMeta = el('div', 'npr-pmeta');
+  const pNm = el('div', 'npr-pnm', zh ? '没在放歌' : 'Nothing playing');
+  const pAr = el('div', 'npr-par', '');
+  const pSrcTag = el('span', 'npr-psrc', '');
+  const pSrcTag2 = el('span', 'npr-psrc2', '');
+  const pSub = el('div', 'npr-psub');
+  const pNmRow = el('div', 'npr-pnmrow');
+  pNmRow.append(pNm, pAr);
+  pSub.append(pSrcTag, pSrcTag2);
+  pMeta.append(pNmRow, pSub);
+  pLeft.append(pCv, pMeta);
+
+  const pMid = el('div', 'npr-pmid');
+  const pBtns = el('div', 'npr-pbtns');
+  const pMode = el('button', 'npr-icobtn');
+  pMode.type = 'button';
+  pMode.title = zh ? '播放模式' : 'Mode';
+  pMode.append(ic(['M16 4l3 3-3 3', 'M4 7h4c4 0 5 10 9 10h2', 'M16 20l3-3-3-3', 'M4 17h4'], 20));
+  const pPrev = el('button', 'npr-icobtn');
+  pPrev.type = 'button';
+  pPrev.title = zh ? '上一首' : 'Previous';
+  pPrev.append(ic(['M18 6v12L8 12z', 'M6 6v12'], 20));
+  const pPlay = el('button', 'npr-pplay');
+  pPlay.type = 'button';
+  pPlay.title = zh ? '播放 / 暂停' : 'Play / Pause';
+  const pIconPlay = ic(['M8 5.5v13l11-6.5z'], 20, true);
+  const pIconPause = ic(['M8 5.5h3.2v13H8z', 'M13.2 5.5h3.2v13h-3.2z'], 20, true);
+  pPlay.append(pIconPlay, pIconPause);
+  pIconPause.style.display = 'none';
+  const pNext = el('button', 'npr-icobtn');
+  pNext.type = 'button';
+  pNext.title = zh ? '下一首' : 'Next';
+  pNext.append(ic(['M6 6v12l10-6z', 'M18 6v12'], 20));
+  pBtns.append(pMode, pPrev, pPlay, pNext);
+
+  const pProg = el('div', 'npr-prog');
+  const pCurT = el('span', 'npr-pt', '0:00');
+  const pBarEl = el('div', 'npr-pbar');
+  const pFill = el('i', '');
+  const pDot = el('b', '');
+  pBarEl.append(pFill, pDot);
+  const pDurT = el('span', 'npr-pt', '0:00');
+  pProg.append(pCurT, pBarEl, pDurT);
+  pMid.append(pBtns, pProg);
+
+  const pRight = el('div', 'npr-pright');
+  const pVol = el('button', 'npr-icobtn npr-volbtn');
+  pVol.type = 'button';
+  pVol.title = zh ? '音量' : 'Volume';
+  const icVolOn = ic(['M4 9.5h3l4-3.2v11.4l-4-3.2H4z', 'M15.2 9.2a4 4 0 010 5.6', 'M17.8 6.8a7.4 7.4 0 010 10.4'], 19);
+  const icVolOff = ic(['M4 9.5h3l4-3.2v11.4l-4-3.2H4z', 'M15 9.6l4.4 4.4', 'M19.4 9.6L15 14'], 14);
+  pVol.append(icVolOn, icVolOff);
+  icVolOff.style.display = 'none';
+  const pVolPop = el('div', 'npr-volpop');
+  const pVolVal = el('span', 'npr-volval', '60');
+  const pVolWrap = el('span', 'npr-volrwrap');
+  const pVolRange = document.createElement('input');
+  pVolRange.type = 'range';
+  pVolRange.min = '0';
+  pVolRange.max = '100';
+  pVolRange.step = '1';
+  pVolRange.value = '60';
+  pVolRange.className = 'npr-volr';
+  pVolWrap.append(pVolRange);
+  pVolPop.append(pVolVal, pVolWrap);
+  const pDl = el('button', 'npr-icobtn');
+  pDl.type = 'button';
+  pDl.title = zh ? '下载当前这首' : 'Download';
+  pDl.append(ic(['M12 4v10', 'M8 10.5l4 4 4-4', 'M5 19.5h14'], 20));
+  const pOpen = el('button', 'npr-icobtn');
+  pOpen.type = 'button';
+  pOpen.title = zh ? '播放队列' : 'Queue';
+  pOpen.append(ic(['M4 6h11', 'M4 12h11', 'M4 18h7', 'M17.5 10.5v8l5-4z'], 20));
+  pRight.append(pVol, pVolPop, pDl, pOpen);
+  player.append(pLeft, pMid, pRight);
+
+  /* ---------- 播放队列抽屉 ---------- */
+  const qpMask = el('div', 'npr-qpmask');
+  const qp = el('div', 'npr-qp');
+  const qpHd = el('div', 'npr-qphd');
+  const qpTitle = el('div', 'npr-qptitle', zh ? '播放队列' : 'Queue');
+  const qpGr = el('span', 'npr-qpgr');
+  const qpIcons = el('div', 'npr-qpic');
+  const qpClose = el('button', 'npr-icobtn on');
+  qpClose.type = 'button';
+  qpClose.title = zh ? '收起' : 'Close';
+  qpClose.append(ic(['M6 6l12 12', 'M18 6L6 18'], 14));
+  qpIcons.append(qpClose);
+  qpHd.append(qpTitle, qpGr, qpIcons);
+  const qpSubT = el('div', 'npr-qpsub', '');
+  const qpList = el('div', 'npr-qplist');
+  qp.append(qpHd, qpSubT, qpList);
+
+  const setPct = (v) => {
+    const p = Math.max(0, Math.min(1, Number(v) || 0));
+    pFill.style.width = `${p * 100}%`;
+    pDot.style.left = `${p * 100}%`;
+  };
+
+  const paint = (nIn) => {
+    let n = nIn;
+    const prev = cur;
+    if (n && !String(n.artist || '').trim() && prev && String(prev.artist || '').trim()
+        && String(n.title || '') === String(prev.title || '')) {
+      n = { ...n, artist: prev.artist };
+    }
+    cur = n || null;
+    const title = String((n && n.title) || '');
+    const artist = String((n && (n.artist || n.via)) || '');
+    const playing = !!(n && n.playing);
+    const localNow = n && n.localFile === true;
+    pNm.textContent = title || (zh ? '没在放歌' : 'Nothing playing');
+    pAr.textContent = artist;
+    const localLabel = zh ? 'MPV · 本地' : 'MPV · Local';
+    const pkSrc = String((n && n.source) || '');
+    const pkAlias = localNow ? '' : ({ netease: 'ne', kugou: 'kg', qq: 'qq' }[pkSrc] || '');
+    const pkLabel = localNow ? localLabel
+      : String((n && (zh ? (n.label || n.backend) : (n.labelEn || n.label || n.backend))) || '');
+    pSrcTag.textContent = pkLabel;
+    pSrcTag.hidden = !pkLabel;
+    pSrcTag.classList.remove('ne', 'kg', 'qq');
+    if (pkAlias) pSrcTag.classList.add(pkAlias);
+    const trSrc = String((n && n.trackSource) || '');
+    const trAlias = { netease: 'ne', kugou: 'kg', qq: 'qq' }[trSrc] || '';
+    const trName = zh
+      ? ({ netease: '网易云', kugou: '酷狗', qq: 'QQ音乐' }[trSrc] || '')
+      : ({ netease: 'NetEase', kugou: 'Kugou', qq: 'QQ' }[trSrc] || '');
+    const isMpvNow = String((n && n.backend) || '').startsWith('mpv');
+    const trLabel = localNow ? localLabel : (trName ? `${isMpvNow ? 'MPV · ' : ''}${trName}` : '');
+    pSrcTag2.textContent = trLabel;
+    pSrcTag2.hidden = !trLabel;
+    pSrcTag2.classList.remove('ne', 'kg', 'qq');
+    if (trAlias) pSrcTag2.classList.add(trAlias);
+    pIconPlay.style.display = playing ? 'none' : '';
+    pIconPause.style.display = playing ? '' : 'none';
+    pPlay.classList.toggle('on', playing);
+    const dur = Number((n && (n.durSec || n.dur)) || 0);
+    const pos = Number((n && (n.posSec != null ? n.posSec : n.pos)) || 0);
+    pDurT.textContent = dur ? fmtClock(dur) : '0:00';
+    pCurT.textContent = dur ? fmtClock(pos) : '0:00';
+    setPct(dur ? pos / dur : 0);
+    const cv = String((n && n.cover) || '');
+    if (cv !== coverUrl || !pCv.querySelector('img.npr-cvi')) {
+      coverUrl = cv;
+      paintCover(pCv, pCvLetter, cv);
+    }
+    const vol = Number(n && n.volume);
+    const muted = !!(n && n.muted) || (Number.isFinite(vol) && vol <= 0);
+    if (Number.isFinite(vol)) {
+      pVolRange.value = String(Math.max(0, Math.min(100, Math.round(vol))));
+      pVolVal.textContent = String(Math.round(vol));
+    }
+    icVolOn.style.display = muted ? 'none' : '';
+    icVolOff.style.display = muted ? '' : 'none';
+    pVol.classList.toggle('mute', muted);
+    if (qp.classList.contains('on')) renderQueue();
+  };
+
+  const ctlSend = async (action, extra) => {
+    try {
+      const r = await ctx.invoke('ctl', [{ action, ...(extra || {}) }]);
+      if (r && r.ctl) paint(r.ctl);
+      if (r && r.ok === false && r.error) toast(String(r.error), 'bad');
+      return r;
+    } catch (e) {
+      toast(e instanceof Error ? e.message : String(e), 'bad');
+      return null;
+    }
+  };
+  const sync = async () => { try { paint(await ctx.invoke('ctlState', [])); } catch { /* 读不到就先空着 */ } };
+
+  pPrev.addEventListener('click', () => void ctlSend('prev'));
+  pNext.addEventListener('click', () => void ctlSend('next'));
+  pPlay.addEventListener('click', () => void ctlSend('toggle'));
+  pMode.addEventListener('click', () => {
+    const now = String((cur && cur.mode) || 'off');
+    const next = { off: 'loop', loop: 'shuffle', shuffle: 'single', single: 'off' }[now] || 'loop';
+    void ctlSend('mode', { mode: next });
+  });
+  pBarEl.addEventListener('click', (ev) => {
+    const rect = pBarEl.getBoundingClientRect();
+    if (!rect.width) return;
+    const ratio = Math.max(0, Math.min(1, (ev.clientX - rect.left) / rect.width));
+    const dur = Number((cur && (cur.durSec || cur.dur)) || 0);
+    if (!dur) return;
+    setPct(ratio);
+    pCurT.textContent = fmtClock(dur * ratio);
+    void ctlSend('seek', { sec: Math.round(dur * ratio) });
+  });
+
+  /* 音量 */
+  let volTimer = 0;
+  pVol.addEventListener('click', (ev) => { ev.stopPropagation(); pVolPop.classList.toggle('on'); });
+  pVolPop.addEventListener('click', (ev) => ev.stopPropagation());
+  pVolRange.addEventListener('input', () => {
+    const v = Number(pVolRange.value) || 0;
+    pVolVal.textContent = String(v);
+    icVolOn.style.display = v > 0 ? '' : 'none';
+    icVolOff.style.display = v > 0 ? 'none' : '';
+    clearTimeout(volTimer);
+    volTimer = setTimeout(() => { void ctlSend('volume', { volume: v }); }, 160);
+  });
+  ctx.root.addEventListener('click', () => pVolPop.classList.remove('on'));
+
+  /* 下载进度框 */
+  const dlBox = el('div', 'np-dlt');
+  dlBox.hidden = true;
+  const dlTitle = el('div', 'np-dlt-t', '');
+  const dlName = el('div', 'np-dlt-n', '');
+  const dlBar = el('div', 'np-dlt-bar');
+  const dlFill = el('div', 'np-dlt-fill');
+  dlBar.append(dlFill);
+  const dlMeta = el('div', 'np-dlt-m', '');
+  const dlClose = el('button', 'np-dlt-x', '×');
+  dlClose.type = 'button';
+  dlClose.addEventListener('click', () => { dlBox.hidden = true; });
+  dlBox.append(dlTitle, dlName, dlBar, dlMeta, dlClose);
+  document.body.append(dlBox);
+  let dlHide = 0;
+  const dlPaint = (j, name) => {
+    const st = String((j && j.state) || '');
+    const pct = Math.max(0, Math.min(100, Number(j && j.pct) || 0));
+    clearTimeout(dlHide);
+    dlBox.hidden = false;
+    dlBox.classList.toggle('np-dlt-done', st === 'done');
+    dlBox.classList.toggle('np-dlt-bad', st === 'error');
+    dlName.textContent = String((j && j.title) || name || '—');
+    if (st === 'done') {
+      dlTitle.textContent = zh ? '下载完成' : 'Downloaded';
+      dlFill.style.width = '100%';
+      dlMeta.textContent = String((j && j.file) || '');
+      dlHide = setTimeout(() => { dlBox.hidden = true; }, 3500);
+      return;
+    }
+    if (st === 'error') {
+      dlTitle.textContent = zh ? '下载失败' : 'Download failed';
+      dlFill.style.width = '0%';
+      dlMeta.textContent = String((j && j.error) || '');
+      dlHide = setTimeout(() => { dlBox.hidden = true; }, 5000);
+      return;
+    }
+    dlTitle.textContent = st === 'downloading' ? (zh ? '正在下载' : 'Downloading') : (zh ? '准备中' : 'Preparing');
+    dlFill.style.width = `${pct}%`;
+    dlMeta.textContent = `${pct}%${j && j.note ? ` · ${j.note}` : ''}`;
+  };
+  const dlWatch = async (name) => {
+    let j = null;
+    try { j = await ctx.invoke('dlStatus', [{}]); } catch { j = null; }
+    if (!j) { dlPaint({ state: 'error', error: zh ? '后台没回应（读不到下载状态）' : 'No response' }, name); return; }
+    dlPaint(j, name);
+    if (j.state === 'downloading' || j.state === 'preparing') setTimeout(() => { void dlWatch(name); }, 900);
+  };
+  pDl.addEventListener('click', async () => {
+    try {
+      const probe = await Promise.race([
+        ctx.invoke('dlStatus', [{}]),
+        new Promise((_, rej) => { setTimeout(() => rej(new Error('timeout')), 3000); }),
+      ]).catch(() => null);
+      if (!probe) { dlPaint({ state: 'error', error: zh ? '面板和后台断了，重载一次插件' : 'Backend lost' }); return; }
+      const name = String((probe && probe.title) || (cur && cur.title) || '');
+      dlPaint({ state: 'preparing' }, name);
+      const r = await ctx.invoke('dlStart', [{}]);
+      if (r && r.ok === false) {
+        dlPaint({ state: 'error', error: String(r.error || (zh ? '没能开始下载' : 'Could not start')) }, name);
+        return;
+      }
+      if (r && r.already) {
+        dlPaint({ state: 'done', title: name, file: String(r.file || '') || String((probe && probe.file) || '') }, name);
+        return;
+      }
+      void dlWatch(name);
+    } catch (e) {
+      dlPaint({ state: 'error', error: e instanceof Error ? e.message : String(e) });
+    }
+  });
+
+  /* 队列抽屉 */
+  let qpShown = 30;
+  let qpSig = '';
+  const qCovers = new Map();
+  const qQueue = [];
+  let qBusy = false;
+  const qFlush = () => {
+    if (qBusy || !qQueue.length || typeof opts.loadCovers !== 'function') return;
+    qBusy = true;
+    const batch = qQueue.splice(0, 20);
+    Promise.resolve(opts.loadCovers(batch)).then((by) => {
+      for (const [u, d] of Object.entries(by || {})) {
+        qCovers.set(u, d);
+        for (const img of qpList.querySelectorAll(`img[data-q="${CSS.escape(u)}"]`)) img.src = d;
+      }
+    }).catch(() => {}).finally(() => { qBusy = false; qFlush(); });
+  };
+  function renderQueue() {
+    const q = (cur && Array.isArray(cur.queue) && cur.queue) || [];
+    const idx = Number(cur && cur.queueIndex);
+    if (qpShown < 30) qpShown = 30;
+    const sig = `${q.map((x) => `${x.title}|${x.artist || ''}|${x.source || ''}|${x.cover ? 1 : 0}`).join('§')}#${idx}#${qpShown}`;
+    if (sig === qpSig) return;
+    qpSig = sig;
+    qpSubT.textContent = zh ? `共 ${q.length} 首歌曲` : `${q.length} songs`;
+    const keepTop = qpList.scrollTop || 0;
+    qpList.replaceChildren();
+    if (!q.length) {
+      qpList.append(el('div', 'npr-qempty', zh ? '队列还是空的，点歌就会排进来' : 'Queue is empty'));
+      return;
+    }
+    q.slice(0, qpShown).forEach((x, i) => {
+      const row = el('div', 'npr-qrow');
+      if (i === idx) row.classList.add('on');
+      const [bg, fg] = letterColors(x.title || '?');
+      const cv = el('span', 'npr-qcv');
+      cv.style.background = bg;
+      cv.style.color = fg;
+      cv.textContent = String(x.title || '?').slice(0, 1);
+      if (x.cover) {
+        const img = el('img', 'npr-cvi');
+        img.alt = '';
+        img.style.width = '100%';
+        img.style.height = '100%';
+        img.style.objectFit = 'cover';
+        img.style.borderRadius = 'inherit';
+        img.addEventListener('load', () => { cv.textContent = ''; cv.append(img); }, { once: true });
+        if (typeof opts.loadCovers === 'function') {
+          img.dataset.q = String(x.cover);
+          if (qCovers.has(x.cover)) img.src = qCovers.get(x.cover);
+          else {
+            if (!qQueue.includes(String(x.cover))) qQueue.push(String(x.cover));
+          }
+        } else {
+          img.src = String(x.cover);
+        }
+        if (!img.src && typeof opts.loadCovers !== 'function') img.src = String(x.cover);
+        cv.append(img);
+      }
+      const box = el('span', 'npr-qt');
+      const line1 = el('span', 'npr-qn');
+      line1.append(el('span', 'npr-qnm', x.title || ''));
+      const srcKey = String(x.source || '').toLowerCase();
+      const tagTxt = ({ netease: '网易云', kugou: '酷狗', qq: 'QQ' })[srcKey] || '';
+      if (tagTxt) line1.append(el('span', `npr-qtag ${srcKey === 'netease' ? 'ne' : srcKey}`, tagTxt));
+      const del = el('button', 'npr-qdel');
+      del.type = 'button';
+      del.title = zh ? '从队列移除' : 'Remove';
+      del.append(ic(['M6.5 6.5l11 11', 'M17.5 6.5l-11 11'], 12));
+      del.addEventListener('click', (ev) => { ev.stopPropagation(); void ctlSend('remove', { index: i }).then(renderQueue); });
+      box.append(line1, el('span', 'npr-qar', x.artist || ''));
+      row.append(cv, box, del);
+      row.addEventListener('click', () => {
+        row.classList.add('tap');
+        setTimeout(() => row.classList.remove('tap'), 320);
+        void ctlSend('jump', { index: i }).then(renderQueue);
+      });
+      qpList.append(row);
+    });
+    if (q.length > qpShown) {
+      qpList.append(el('div', 'npr-qmore',
+        zh ? `已显示 ${qpShown} / ${q.length} 首 · 继续往下滚加载` : `${qpShown} of ${q.length} · scroll for more`));
+    }
+    if (keepTop) qpList.scrollTop = Math.min(keepTop, Math.max(0, qpList.scrollHeight - qpList.clientHeight));
+    qFlush();
+  }
+  qpList.addEventListener('scroll', () => {
+    const q = (cur && Array.isArray(cur.queue) && cur.queue) || [];
+    if (qpShown >= q.length) return;
+    if (qpList.scrollHeight - qpList.scrollTop - qpList.clientHeight > 260) return;
+    const t = qpList.scrollTop;
+    qpShown += 30;
+    qpList.scrollTop = t;
+    renderQueue();
+  }, { passive: true });
+  const closeQueue = () => { qpMask.classList.remove('on'); qp.classList.remove('on'); };
+  qpMask.addEventListener('click', closeQueue);
+  qpClose.addEventListener('click', closeQueue);
+  pOpen.addEventListener('click', async () => {
+    if (!cur) await sync();
+    const n = (cur && Array.isArray(cur.queue) && cur.queue.length) || 0;
+    const idx = Number(cur && cur.queueIndex);
+    qpShown = Math.min(n || 30, Math.max(30, Number.isFinite(idx) ? idx + 10 : 30));
+    qpList.scrollTop = 0;
+    renderQueue();
+    qpMask.classList.add('on');
+    qp.classList.add('on');
+    const seekCur = () => {
+      const br = qpList.getBoundingClientRect();
+      const row = qpList.querySelector('.npr-qrow.on');
+      if (!row || !br.height) return;
+      const rr = row.getBoundingClientRect();
+      if (rr.top < br.top || rr.bottom > br.bottom) {
+        qpList.scrollTop += rr.top - br.top - (br.height - rr.height) / 2;
+      }
+    };
+    seekCur();
+    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(seekCur);
+  });
+
+  void sync();
+  ctx.interval(() => {
+    try {
+      if (!ctx.root || ctx.root.isConnected === false) return;
+      if (ctx.root.getClientRects && ctx.root.getClientRects().length === 0) return;
+    } catch { /* 量不到就算了 */ }
+    void sync();
+  }, 3000);
+
+  return { player, mask: qpMask, panel: qp, paint, sync };
+}
+
 globalThis.__NPR_PANELS__ = {
   panels: {
     rank: {
@@ -5345,6 +5842,17 @@ globalThis.__NPR_PANELS__ = {
         };
 
         refresh.addEventListener('click', () => { if (curId) void loadBoard(curId, true); });
+
+        /* ---------- 底部「音乐控件」：跟陪听记忆页那条播放条同一套 ---------- */
+        const pb = createPlayerBar(ctx, {
+          loadCovers: isWeb ? null : async (urls) => {
+            try {
+              const r = await ctx.invoke('coverData', [{ urls, limit: 40 }]);
+              return (r && r.byUrl) || {};
+            } catch { return {}; }
+          },
+        });
+        mainEl.append(pb.player, pb.mask, pb.panel);
 
         const boot = async () => {
           try {

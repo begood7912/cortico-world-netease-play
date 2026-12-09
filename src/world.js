@@ -228,12 +228,13 @@ export class NeteasePlayWorld {
             : 'How many times each song was listened to, top 3 highlighted.',
         },
         {
-          /* 0.2.87（用户口径）：听歌排名后面加一页「音乐搜索」—— 一次搜索跨三家。 */
+          /* 4.0.23（用户口径 2026-12-09）：这一页改成「排行榜」—— 左边选音源和榜，
+             右边看榜单曲目，底下挂陪听记忆那条播放条。 */
           id: 'search',
-          title: zh ? '音乐搜索' : 'Music search',
+          title: zh ? '排行榜' : 'Charts',
           description: zh
-            ? '一次搜网易云 / 酷狗 / QQ 三家，三栏并列；点哪一行就用那一家的 MPV 放那首。'
-            : 'Search NetEase, Kugou and QQ at once; click a row to play it from that source.',
+            ? '网易云 / 酷狗 / QQ 三家的榜单目录都在这里：选榜看曲目，点一行就用那一家的 MPV 放。'
+            : 'Chart catalog for NetEase, Kugou and QQ: pick a chart, click a row to play it from that source.',
         },
         {
           id: 'model',
