@@ -43,9 +43,9 @@ import { neteaseSnapshot, neteaseFetch, neteaseProbe, neteaseClear, neteaseSetTi
 import { searchAll, searchOne, historyOf, pushHistory, clearHistory } from './searchpanel.js';
 /* 4.0.23（用户口径）：音乐搜索页照「陪听记忆」那套布局重做、主作用是看榜 ——
    需要三家的榜目录，以及「按 id 现取任意一个榜」 */
-import { chartBoardOf, chartIdsOf, chartSourceOf } from './chart.js';
+import { chartIdsOf, chartSourceOf } from './chart.js';
 import { chartCatalogLive } from './chartcat.js';
-import { compareSnap, snapStatus, snapshotAllCharts } from './chartsnap.js';
+import { compareSnap, ensureSnap, snapStatus, snapshotAllCharts } from './chartsnap.js';
 /* 3.0.5：此刻页进度条后面那个「下载」—— 直链下载 + ID3/FLAC 标签（把云主机 np_dl.mjs 搬进 src）。
    3.0.6：加「下载目录」设置与系统选目录对话框。 */
 import { dlStart, dlStatus, dlOpen, dlDirOf } from './download.js';
@@ -1576,6 +1576,9 @@ export async function panelInvoke(cfg, panel, method, args, ctx, worldIn) {
       };
     }
     if (method === 'chartBoard') {
+      /* 4.0.23（用户口径）：这一页照 go-music-dl —— 榜、歌、封面全部现取，
+         封面只给 CDN 直链，由浏览器自己加载（不做本地封面缓存/匹配）。
+         数据源改成 chartsnap 的小时快照：盘上有新鲜的直接用，没有就当场取一次。 */
       const src = String((a && a.source) || '') || chartSourceOf(c);
       const ids = Array.isArray(a && a.ids) && a.ids.length ? a.ids.map(String) : [];
       const id = String((a && a.id) || '').trim();
@@ -1590,31 +1593,52 @@ export async function panelInvoke(cfg, panel, method, args, ctx, worldIn) {
         }
         return null;
       };
-      const rec = await chartBoardOf(c, { source: src, ids: list, force: Boolean(a && a.force) });
-      const boards = (rec && rec.charts) || [];
-      const songs = boards.flatMap((b) => (b.songs || []).map((s, i) => ({ ...s, rank: i + 1, board: b.name || '' })));
-      return {
-        ok: Boolean(rec && rec.ok) && Boolean(songs.length),
-        source: src,
-        sourceLabel: (catSrc && catSrc.label) || src,
-        at: Number((rec && rec.at) || 0),
-        updateTime: Number((rec && rec.updateTime) || 0),
-        stale: Boolean(rec && rec.stale),
-        fallback: Boolean(rec && rec.fallback),
-        error: String((rec && rec.error) || ''),
-        boards: boards.map((b) => {
-          const info = infoOf(b.id) || {};
-          return {
-            id: String(b.id || ''),
-            name: String(b.name || info.name || ''),
-            count: (b.songs || []).length,
-            cover: String(info.cover || ''),
-            freq: String(info.freq || ''),
+      const force = Boolean(a && a.force);
+      const boards = [];
+      const songs = [];
+      let err = '';
+      for (const bid of list) {
+        const info = infoOf(bid) || {};
+        const board = { id: bid, name: info.name || '', cover: info.cover || '', freq: info.freq || '' };
+        try {
+          const snap = await ensureSnap(src, board, { force });
+          const items = (snap && snap.items) || [];
+          for (const x of items) {
+            songs.push({
+              id: x.i,
+              name: x.n,
+              artist: x.a,
+              durMs: x.d,
+              cover: x.c,
+              rank: x.r,
+              board: board.name,
+            });
+          }
+          boards.push({
+            id: bid,
+            name: board.name,
+            count: items.length,
+            cover: board.cover,
+            freq: board.freq,
             total: Number(info.count) || 0,
             play: Number(info.play) || 0,
             group: String(info.group || ''),
-          };
-        }),
+            at: Number((snap && snap.at) || 0),
+          });
+        } catch (e) {
+          err = String((e && e.message) || e);
+        }
+      }
+      return {
+        ok: Boolean(songs.length),
+        source: src,
+        sourceLabel: (catSrc && catSrc.label) || src,
+        at: boards.length ? Number(boards[0].at || 0) : 0,
+        updateTime: 0,
+        stale: false,
+        fallback: false,
+        error: err,
+        boards,
         songs,
       };
     }

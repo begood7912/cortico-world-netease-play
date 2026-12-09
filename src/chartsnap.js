@@ -35,13 +35,14 @@ const readJson = (f) => {
   try { return JSON.parse(readFileSync(f, 'utf8')); } catch { return null; }
 };
 
-/** 一首歌压成一行，字段短一点，三代存下来也小 */
+/** 一首歌压成一行，字段短一点，三代存下来也小；封面只存 CDN 直链（浏览器自己去取） */
 const row = (it, rank) => ({
   r: rank,
   i: String(it.id || ''),
   n: String(it.name || ''),
   a: String(it.artist || ''),
   d: Number(it.durMs) || 0,
+  c: String(it.cover || '').replace(/^http:\/\//, 'https://'),
 });
 
 /* ---------------- 三家取单个榜 ---------------- */
@@ -60,6 +61,7 @@ async function fetchNetease(id, take = 500) {
     name: t.name,
     artist: ((t.ar || t.artists || []).map((x) => x.name).filter(Boolean).join(' / ')),
     durMs: t.dt || t.duration,
+    cover: (t.al && t.al.picUrl) || (t.album && t.album.picUrl) || '',
   }, idx + 1));
 }
 
@@ -85,6 +87,7 @@ async function fetchKugou(id, take = 500) {
         name,
         artist: (x.authors || []).map((a) => String(a.author_name || '').trim()).filter(Boolean).join(' / '),
         durMs: Number(x.duration) ? Number(x.duration) * 1000 : 0,
+        cover: String(x.album_sizable_cover || x.album_cover || '').replace('{size}', '240'),
       }, out.length + 1));
       if (out.length >= take) break;
     }
@@ -117,6 +120,8 @@ async function fetchQQ(id, take = 300) {
         name,
         artist: Array.isArray(d.singer) ? d.singer.map((s) => String(s.name || '')).filter(Boolean).join(' / ') : '',
         durMs: Number(d.interval) ? Number(d.interval) * 1000 : 0,
+        /* QQ 封面照 gmdl 的拼法：专辑 mid → T002R300x300M000<mid>.jpg，浏览器直连 y.gtimg.cn */
+        cover: d.albummid ? `https://y.gtimg.cn/music/photo_new/T002R300x300M000${d.albummid}.jpg` : '',
       }, out.length + 1));
       if (out.length >= take) break;
     }
@@ -186,7 +191,9 @@ export async function snapshotAllCharts({ force = false } = {}) {
           tasks.push(async () => {
             const file = fileOf(s.key, b.id);
             const old = readJson(file);
-            if (!force && old && Date.now() - Number(old.at || 0) < TTL_MS) return;   // 一小时内不重复取
+            const fresh = Boolean(old && old.items && old.items[0] && 'c' in old.items[0])
+              && Date.now() - Number(old.at || 0) < TTL_MS;
+            if (!force && fresh) return;   // 一小时内不重复取
             const items = await FETCH[s.key](b.id);
             saveSnap(s.key, b, items);
             stat.ok += 1;
@@ -205,6 +212,22 @@ export async function snapshotAllCharts({ force = false } = {}) {
 /** 取一个榜的快照（含三代），给面板算涨跌用 */
 export function readSnap(source, id) {
   return readJson(fileOf(source, id));
+}
+
+/**
+ * 面板点开一个榜时用：盘上有新鲜的快照（1 小时内）就直接给，
+ * 没有再当场取一次并落盘（force=true 就是点「刷新」）。
+ */
+export async function ensureSnap(source, board, { force = false } = {}) {
+  const id = String(board && board.id || '');
+  if (!id) throw new Error('没给榜 id');
+  const old = readJson(fileOf(source, id));
+  /* v1（4.0.23 早一版）没存封面 c，当过期处理，重取一次 */
+  const hasCoverField = Boolean(old && Array.isArray(old.items) && old.items[0] && 'c' in old.items[0]);
+  if (!force && old && Array.isArray(old.items) && old.items.length && hasCoverField
+      && Date.now() - Number(old.at || 0) < TTL_MS) return old;
+  const items = await FETCH[source](id);
+  return saveSnap(source, { id, name: (board && board.name) || '', cover: (board && board.cover) || '', freq: (board && board.freq) || '' }, items);
 }
 
 /** 现在这份 vs 上次 / 上上次：涨跌、新进、掉榜 */

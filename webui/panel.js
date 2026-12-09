@@ -2870,32 +2870,10 @@ export default {
         let curInfo = null;
         let rows = [];
         let seq = 0;
-        const coverCache = new Map();      // `歌名|歌手` → dataURL
-        const keyOf = (t, a) => `${String(t || '').trim()}|${String(a || '').trim()}`;
         const fmtDur = (ms) => {
           const s = Math.round((Number(ms) || 0) / 1000);
           if (!s) return '—';
           return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
-        };
-
-        /* ---------- 封面：交给后端（先读盘、没有再联网），一次 40 首 ---------- */
-        const fillCovers = async (items) => {
-          const need = items.filter((x) => x.title && !coverCache.has(keyOf(x.title, x.artist))).slice(0, 40);
-          if (!need.length) return false;
-          let byKey = {};
-          try {
-            const r = await ctx.invoke('cover', [{
-              items: need.map((x) => ({ title: x.title, artist: x.artist, source: src })),
-            }]);
-            byKey = (r && r.byKey) || {};
-          } catch { byKey = {}; }
-          let got = 0;
-          for (const it of need) {
-            const k = keyOf(it.title, it.artist);
-            const v = byKey[k] || byKey[keyOf(it.title, String(it.artist || '').split(/[\/、,;]/)[0].trim())];
-            if (v) { coverCache.set(k, v); got += 1; }
-          }
-          return got > 0;
         };
 
         /* ---------- 画列表 ---------- */
@@ -2916,13 +2894,18 @@ export default {
             mid.append(cv, txt);
             row.append(mid);
             row.append(el('span', 'npr-du', fmtDur(it.durMs)));
-            const key = keyOf(it.name || it.title, it.artist);
-            const url = coverCache.get(key);
-            if (url) {
+            /* 4.0.23（用户口径）：封面照 go-music-dl，直接让浏览器抓 CDN 直链，
+               不走本地缓存/匹配；没图或加载失败才退首字色块。 */
+            if (it.cover) {
               const img = el('img', 'npr-cvi');
-              img.src = url;
+              img.loading = 'lazy';
+              img.src = it.cover;
+              img.addEventListener('load', () => { img.classList.add('on'); });
+              img.addEventListener('error', () => {
+                img.remove();
+                cv.append(el('span', 'npr-cvl', String((it.name || it.title || '?').trim().charAt(0))));
+              });
               cv.append(img);
-              setTimeout(() => { img.classList.add('on'); }, 0);
             } else {
               cv.append(el('span', 'npr-cvl', String((it.name || it.title || '?').trim().charAt(0))));
             }
@@ -2979,7 +2962,6 @@ export default {
           if (rows.length) cntBits.push(`${rows.length} ${zh ? '首' : 'songs'}`);
           vCnt.textContent = cntBits.join(' · ');
           foot.textContent = r && r.at ? `${zh ? '榜单取于' : 'Charts at'} ${new Date(r.at).toLocaleString()}` : '';
-          if (await fillCovers(rows)) paintRows();
         };
 
         /* ---------- 画左栏目录（照 go-music-dl：封面 + 榜名 + 更新周期/曲目数） ---------- */
