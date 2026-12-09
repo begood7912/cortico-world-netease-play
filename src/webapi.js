@@ -20,6 +20,8 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { panelInvoke } from './panel.js';
 import { startChartSnap } from './chartsnap.js';
+import { chartCatalogLive } from './chartcat.js';
+import { ensureCatCover, readCatCover } from './chartcovers.js';
 
 const PORT_DEFAULT = 58123;
 /* 网页版首页：_build_web.mjs 生成的同款单文件（与面板同一套 CSS/JS）。
@@ -171,6 +173,35 @@ async function handle(req, res) {
   /* 封面转一手：宿主 webview 直连不了外网图，走同源本机这一条 */
   if (url.pathname === '/img' || url.pathname === '/cover_proxy') {
     await sendImg(res, url.searchParams.get('u') || url.searchParams.get('url'));
+    return;
+  }
+  /* 榜单目录封面：榜名基本不变，图早就存本地了（data/chartcovers/<源>/<榜>.img），
+     这里只负责读盘回字节；万一本地没有，才现取一张存下来。 */
+  if (url.pathname === '/catimg') {
+    const s = String(url.searchParams.get('s') || '');
+    const id = String(url.searchParams.get('id') || '');
+    let hit = readCatCover(s, id);
+    if (!hit && s && id) {
+      const cat = await chartCatalogLive({}).catch(() => null);
+      let coverUrl = '';
+      for (const src of ((cat && cat.sources) || [])) {
+        if (src.key !== s) continue;
+        for (const g of (src.groups || [])) {
+          const it = (g.items || []).find((x) => String(x.id) === id);
+          if (it && it.cover) { coverUrl = String(it.cover); break; }
+        }
+        if (coverUrl) break;
+      }
+      if (coverUrl) hit = await ensureCatCover(s, id, coverUrl).catch(() => null);
+    }
+    if (!hit) { send(res, 404, { ok: false, error: '这个榜的封面没存到' }); return; }
+    res.writeHead(200, {
+      ...(res._cors || {}),
+      'Content-Type': hit.mime,
+      'Content-Length': hit.buf.length,
+      'Cache-Control': 'public, max-age=604800',
+    });
+    res.end(hit.buf);
     return;
   }
   if (url.pathname === '/api/ping') {    send(res, 200, { ok: true, world: 'netease-play', web: 'rank', port: boundPort, ver: ver() });

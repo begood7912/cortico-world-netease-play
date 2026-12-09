@@ -64,7 +64,7 @@ export const MANIFEST = [
   /* 0.2.87（用户口径）：「听歌排名」后面那页「音乐搜索」——
      一次搜三家、三栏并列、四档相关度重排，点哪栏用哪栏的 MPV 后端。
      自己没有 adapter，三家的搜索各自留在 netease / kugou / qq 三块里。 */
-  { id: 'search', layer: 'L3', status: 'current', kind: 'internal', entry: ['searchpanel.js', 'chartcat.js', 'chartsnap.js'], affects: ['panel'], note: '音乐搜索页后端：榜单目录（三家人家接口现取，带封面/更新周期/曲目数，chartcat.js）与全部榜每小时三代快照（chartsnap.js）；旧的 searchpanel.js 只留历史' },
+    { id: 'search', layer: 'L3', status: 'current', kind: 'internal', entry: ['searchpanel.js', 'chartcat.js', 'chartsnap.js', 'chartcovers.js'], affects: ['panel'], note: '音乐搜索页后端：榜单目录（三家人家接口现取，带封面/更新周期/曲目数，chartcat.js）、榜封面存本地（chartcovers.js，149 张约 1.1 MB，只补缺不刷新）、全部榜每小时三代快照（chartsnap.js）；旧的 searchpanel.js 只留历史' },
   /* 3.0.5（用户口径）：此刻页进度条后面那颗「下载」—— 直链存本机 MP3/FLAC。
      取链复用 netease 那块（neteaseUrl），这里只管下载、校验、写标签、落盘。 */
   { id: 'download', layer: 'L3', status: 'current', kind: 'mixed', endpoints: ['netease'], entry: ['download.js'], affects: ['panel'], note: '下载当前这首：直链多 CDN 重试 + 大小校验 + ID3v2.3/FLAC 标签与封面，落 data/downloads，后台 job 报进度' },
@@ -73,7 +73,7 @@ export const MANIFEST = [
   { id: 'model', layer: 'L3', status: 'current', kind: 'endpoint', endpoints: ['model'], entry: ['ollama.js', 'embed.js', 'cloudpanel.js'], affects: ['cards', 'reco'], note: '本机与云端模型、显存模式、向量' },
   { id: 'voice', layer: 'L3', status: 'current', kind: 'endpoint', endpoints: ['voice'], entry: ['speak.js', 'winvoice.js', 'edgevoice.js'], affects: ['cards', 'voice'], note: 'TTS 合成、分段、校验、播放（0.1.02 起多一条 Windows 自带语音，0.1.09 起多一条微软在线神经语音）' },
   { id: 'covers', layer: 'L3', status: 'current', kind: 'mixed', endpoints: ['netease', 'kugou'], affects: ['panel'], entry: ['covers.js', 'artistcover.js'], note: '封面唯一出处：三家各取一张缩略图（网易云 ?param=500y500、酷狗 /120/、QQ T002R150x150；QQ 那条是 y.qq.com 纯 HTTP，不占 adapter），按图片 URL sha1 落 D:\\陪听MP3\\封面，索引 data\\covers.json；读磁盘不过闸，外网请求共用 600ms 慢速时间线。artistcover.js 是歌手头像：一次定终身，取到就落 data/artist-covers.json、取不到记 miss 不再重试' },
-  { id: 'webapi', layer: 'L3', status: 'current', kind: 'internal', entry: ['webapi.js'], affects: ['panel'], note: '网页版的唯一入口：只绑 127.0.0.1:58123，`/` 返回 webui/web.html（同源、改网页不用重启宿主），`/api/invoke` 把 {panel,method,args} 原样转给 panelInvoke（能点歌、能控播放、能读实时数据）' },
+    { id: 'webapi', layer: 'L3', status: 'current', kind: 'internal', entry: ['webapi.js'], affects: ['panel'], note: '网页版的唯一入口：只绑 127.0.0.1:58123，`/` 返回 webui/web.html（同源、改网页不用重启宿主），`/search` 返回 webui/web-search.html，`/img?u=` 转封面（宿主 webview 直连不了外网图），`/catimg?s=&id=` 回本地榜封面，`/api/invoke` 把 {panel,method,args} 原样转给 panelInvoke' },
   /* 4.0.19（桌面歌词那一摊）：投递（feed）、磁盘缓存（store）、歌词窗（win，起 PowerShell 进程）。
      三块一起只服务「歌词窗」这一件事，不碰播放链路。 */
   { id: 'lyricwin', layer: 'L3', status: 'current', kind: 'mixed', endpoints: ['proc'], entry: ['lyricfeed.js', 'lyricstore.js', 'lyricwin.js'], affects: ['panel'], note: '桌面歌词窗：按当前曲目/进度投递歌词（feed）、按歌名+歌手落盘缓存（store）、窗的起停与文字/主题（win，PowerShell 进程）' },

@@ -17,6 +17,7 @@ import { DATA_DIR } from './store.js';
 import { chartOptions } from './charts.js';
 import { kugouChartOptions } from './kugoucharts.js';
 import { qqChartOptions } from './qqcharts.js';
+import { warmCatCovers } from './chartcovers.js';
 
 const FILE = join(DATA_DIR, 'chartcat.json');
 const TTL_MS = 6 * 60 * 60 * 1000;
@@ -221,7 +222,10 @@ export async function chartCatalogLive({ force = false } = {}) {
         groups: (one && one.groups && one.groups.length) ? one.groups : fallbackGroups(key),
       });
     }
-    return { at: Number(c.at || 0), sources: out };
+    /* 榜封面存本地：目录已经在手，后台顺手把没存过的补一遍（不阻塞返回） */
+    const cat0 = { at: Number(c.at || 0), sources: out };
+    void warmCatCovers(cat0);
+    return cat0;
   }
 
   const fetchers = { netease: neteaseCatalog, kugou: kugouCatalog, qq: qqCatalog };
@@ -240,7 +244,7 @@ export async function chartCatalogLive({ force = false } = {}) {
   const data = { at: now, sources };
   writeCache(data);
 
-  return {
+  const out = {
     at: now,
     sources: ['netease', 'kugou', 'qq'].map((key) => ({
       key,
@@ -250,4 +254,7 @@ export async function chartCatalogLive({ force = false } = {}) {
       groups: sources[key].groups,
     })),
   };
+  /* 刚取到新目录：后台把 149 张榜封面挨个存到本地（已经存过的跳过） */
+  void warmCatCovers(out);
+  return out;
 }

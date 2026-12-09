@@ -3011,7 +3011,8 @@ export default {
               if (it.cover) {
                 const img = el('img', 'npr-bcvi');
                 img.loading = 'lazy';
-                img.src = imgSrc(it.cover);
+                /* 榜名基本不变 —— 封面后端早就存本地了，走 /catimg 读盘，不再现取 */
+                img.src = `${IMG_BASE}/catimg?s=${encodeURIComponent(src)}&id=${encodeURIComponent(String(it.id))}`;
                 img.addEventListener('error', () => { img.remove(); cv.append(el('span', 'npr-cvl', String(it.name || '?').trim().charAt(0))); });
                 cv.append(img);
               } else {
