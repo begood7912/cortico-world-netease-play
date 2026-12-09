@@ -2870,6 +2870,35 @@ export default {
         let curInfo = null;
         let rows = [];
         let seq = 0;
+        /* 4.0.23：宿主面板的 webview 直连不了外网封面 —— 统一转给本机
+           /img?u=…（后端现场去 CDN 取，不落盘、不按歌名匹配）。 */
+        const IMG_BASE = (() => {
+          try {
+            const o = String((typeof location !== 'undefined' && location.origin) || '');
+            if (/^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/i.test(o)) return o;
+          } catch { /* 不在网页里就算了 */ }
+          return 'http://127.0.0.1:58123';
+        })();
+        const imgSrc = (u) => {
+          const s = String(u || '');
+          if (!/^https?:\/\//i.test(s)) return s;
+          return `${IMG_BASE}/img?u=${encodeURIComponent(s)}`;
+        };
+        /* 兜底：本机转图也失败（老宿主还没重启、或图源挂了）时，才回头问一次
+           后端按歌名取图 —— 正常路径永远用不到，不会变成封面缓存。 */
+        const dataTried = new Set();
+        const dataCoverOf = async (it) => {
+          const t = String((it && (it.name || it.title)) || '');
+          if (!t) return '';
+          const k = `${t}|${String((it && it.artist) || '')}`;
+          if (dataTried.has(k)) return '';
+          dataTried.add(k);
+          try {
+            const r = await ctx.invoke('cover', [{ items: [{ title: t, artist: it.artist || '', source: src }] }]);
+            const byKey = (r && r.byKey) || {};
+            return byKey[k] || byKey[`${t}|${String((it.artist || '')).split(/[\/、,;]/)[0].trim()}`] || '';
+          } catch { return ''; }
+        };
         const fmtDur = (ms) => {
           const s = Math.round((Number(ms) || 0) / 1000);
           if (!s) return '—';
@@ -2897,13 +2926,16 @@ export default {
             /* 4.0.23（用户口径）：封面照 go-music-dl，直接让浏览器抓 CDN 直链，
                不走本地缓存/匹配；没图或加载失败才退首字色块。 */
             if (it.cover) {
-              const img = el('img', 'npr-cvi');
+              const img = el('img', 'npr-cvi on');
               img.loading = 'lazy';
-              img.src = it.cover;
-              img.addEventListener('load', () => { img.classList.add('on'); });
+              img.src = imgSrc(it.cover);
               img.addEventListener('error', () => {
-                img.remove();
-                cv.append(el('span', 'npr-cvl', String((it.name || it.title || '?').trim().charAt(0))));
+                void (async () => {
+                  const data = await dataCoverOf(it);
+                  if (data) { img.src = data; return; }
+                  img.remove();
+                  cv.append(el('span', 'npr-cvl', String((it.name || it.title || '?').trim().charAt(0))));
+                })();
               });
               cv.append(img);
             } else {
@@ -2979,7 +3011,7 @@ export default {
               if (it.cover) {
                 const img = el('img', 'npr-bcvi');
                 img.loading = 'lazy';
-                img.src = it.cover;
+                img.src = imgSrc(it.cover);
                 img.addEventListener('error', () => { img.remove(); cv.append(el('span', 'npr-cvl', String(it.name || '?').trim().charAt(0))); });
                 cv.append(img);
               } else {

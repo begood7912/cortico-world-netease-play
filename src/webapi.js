@@ -92,6 +92,51 @@ const ver = () => {
   try { return String(process.env.npm_package_version || ''); } catch { return ''; }
 };
 
+/* 4.0.23：封面转一手（照 go-music-dl 的 /cover_proxy）。
+   宿主面板的 webview 不许直连外网图，所以浏览器要图时先问本机这一条：
+   /img?u=<原图地址> → 后端现场去 CDN 取、按来源带 UA/Referer、直接回字节。
+   不做任何磁盘缓存/歌名匹配，只给浏览器回 Cache-Control 让它自己存 6 小时。 */
+const IMG_HOST = /(^|\.)(music\.126\.net|126\.net|imge\.kugou\.com|y\.gtimg\.cn)$/i;
+const IMG_REF = (h) => (/126\.net$/i.test(h) ? 'https://music.163.com/'
+  : /kugou\.com$/i.test(h) ? 'https://www.kugou.com/'
+    : 'https://y.qq.com/');
+const IMG_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36';
+
+async function sendImg(res, raw) {
+  let target = null;
+  try { target = new URL(String(raw || '')); } catch { target = null; }
+  if (!target || !/^https?:$/.test(target.protocol) || !IMG_HOST.test(target.hostname)) {
+    send(res, 400, { ok: false, error: '只转这三家的封面' });
+    return;
+  }
+  try {
+    const r = await fetch(target.href, {
+      headers: { 'User-Agent': IMG_UA, Referer: IMG_REF(target.hostname), Accept: 'image/avif,image/webp,image/*,*/*;q=0.8' },
+      redirect: 'follow',
+      signal: AbortSignal.timeout(15000),
+    });
+    const ct = String(r.headers.get('content-type') || '');
+    if (!r.ok || !ct.startsWith('image/')) {
+      send(res, 502, { ok: false, error: `图没取到（${r.status}${ct ? ' ' + ct : ''}）` });
+      return;
+    }
+    const buf = Buffer.from(await r.arrayBuffer());
+    if (!buf.length || buf.length > 8 * 1024 * 1024) {
+      send(res, 502, { ok: false, error: '图太大或为空' });
+      return;
+    }
+    res.writeHead(200, {
+      ...(res._cors || {}),
+      'Content-Type': ct,
+      'Content-Length': buf.length,
+      'Cache-Control': 'public, max-age=21600',
+    });
+    res.end(buf);
+  } catch (e) {
+    send(res, 502, { ok: false, error: e instanceof Error ? e.message : String(e) });
+  }
+}
+
 async function handle(req, res) {
   const url = new URL(req.url || '/', `http://127.0.0.1:${boundPort || PORT_DEFAULT}`);
   res._cors = corsOf(req);
@@ -123,8 +168,12 @@ async function handle(req, res) {
     }
     return;
   }
-  if (url.pathname === '/api/ping') {
-    send(res, 200, { ok: true, world: 'netease-play', web: 'rank', port: boundPort, ver: ver() });
+  /* 封面转一手：宿主 webview 直连不了外网图，走同源本机这一条 */
+  if (url.pathname === '/img' || url.pathname === '/cover_proxy') {
+    await sendImg(res, url.searchParams.get('u') || url.searchParams.get('url'));
+    return;
+  }
+  if (url.pathname === '/api/ping') {    send(res, 200, { ok: true, world: 'netease-play', web: 'rank', port: boundPort, ver: ver() });
     return;
   }
   /* 主入口：{ panel, method, args } —— args 必须给数组（宿主协议就是这么要求） */
