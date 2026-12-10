@@ -194,6 +194,29 @@ const fallbackGroups = (key) => {
   } catch { return []; }
 };
 
+/* 4.0.23（用户口径 2026-12-09）：每个音源的「主力榜」排到目录第一位 ——
+   网易云热歌榜、QQ 热歌榜、酷狗 TOP500。前端默认就选中这一张。 */
+const PIN_FIRST = { netease: '3778678', kugou: '8888', qq: '26' };
+
+/** 把主力榜从它所在分组里拎出来，插到第一个分组的最前面（全目录第一行） */
+const pinFirst = (key, groups) => {
+  const want = String(PIN_FIRST[key] || '');
+  if (!want || !Array.isArray(groups) || !groups.length) return groups;
+  let gi = -1;
+  let ii = -1;
+  for (let g = 0; g < groups.length; g += 1) {
+    const items = (groups[g] && groups[g].items) || [];
+    const idx = items.findIndex((it) => String(it && it.id) === want);
+    if (idx >= 0) { gi = g; ii = idx; break; }
+  }
+  if (gi < 0) return groups;
+  if (gi === 0 && ii === 0) return groups;
+  const moved = groups[gi].items.splice(ii, 1)[0];
+  if (groups[gi].items.length === 0 && gi !== 0) groups.splice(gi, 1);
+  groups[0].items.unshift(moved);
+  return groups;
+};
+
 const groupOf = (items) => {
   const map = new Map();
   for (const it of items) {
@@ -203,6 +226,25 @@ const groupOf = (items) => {
   }
   return [...map.entries()].map(([label, arr]) => ({ key: label, label, items: arr }));
 };
+
+/**
+ * 4.0.23（用户口径 2026-12-09）：同步读**盘上已有**的榜单目录，不发任何网络请求。
+ * 播放器卡的「从哪几个榜里挑歌」用它 —— 跟排行榜页共用同一份目录（149 个榜、主力榜置顶），
+ * 目录过期也不现取，等每小时快照那轮或排行榜页打开时再刷。
+ */
+export function chartCatalogCached() {
+  const c = readCache();
+  const out = [];
+  for (const key of ['netease', 'kugou', 'qq']) {
+    const one = c && c.sources && c.sources[key];
+    out.push({
+      key,
+      at: Number((c && c.at) || 0),
+      groups: pinFirst(key, (one && one.groups && one.groups.length) ? one.groups : fallbackGroups(key)),
+    });
+  }
+  return out;
+}
 
 /**
  * 取三家的榜单目录（带封面 / 更新周期 / 曲目数）。force=true 跳过缓存。
@@ -219,7 +261,7 @@ export async function chartCatalogLive({ force = false } = {}) {
         key,
         label: SOURCE_LABEL[key],
         live: Boolean(one && one.live),
-        groups: (one && one.groups && one.groups.length) ? one.groups : fallbackGroups(key),
+        groups: pinFirst(key, (one && one.groups && one.groups.length) ? one.groups : fallbackGroups(key)),
       });
     }
     /* 榜封面存本地：目录已经在手，后台顺手把没存过的补一遍（不阻塞返回） */
@@ -251,7 +293,7 @@ export async function chartCatalogLive({ force = false } = {}) {
       label: SOURCE_LABEL[key],
       live: sources[key].live,
       error: sources[key].error,
-      groups: sources[key].groups,
+      groups: pinFirst(key, sources[key].groups),
     })),
   };
   /* 刚取到新目录：后台把 149 张榜封面挨个存到本地（已经存过的跳过） */

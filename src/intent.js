@@ -1,0 +1,1043 @@
+/**
+ * 语义入口（4.0.50 / 2026-12-10，用户口径）：
+ * 对外只暴露两个工具 —— netease_do（一句话进，这边自己判该干什么）与 netease_help（拿不准时查）。
+ *
+ * 为什么要这么改：原来 10 个工具声明 11,807 字、提示词 3,494 字，每轮都占着上下文；
+ * 现在工具声明 553 字、提示词 290 字。判断（认歌名、挑动作、抽参数）全搬到这边，
+ * 模型只剩「照返回的话说」这一件事。
+ *
+ * 判定三层：向量召回（bge-m3 1024 维，Ollama）→ 簇判定 + 双阈值（T=0.60 / 间隔 0.02）
+ * → 动作词门禁（CUE / INFO_Q，别把正常聊天截断）。判不准就返回一句「没动」，让模型接着聊。
+ */
+import { createHash } from 'node:crypto';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { DATA_DIR } from './store.js';
+import { findListing } from './lastsongs.js';
+
+const VEC_FILE = join(DATA_DIR, 'intent-vec.json');
+const LOG_FILE = join(DATA_DIR, 'intent.log');
+mkdirSync(DATA_DIR, { recursive: true });
+
+const T_FIRE = 0.60; // 簇最高分门槛
+const M_FIRE = 0.02; // 与第二簇的最小间隔
+const T_HELP = 0.45; // 查模式：低于它连列都不列
+
+/* ---------------- 能力清单（单一数据源：向量库与 help 都用这一份） ---------------- */
+export const CAPS = [
+  {
+    id: 'play.song', tool: 'netease_play', say: '放某首歌',
+    examples: ['放一首晴天', '我想听起风了', '播一下稻香', '点一首五月天的倔强', '换成七里香', '放那个演员吧',
+      '给我放周杰伦的七里香', '放陈奕迅的十年', '播放凤凰传奇的最炫民族风', '来一首晴天吧'],
+  },
+  {
+    id: 'play.artist', tool: 'netease_play', say: '放某位歌手的歌',
+    examples: ['放周杰伦的歌', '来几首陈奕迅的', '我想听他唱的歌', '放点五月天的', '来点张学友'],
+  },
+  {
+    id: 'play.random_one', tool: 'netease_play', say: '随便来一首',
+    examples: ['随便来一首', '随机放一首', '放首歌', '你挑一首放', '来首歌听听', '随便来点音乐', '放点歌'],
+  },
+  {
+    id: 'play.random_n', tool: 'netease_play', say: '随机来几首',
+    examples: ['随便来三首', '随机放五首', '来几首随便的', '给我放两首歌'],
+  },
+  {
+    id: 'play.batch', tool: 'netease_play', say: '一次放好几首',
+    examples: ['放晴天和稻香', '把这几首都放上', '我要听这三首'],
+  },
+  {
+    id: 'play.source_once', tool: 'netease_play', say: '这一首用某家放',
+    examples: ['这首用网易云放', '这次用酷狗放', '用 QQ 音乐放这首'],
+  },
+  {
+    id: 'chart.top', tool: 'netease_chart', say: '读榜上的歌',
+    examples: ['热歌榜现在都有啥', '榜单上有什么歌', '看看排行榜', '酷狗热歌榜前十', '榜上有什么好听的'],
+  },
+  {
+    id: 'chart.new', tool: 'netease_chart', say: '看新歌榜',
+    examples: ['新歌榜最近有什么', '有什么新歌', '最近出的新歌'],
+  },
+  {
+    id: 'chart.rise', tool: 'netease_chart', say: '建议听什么（涨得狠的）',
+    examples: ['你觉得我现在听啥好', '有什么值得一听的', '现在什么歌最火', '今天听什么好'],
+  },
+  {
+    id: 'chart.play_index', tool: 'netease_chart', say: '放榜上第 N 首',
+    examples: ['放热歌榜第 3 个', '播榜上第 8 首', '放第 5 名那首'],
+  },
+  {
+    id: 'chart.play_keyword', tool: 'netease_chart', say: '放榜里那首 XX',
+    examples: ['榜上有个叫那女孩对我说，放它', '把榜里那首孤勇者放了', '放榜上那首起风了'],
+  },
+  {
+    id: 'cross.crossUp', tool: 'netease_cross', say: '两平台以上同升',
+    examples: ['哪个歌三个平台都在涨', '两平台都在升的有哪些', '全网都在涨的是哪首'],
+  },
+  {
+    id: 'cross.risers', tool: 'netease_cross', say: '涨幅最大',
+    examples: ['今天哪首涨最多', '上升幅度最大的是谁', '涨得最猛的是哪首'],
+  },
+  {
+    id: 'cross.movers', tool: 'netease_cross', say: '全榜变化最大',
+    examples: ['这小时谁动得最猛', '这一小时榜单变化最大的是谁', '全榜变化最大的'],
+  },
+  {
+    id: 'cross.newSongs', tool: 'netease_cross', say: '新歌进前排',
+    examples: ['有什么新歌好听', '最近有什么新歌上榜', '哪首新歌冲上来了'],
+  },
+  {
+    id: 'cross.steady', tool: 'netease_cross', say: '多榜稳定可听',
+    examples: ['多平台都在榜的有哪些', '还有什么歌可以听', '有没有稳一点的歌'],
+  },
+  {
+    id: 'search.query', tool: 'netease_search', say: '只搜不放',
+    examples: ['搜一下晴天', '帮我找找那首歌', '有没有这首歌', '这首歌有哪些版本', '谁唱的这首歌',
+      '查一下孤勇者', '搜一下演员', '帮我查一下夜曲', '搜搜看有没有这首歌'],
+  },
+  {
+    id: 'taste.overview', tool: 'netease_taste', say: '听歌口味总览',
+    examples: ['我这段时间常听谁', '我最近听了什么歌', '我听了多久了', '我的口味怎么样', '我是不是老单曲循环'],
+  },
+  {
+    id: 'taste.song', tool: 'netease_taste', say: '某首听过没',
+    examples: ['动物世界我听过没', '这首我听过几次', '上次听晴天是什么时候'],
+  },
+  {
+    id: 'ledger.query', tool: 'netease_ledger', say: '点歌次数',
+    examples: ['我刚才点了几次晴天', '这首点过几次', '我最近常点什么'],
+  },
+  {
+    id: 'quiet.read', tool: 'netease_quiet', say: '她刚说想听什么',
+    examples: ['你刚才说想听什么', '她刚想听哪首'],
+  },
+  {
+    id: 'reco.read', tool: 'netease_reco', say: '看当前推荐',
+    examples: ['你现在推荐什么', '推荐里有什么', '看看推荐的歌', '你帮我播放什么歌', '我想听什么歌',
+      '放点什么好呢', '给我推荐点歌', '我现在不知道听什么'],
+  },
+  {
+    id: 'reco.refresh', tool: 'netease_reco', say: '重算一批推荐',
+    examples: ['换一批', '再推几首', '这首不像我会听的', '重新推荐一下', '换一批推荐'],
+  },
+  {
+    id: 'ctl.pause', tool: 'netease_ctl', say: '暂停（说停止也归这里）',
+    examples: ['暂停一下', '先暂停', '按下暂停', '暂停播放', '停了', '别放了', '先停一下', '不想听了', '停一下'],
+  },
+  {
+    id: 'ctl.resume', tool: 'netease_ctl', say: '继续放',
+    examples: ['继续放', '接着放', '快进吧', '别暂停了', '接着刚才的听'],
+  },
+  {
+    id: 'ctl.next', tool: 'netease_ctl', say: '下一首',
+    examples: ['下一首', '跳下一首', '切下一首', '换一首'],
+  },
+  {
+    id: 'ctl.prev', tool: 'netease_ctl', say: '上一首',
+    examples: ['上一首', '回上一首', '退回刚才那首'],
+  },
+  {
+    id: 'ctl.volume', tool: 'netease_ctl', say: '调音量',
+    examples: ['音量调到 40', '声音开到 30', '声音小一点', '声音大一点'],
+  },
+  {
+    id: 'ctl.queue', tool: 'netease_ctl', say: '看队列',
+    examples: ['队列剩几首', '看看播放队列', '队列里有什么'],
+  },
+  {
+    id: 'ctl.mode', tool: 'netease_ctl', say: '播放模式',
+    examples: ['开随机模式', '切到单曲循环', '列表循环', '改成顺序播放'],
+  },
+  {
+    id: 'ctl.jump', tool: 'netease_ctl', say: '跳到队列第 N 首',
+    examples: ['切到第六首', '跳到队列第 4 首'],
+  },
+  {
+    id: 'ctl.remove', tool: 'netease_ctl', say: '从队列删第 N 首',
+    examples: ['把第三首从队列拿掉', '删掉队列里第二首'],
+  },
+  {
+    id: 'source.status', tool: 'netease_source', say: '现在用哪个源',
+    examples: ['现在走的是哪个来源', '现在用哪个播放器', '现在是酷狗在放吗'],
+  },
+  {
+    id: 'source.switch', tool: 'netease_source', say: '换音源/播放器',
+    examples: ['以后默认用 MPV', '换到酷狗放', '切回网易云客户端', '用 QQ 音乐放'],
+  },
+  {
+    id: 'lyric.toggle', tool: 'netease_lyric', say: '开关歌词窗',
+    examples: ['歌词关一下', '把歌词窗打开', '关掉歌词'],
+  },
+  {
+    id: 'lyric.size', tool: 'netease_lyric', say: '歌词/字号',
+    examples: ['歌词字号大点儿', '歌词字小一点', '字号调到 30'],
+  },
+  {
+    id: 'lyric.rows', tool: 'netease_lyric', say: '单行/双行',
+    examples: ['歌词只留一行', '改成双行歌词', '只显示一句歌词'],
+  },
+  {
+    id: 'lyric.layout', tool: 'netease_lyric', say: '横排/竖排',
+    examples: ['歌词竖着显示', '歌词横排'],
+  },
+  {
+    id: 'lyric.opacity', tool: 'netease_lyric', say: '不透明度',
+    examples: ['歌词透明一些', '歌词不透明度调到 60'],
+  },
+  {
+    id: 'none', tool: '', say: '闲聊 / 不该触发动作',
+    examples: ['今天天气怎么样', '帮我写个周报', '明天几点开会', '现在几点了', '这首歌为什么这么多人听',
+      '给我讲个笑话', '这首歌是谁写的'],
+  },
+];
+
+/* 同簇：句意等价，选哪个都对，比较时必须按簇比 */
+const CLUSTER = {
+  'chart.top': 'reco', 'chart.rise': 'reco', 'chart.new': 'reco',
+  'cross.crossUp': 'reco', 'cross.risers': 'reco', 'cross.newSongs': 'reco',
+  'cross.steady': 'reco', 'cross.movers': 'reco',
+  'reco.read': 'reco', 'reco.refresh': 'reco', 'quiet.read': 'reco',
+};
+const clusterOf = (id) => CLUSTER[id] || id;
+
+/* 关键词加成：纯向量对「第 N 首」「点过几次」这类短句不稳 */
+const BOOST = [
+  [/(新歌榜)/, ['chart.new'], 0.10],
+  [/(榜上|榜单|热歌榜|飙升榜|排行榜)/, ['chart.top', 'chart.play_keyword', 'chart.play_index'], 0.06],
+  [/(榜上|榜单).{0,20}(放|播|来一下)/, ['chart.play_keyword'], 0.14],
+  [/(第\s*[0-9一二三四五六七八九十]+\s*(首|个|名))/, ['chart.play_index', 'ctl.jump', 'ctl.remove'], 0.08],
+  [/(听过没|听过吗|听过几次|听了几次|听过没有)/, ['taste.song'], 0.12],
+  [/(点过几次|点了几次|点歌次数|点过多少)/, ['ledger.query'], 0.15],
+  [/跳下一首|切下一首/, ['ctl.next'], 0.08],
+  [/切到第|跳到第/, ['ctl.jump'], 0.10],
+  [/(听什么歌|播放什么歌|播放什么|推几首|推荐|好听的|有没有歌|不知道干什么|不知道听什么|听点啥)/,
+    ['chart.rise', 'reco.read', 'chart.top'], 0.08],
+];
+
+/* 动作门禁：句子里得真有「要干点什么」，而且不是在问「怎么算 / 是谁写的」 */
+const CUE = /(放|播|听|来一首|来点|换|停|暂停|继续|下一首|上一首|切到|音量|声音|大点|小点|队列|搜|找|查|榜|歌词|字号|显示|随机|默认|来源|收藏|加一|删|拿掉|涨|升|动得|变化|循环|模式|次数|点过|听过|听没)/;
+const INFO_Q = /(怎么算|是怎么|为什么|是谁写|什么意思|怎么回事|为什么这么|为什么要|几点|多少|叫什么|怎么打开|怎么弄|听清|听见|听懂|听到|说了什么|说什么)/;
+const gateBlocked = (text) => !CUE.test(text) || INFO_Q.test(text);
+
+/* ---------------- 向量 ---------------- */
+let VEC = null;
+let vecDirty = false;
+const sha = (s) => createHash('sha1').update(s).digest('hex');
+
+function loadVec() {
+  if (VEC) return VEC;
+  try { VEC = JSON.parse(readFileSync(VEC_FILE, 'utf8')); } catch { VEC = {}; }
+  if (!VEC || typeof VEC !== 'object') VEC = {};
+  return VEC;
+}
+
+function saveVec() {
+  if (!vecDirty || !VEC) return;
+  try { writeFileSync(VEC_FILE, JSON.stringify(VEC)); vecDirty = false; } catch { /* 存不下不影响判 */ }
+}
+
+const joinUrl = (base, p) => String(base || 'http://127.0.0.1:11434').replace(/\/+$/, '') + p;
+const modelOf = (cfg) => String((cfg && cfg.embedModel) || '').trim() || 'bge-m3:latest';
+
+const cos = (a, b) => {
+  if (!a || !b || a.length !== b.length) return -1;
+  let dot = 0, na = 0, nb = 0;
+  for (let i = 0; i < a.length; i++) { dot += a[i] * b[i]; na += a[i] * a[i]; nb += b[i] * b[i]; }
+  return dot / (Math.sqrt(na * nb) || 1);
+};
+
+/** 一次请求批量补向量；失败的句子本轮跳过（不写缓存，下次再试） */
+async function embedBatch(texts, cfg) {
+  const base = joinUrl(cfg && cfg.ollamaUrl, '/api/embed');
+  const model = modelOf(cfg);
+  let r;
+  try {
+    r = await fetch(base, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ model, input: texts }),
+      signal: AbortSignal.timeout(8000),
+    });
+  } catch { return false; }
+  if (!r.ok) return false;
+  let j;
+  try { j = await r.json(); } catch { return false; }
+  const embs = (j && j.embeddings) || [];
+  if (!Array.isArray(embs) || embs.length !== texts.length) return false;
+  for (let i = 0; i < texts.length; i++) {
+    const v = embs[i];
+    if (Array.isArray(v) && v.length) { VEC[sha(texts[i])] = v; vecDirty = true; }
+  }
+  saveVec();
+  return true;
+}
+
+/** 保证这些句子都有向量；返回 {ok, getVec} */
+async function ensureVecs(texts, cfg) {
+  const store = loadVec();
+  const model = modelOf(cfg);
+  const keyOf = (s) => `${model}|${s}`; // 换模型不会串味（缓存里仍按句子 sha，用 model 前缀区分）
+  const miss = [];
+  for (const t of texts) {
+    const k = sha(keyOf(t));
+    if (!store[k]) miss.push({ t, k });
+  }
+  if (miss.length) {
+    const done = await embedBatch(miss.map((x) => x.t), cfg);
+    if (!done) {
+      // 一条一批也不行：整体降级
+      return { ok: false, getVec: () => null };
+    }
+    // embedBatch 存的是 sha(句子)，这里补一份带 model 前缀的键
+    const st = loadVec();
+    for (const { t, k } of miss) {
+      const v = st[sha(t)];
+      if (v) st[k] = v;
+    }
+    vecDirty = true;
+    saveVec();
+  }
+  const st = loadVec();
+  return { ok: true, getVec: (t) => st[sha(keyOf(t) || '')] || st[sha(t)] || null };
+}
+
+/* ---------------- 匹配 ---------------- */
+/**
+ * 后台预热：把能力例句的向量补齐。升级上来的机器第一次跑就有缓存，
+ * 用户第一句就不用等模型加载。失败静默返回，不挡启动、不影响判定。
+ */
+export async function warmVecs(cfg) {
+  const texts = [...new Set(CAPS.flatMap((c) => c.examples))];
+  const store = loadVec();
+  const model = modelOf(cfg);
+  const keyOf = (s) => `${model}|${s}`;
+  const miss = texts.filter((t) => !store[sha(keyOf(t))] && !store[sha(t)]);
+  if (!miss.length) return { ok: true, added: 0, total: texts.length };
+  let added = 0;
+  for (let i = 0; i < miss.length; i += 40) {
+    const chunk = miss.slice(i, i + 40);
+    const done = await embedBatch(chunk, cfg);
+    if (!done) return { ok: false, added, total: texts.length };
+    const st = loadVec();
+    for (const t of chunk) {
+      const v = st[sha(t)];
+      if (Array.isArray(v) && v.length) { st[sha(keyOf(t))] = v; added++; }
+    }
+    vecDirty = true;
+    saveVec();
+  }
+  return { ok: true, added, total: texts.length };
+}
+
+async function match(text, cfg) {
+  const all = [...CAPS.flatMap((c) => c.examples), text];
+  // 先把 examples 全补上（首次约 250ms，之后走缓存）
+  let { ok, getVec } = await ensureVecs(all, cfg);
+  if (!ok) {
+    // 失败一次重试（Ollama 刚起床时会这样）
+    await new Promise((r) => setTimeout(r, 400));
+    ({ ok, getVec } = await ensureVecs(all, cfg));
+    if (!ok) return { ok: false, reason: 'embedding 不可用' };
+  }
+  const qv = getVec(text);
+  if (!qv) return { ok: false, reason: '取不到句子向量' };
+  const scored = CAPS.map((c) => {
+    let best = -1;
+    for (const ex of c.examples) {
+      const v = getVec(ex);
+      if (!v) continue;
+      const s = cos(qv, v);
+      if (s > best) best = s;
+    }
+    let boost = 0;
+    for (const [re, ids, w] of BOOST) if (re.test(text) && ids.includes(c.id)) boost += w;
+    return { id: c.id, tool: c.tool, say: c.say, raw: best, score: best + boost };
+  }).sort((a, b) => b.score - a.score);
+  const clusters = [];
+  for (const c of scored) {
+    const k = clusterOf(c.id);
+    if (!clusters.some((x) => x.k === k)) clusters.push({ k, id: c.id, score: c.score });
+  }
+  clusters.sort((a, b) => b.score - a.score);
+  return {
+    ok: true,
+    top: scored.slice(0, 6),
+    clusters,
+    margin: clusters[0].score - (clusters[1] ? clusters[1].score : 0),
+    blocked: gateBlocked(text),
+  };
+}
+
+/* ---------------- 抽参 ---------------- */
+const CN_NUM = { 一: 1, 二: 2, 两: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9, 十: 10 };
+function numAfter(s) {
+  const m = String(s).match(/([0-9]+|[一二三四五六七八九十两])/);
+  if (!m) return null;
+  const t = m[1];
+  if (/^[0-9]+$/.test(t)) return Number(t);
+  return CN_NUM[t] || null;
+}
+
+/** 从一句话里抽歌名与歌手：「放周杰伦的七里香」「放《晴天》」 */
+function extractSong(text) {
+  let t = String(text).trim();
+  let artist = '';
+  const book = t.match(/《([^》]{1,40})》/) || t.match(/「([^」]{1,40})」/) || t.match(/"([^"]{1,40})"/);
+  if (book) {
+    t = t.replace(book[0], ' ');
+    const a = t.match(/([^\s，,。.、我你他她它帮请给放播想要听来点一下]+?)的$/);
+    if (a) artist = a[1].trim();
+  } else {
+    // 去掉动词与语气词，剩下的找「歌手 + 的 + 歌名」
+    let body = t
+      .replace(/^(你|帮我|给我|请|麻烦|能不能|可不可以)+/, '')
+      .replace(/(播放|放|播|我想听|想听|听听|听|来一首|点一首|要听)/g, ' ')
+      .replace(/(吧|啊|呀|哦|呗|一下|这首歌|这首|的歌)$/g, '')
+      .replace(/[，,。.！!？?]/g, ' ')
+      .trim();
+    const m = body.match(/([^\s的]{1,20})的([^\s的]{1,40})/);
+    if (m) { artist = m[1].trim(); body = m[2].trim(); }
+    else {
+      // 「放周杰伦七里香」这种没「的」的：末尾 2~8 字当歌名，前面当歌手
+      const compact = body.replace(/\s+/g, '');
+      const tail = compact.match(/([^\s]{2,8})$/);
+      if (tail && compact.length > tail[1].length) {
+        artist = compact.slice(0, compact.length - tail[1].length);
+        body = tail[1];
+      }
+    }
+    t = body;
+  }
+  const name = String(t).replace(/\s+/g, ' ').trim().replace(/^(的)/, '')
+    .replace(/^(一首|两首|三首|四首|五首|几首|那首|这首|首|个)/, '')
+    .trim();
+  return { name: name.slice(0, 40), artist: artist.slice(0, 20) };
+}
+
+/** 抽「搜什么 / 查哪首」：只留歌名本身，把动词、语气、问句尾巴都剥掉 */
+function extractQuery(text) {
+  let t = String(text).trim();
+  t = t.replace(/^(你|帮我|给我|请|麻烦)+/, '');
+  t = t.replace(/^(我|我的)(那首|这首)?/, '');
+  t = t.replace(/^(搜一下|搜搜看|搜搜|搜|查一下|查询|查查|查|找一下|找找|找|看看有没有|有没有)/, '');
+  t = t.replace(/(这首歌|那首歌|这首|那首|的歌|歌)/g, ' ');
+  t = t.replace(/(有哪些版本|有几个版本|谁唱的|是什么歌|在不在|放它|放了|放吧|吧|呢|啊|吗)/g, ' ');
+  t = t.replace(/(我听过没|听过没有|听过没|听过吗|听过几次|听了几次|点过几次|点了几次|点过多少|上次什么时候听的|什么时候听的)/g, ' ');
+  t = t.replace(/^(榜上|榜里|榜单)/, '').replace(/(有个叫|有首叫|里面有|那首叫|叫)/, ' ');
+  t = t.replace(/[，,。.！!？?、]/g, ' ');
+  t = t.replace(/\s+/g, ' ').trim();
+  t = t.replace(/^的|的$/g, '').trim();
+  return t.slice(0, 40);
+}
+
+const SRC_NAME = { netease: '网易云', kugou: '酷狗', qq: 'QQ' };
+function extractSource(text) {
+  if (/酷狗/.test(text)) return 'kugou';
+  if (/qq|QQ音乐|QQ 音乐/i.test(text)) return 'qq';
+  if (/网易云/.test(text)) return 'netease';
+  return '';
+}
+
+const TARGET_MAP = [
+  [/mpv.*网易|网易.*mpv/i, 'mpv-netease'],
+  [/mpv.*酷狗|酷狗.*mpv/i, 'mpv-kugou'],
+  [/mpv.*qq|qq.*mpv/i, 'mpv-qq'],
+  [/网易云.*客户端|客户端.*网易云/, 'netease-client'],
+  [/酷狗.*客户端|客户端.*酷狗/, 'kugou-client'],
+  [/qq.*客户端|客户端.*qq/i, 'qq-client'],
+  [/酷狗/, 'mpv-kugou'],
+  [/qq|QQ音乐|QQ 音乐/i, 'mpv-qq'],
+  [/网易云/, 'mpv-netease'],
+];
+
+/* ---------------- 语种：把「英语歌/日语歌/粤语歌」落到具体的语种榜 ----------------
+   2026-12-10 实测问题：说「我现在有什么好听的英语歌？」被判成「今天涨幅靠前」，
+   回了一串中文歌，AI 只好拿自己记忆里的英文歌凑（Love Story / That Girl…）。
+   语种不是「动作」，是**参数**，所以在这里单独认，认出来就换榜。 */
+const LANG = [
+  [/(英语|英文|欧美|外语|外文)/, '欧美'],
+  [/(日语|日文|日本(歌|音乐))/, '日语'],
+  [/(韩语|韩文|韩国(歌|音乐))/, '韩语'],
+  [/(粤语|广东话|港乐)/, '粤语'],
+  [/(泰语)/, '泰语'],
+  [/(越南语)/, '越南语'],
+  [/(俄语)/, '俄语'],
+];
+
+function langOf(text) {
+  const t = String(text || '');
+  /* 「这首歌是英文的吗」「为什么没英文歌」这种是在问，不是在要歌 */
+  if (/吗\s*[？?]?\s*$|是不是|为什么|怎么会|怎么算|是谁写的/.test(t)) return null;
+  for (const [re, board] of LANG) if (re.test(t)) return { board };
+  return null;
+}
+
+/* ---------------- 硬规则：最常见的点歌唱法不靠向量，直接认 ---------------- */
+/* 背景：向量会把「放太阳」「放首歌：邱振哲《太阳》」判到 play.random_one（随机放），实测踩过两次。 */
+
+const SELECTION_RE = /^(?:(?:放|播放|播|听)?\s*(?:第\s*)?([0-9]{1,2}|[一二三四五六七八九十])\s*(?:首|个|条|名)?\s*(?:歌|曲)?|选\s*([0-9]{1,2}|[一二三四五六七八九十])|全部放|全都放|都放|全都听|全放)$/;
+
+function selectionIndex(t) {
+  if (/全部放|全都放|都放|全都听|全放/.test(t)) return { all: true };
+  const m = t.match(/([一二三四五六七八九十]|[0-9]{1,2})/);
+  if (!m) return null;
+  const n = /^[0-9]+$/.test(m[1]) ? Number(m[1]) : (CN_NUM[m[1]] || null);
+  return n ? { index: n } : null;
+}
+
+/**
+ * 返回 {cap, args} 或 null。命中即跳过向量，直接执行。
+ * 只覆盖「明确说了歌」的几句，其他仍走向量。
+ */
+function hardRoute(text) {
+  const t = String(text).replace(/\s+/g, ' ').trim();
+  if (!t) return null;
+  const body = t.replace(/^(你|帮我|给我|请|麻烦)+/, '');
+  const verb = /(放|播放|播|听|想听|我要听|点歌|点播|来一首|点一首|要听|来点)/.test(body);
+  /* 「换到酷狗放」「换音源」这类是换源，不是点歌；但「网易云日语榜」是读榜，放行 */
+  if ((/酷狗|QQ\s*音乐|播放器|音源|源放|换到/.test(body) && !/榜/.test(body))
+      || (/网易云/.test(body) && !/榜/.test(body))) return null;
+  const V = '(?:放|播放|播|听|想听|我要听|点歌|点播|点一首|来一首|要听)';
+
+  /* 「放欧美榜首 Dua Lipa 的 Go Easy」：榜名只是定语，真名在后面 ——
+     把「…榜上/…榜里」这一段剥掉再当点歌处理，别回落成「放第 1 名」。 */
+  let body2 = body;
+  if (/榜/.test(body) && !/第?\s*[0-9一二三四五六七八九十]+\s*(个|首|名)/.test(body)) {
+    /* 动词留在原位，只剥「X榜上/里」这一段 —— 整串 replace 会把「放」一起吃掉 */
+    const vm = body.match(new RegExp('^(' + V + ')\\s*(.*)$'));
+    if (vm) {
+      const rest = vm[2].replace(/^([^\s，,。]{0,6}榜)(上|里|中|首|头)?\s*/, '').trim();
+      if (rest && rest !== vm[2]) body2 = `${vm[1]} ${rest}`;
+    }
+  }
+
+  /* 0') 「和昨天/上周/这一小时比，涨得最猛的」—— 这是跨平台对比，不是读某个榜。
+     带「榜」字的说法（「对比昨天的涨幅榜」）也归这里，别当成榜名去找。 */
+  if (/对比|比昨天|昨天|上周|这?一小时|近一小/.test(body) && /涨|升|跌|掉|变化/.test(body)) {
+    const win = /上周/.test(body) ? 'week' : /这?一小|近一小/.test(body) ? 'h' : 'day';
+    return { cap: 'cross.risers', args: { kind: 'risers', win, lang: crossLangOf(body) } };
+  }
+
+  /* 0) 「看欧美榜」「网易云日语榜」这类纯读榜（不含「第 3 个」这种点位置） */
+  if (/榜/.test(t) && !/第?\s*[0-9一二三四五六七八九十]+\s*(个|首|名)/.test(t)
+      && !/对比|昨天|上周|涨幅|上升/.test(t)
+      && (/^(看|读|打开|查|看看|我想看|来|要)/.test(t) || /榜$/.test(t))) {
+    const b = t.match(/([^\s，,。.]{1,14}榜)/);
+    if (b) {
+      let board = b[1].replace(/^(看|读|打开|查|看看|我要看|想看|来)/, '')
+        .replace(/(网易云|酷狗|QQ\s*音乐|QQ)/g, '').replace(/榜$/, '');
+      if (board) {
+        /* 「看英文榜」→ 欧美榜（目录里没有叫「英文」的榜） */
+        if (/^(英文|英语)$/.test(board)) board = '欧美';
+        const isLang = /欧美|日语|韩语|粤语|泰语|越南|俄语|英语|英文/.test(board);
+        return { cap: 'chart.top', args: { view: 'top', board, ...(isLang ? { lang: board } : {}) } };
+      }
+    }
+  }
+
+  /* 1) 带书名号 / 引号：放《X》 / 放 A 的《X》 / …歌手：A */
+  const book = body.match(/《([^》]{1,40})》/) || body.match(/「([^」]{1,40})」/);
+  if (book && verb && !/几首|随便|推荐/.test(body)) {
+    const name = book[1].trim();
+    let artist = '';
+    /* 「放邱振哲的《太阳》」：歌手要贴着动词 grab，别把「放」也吞进去 */
+    const a1 = body.match(new RegExp(V + '\\s*([^\\s，,。：:《》]{1,12})的\\s*[《「]'))
+      || body.match(/([^\s，,。：:《》]{1,12})的\s*[《「]/);
+    const a2 = body.match(/歌手\s*[:：]\s*([^\s，,。：:]+)/);
+    const a3 = body.match(/([^\s，,。：:《》]{1,12})唱的/);
+    artist = (a1 && a1[1]) || (a2 && a2[1]) || (a3 && a3[1]) || '';
+    if (name) return { cap: 'play.song', args: { songs: [artist ? { name, artist } : { name }] } };
+  }
+
+  /* 2) 「放 A 的 B」：放邱振哲的太阳 / 我要听邱振哲的太阳。
+     2026-12-10 补：英文歌手带空格也要认 —— 「放 Dua Lipa 的 Go Easy」原来整句被当歌名去搜。 */
+  const m2 = body.match(new RegExp(V + '\\s*([^\\s，,。：:《》]{1,20})的\\s*([^\\s，,。：:《》]{1,20})'));
+  const m2latin = body2.match(new RegExp(V + '\\s+([^，,。：:《》]{1,24}?)\\s*的\\s*([^，,。：:《》]{1,40})$'));
+  if (m2latin && !/几首|随便|推荐/.test(body2) && /[A-Za-z]/.test(body2)) {
+    const name0 = m2latin[2].trim().replace(/^《|》$/g, '');
+    const artist0 = m2latin[1].trim();
+    if (name0 && artist0) return { cap: 'play.song', args: { songs: [{ name: name0, artist: artist0 }] } };
+  }
+  if (m2 && !/几首|随便|推荐/.test(body)) {
+    const artist0 = m2[1];
+    const name0 = m2[2];
+    /* 「放周杰伦的歌」不是一首具体的歌 → 交回向量走 play.artist */
+    if (/^(歌|歌曲|音乐|曲子|作品|所有歌|全部的?歌|的歌)$/.test(name0)) return null;
+    if (/^(放|播放|播|听|点|要)$/.test(artist0)) return null;
+    return { cap: 'play.song', args: { songs: [{ name: name0, artist: artist0 }] } };
+  }
+
+  /* 3) 「点歌 A B」「放 A B」：两段。
+     中文习惯：点歌/点播/点一首 = 先说歌手再说歌名；放/播放/听 = 先说歌名再说歌手。
+     2026-12-10 实测：「点歌 邱振哲 太阳」被当成歌名=邱振哲，直接放错。 */
+  const VV = '(放|播放|播|听|想听|我要听|点歌|点播|点一首|来一首|要听)';
+  const m3 = body.match(new RegExp(VV + '\\s*(?:第?[一二三四五六七八九十0-9]{1,2}\\s*[首条个])?\\s*([^\\s，,。：:《》]{1,20})\\s+([^\\s，,。：:《》]{1,20})$'));
+  if (m3 && !/几首|随便|推荐/.test(body)) {
+    const songFirst = /^(放|播放|播|听|来一首)$/.test(m3[1]);
+    const a = m3[2];
+    const b = m3[3];
+    /* 「播放 Hello」曾被切成 播/放 + Hello —— 第一段要是动词本身就不算两段，往下交英文串规则 */
+    if (!/^(放|播放|播|听|想听|我要听|点歌|点播|点一首|来一首|要听)$/.test(a)) {
+      return { cap: 'play.song', args: { songs: [songFirst ? { name: a, artist: b } : { name: b, artist: a }] } };
+    }
+  }
+
+  /* 3.6) 英文歌名（可以带空格、可以只有歌名）：放 Take Me Hand DAISHI DANCE / 播放《Take Me Hand》
+     2026-12-10 实测：「放 Take Me Hand DAISHI DANCE」被向量判成「随便来一首」，
+     真随机放了首《晴天》。英文名一律直接按点歌走，版本由 handler 给候选、我们取第一条。 */
+  const latin = body2.match(new RegExp('^' + V + '\\s+(.+)$'));
+  if (latin) {
+    let tail = latin[1].trim()
+      .replace(/^《|》$/g, '')
+      .replace(/^「|」$/g, '');
+    /* 「放 Take Me Hand 这首歌」这种尾巴上的口头语去掉 */
+    tail = tail.replace(/\s*(这首歌|那首歌|吧|谢谢)\s*$/,'').trim();
+    if (tail && /[A-Za-z]/.test(tail) && tail.length <= 40) {
+      return { cap: 'play.song', args: { songs: [{ name: tail }] } };
+    }
+  }
+
+  /* 3.5) 语种：英语歌 / 日语歌 / 粤语歌 —— 落到对应语种榜，别回中文热歌 */
+  const langNow = langOf(t);
+  if (langNow && /(听|放|来|推荐|什么|几首|搜|找|要|歌)/.test(t)) {
+    /* 「放一首英文歌」是让我直接放；「有什么英文歌」只是报榜。
+       说了「第 2 首 / 第 2 名」就照那个数放，别再一律第一首。 */
+    const wantPlay = /^(放|播放|播|来一首|点一首|放一首|我要听|我想听)/.test(t);
+    const nth = t.match(/第?\s*([0-9]{1,2}|[一二三四五六七八九十])\s*(首|个|名)/);
+    const idx = nth ? (Number(nth[1]) || CN_NUM[nth[1]] || 1) : 1;
+    return {
+      cap: 'chart.top',
+      args: wantPlay
+        ? { view: 'top', board: langNow.board, lang: langNow.board, play: true, index: idx }
+        : { view: 'top', board: langNow.board, lang: langNow.board, limit: 10 },
+    };
+  }
+
+  /* 4) 「放 X」单段：放太阳 / 放一首晴天 / 播放晴天。
+     量词只认「首/支/曲」——「个」会吃掉歌名里的「两」（放两个我 → 个我），
+     「放第一个」这种由 SELECTION_RE 管，不走这里。 */
+  const m4 = body.match(new RegExp('^' + V + '\\s*(?:(?:一|两|几|半)(?:首|支|曲))?(?:首|支|曲)?\\s*([^\\s，,。：:《》]{2,15})$'));
+  if (m4) {
+    const name = m4[1];
+    const bad = /^(什么歌|哪些歌|啥歌|几首歌|什么音乐|啥音乐|音乐|歌|歌曲|老歌|新歌|好歌|这歌|这些)$/.test(name)
+      || /(几首|首歌|随便|推荐|好听|点歌|榜单|队列|音量|歌词)$/.test(name);
+    if (!bad) return { cap: 'play.song', args: { songs: [{ name }] } };
+  }
+  return null;
+}
+
+/* 承接上下文：上一句列了歌，这一句说「第一首 / 选一 / 全都放」
+   列表不是靠猜——直接从上一句返回的文本里把 `1.《歌名》— 歌手` 抠出来。 */
+let LAST_LIST = { at: 0, cap: '', items: [] };
+const LAST_TTL = 5 * 60 * 1000;
+const LISTING_CAPS = ['search.query', 'chart.top', 'chart.new', 'chart.rise', 'reco.read', 'cross.crossUp', 'cross.risers', 'cross.movers', 'cross.newSongs', 'cross.steady'];
+
+export function parseItems(text) {
+  const out = [];
+  const src = sourceOfHead(text);
+  for (const line of String(text || '').split('\n')) {
+    const m = line.match(/^\s*(?:[①②③④⑤⑥⑦⑧⑨⑩]|\d{1,2})[.、)]?\s*《([^》]{1,60})》\s*(?:—|－|-)?\s*([^　\n（(]{1,30})?/);
+    if (m && m[1]) {
+      const name = m[1].trim();
+      const artist = (m[2] || '').trim().replace(/[\s]+$/, '');
+      if (name && !out.some((x) => x.name === name)) out.push(src ? { name, artist, source: src } : { name, artist });
+      continue;
+    }
+    /* 跨平台榜的写法是「歌手《歌名》 源 · 榜 第X→第Y」——这里也要认，
+       不然「放第一首」在这类列表后面接不上。 */
+    const m2 = line.match(/^\s*(?:[①②③④⑤⑥⑦⑧⑨⑩]|\d{1,2})[.、)]?\s*([^\s《]{1,24})《([^》]{1,60})》/);
+    if (m2 && m2[2]) {
+      const name = m2[2].trim();
+      const artist = m2[1].trim();
+      if (name && !out.some((x) => x.name === name)) out.push({ name, artist });
+    }
+  }
+  return out.slice(0, 10);
+}
+
+/* 列榜第一行就是「酷狗 · 粤语金曲榜（快照 …）」——源在这一刻就定了，
+   记下来，等一下说「放第二首」直接按这个源放，不用再三家搜。 */
+function sourceOfHead(text) {
+  const head = String(text || '').split('\n')[0] || '';
+  const m = head.match(/^\s*(网易云|酷狗|QQ)\s*·/);
+  if (!m) return '';
+  return { 网易云: 'netease', 酷狗: 'kugou', QQ: 'qq' }[m[1]] || '';
+}
+
+/* ---------------- 动作 → 参数 ---------------- */
+/* 跨平台对比的语种：默认 zh（只看中文歌）；明确说了英文/欧美/外语/日韩才 all。粤语算中文，不排除。 */
+function crossLangOf(t) {
+  return /英文|英语|欧美|外语|日文|日语|韩文|韩语|西语|泰语|越南语|俄语/.test(String(t || '')) ? 'all' : 'zh';
+}
+function buildArgs(capId, text, cfg) {
+  const t = String(text || '');
+  const idx = numAfter(t);
+  switch (capId) {
+    case 'play.song': {
+      const s = extractSong(t);
+      if (!s.name) return null;
+      return { songs: [s.artist ? { name: s.name, artist: s.artist } : { name: s.name }] };
+    }
+    case 'play.artist': {
+      let a = t.replace(/^(你|帮我|给我|请)+/, '')
+        .replace(/(播放|放|播|我想听|想听|听听|听|来几首|来点|点几首)/g, ' ')
+        .replace(/(的歌|唱歌|吧|啊|一下|的歌呗|的歌来听)$/g, '')
+        .replace(/[，,。.！!？?]/g, ' ')
+        .trim();
+      a = a.replace(/^的/, '').trim();
+      if (!a) return null;
+      return { artist: a.slice(0, 20) };
+    }
+    case 'play.random_one': return { random: true, count: 1 };
+    case 'play.random_n': return { random: true, count: Math.max(1, Math.min(5, idx || 1)) };
+    case 'play.batch': {
+      const parts = t.replace(/[^一-龥A-Za-z0-9《》\s、,，和与]/g, ' ')
+        .split(/[、,，和与]+/).map((x) => x.replace(/(播放|放|播|我想听|想听|听听|听|把|这几首|都放上|放上|的歌)/g, ' ').trim())
+        .filter((x) => x && x.length >= 1);
+      const songs = parts.map((p) => extractSong(p)).filter((s) => s.name);
+      return songs.length >= 2 ? { songs } : null;
+    }
+    case 'play.source_once': {
+      const src = extractSource(t);
+      const s = extractSong(t);
+      if (!src || !s.name) return null;
+      return { songs: [s.artist ? { name: s.name, artist: s.artist } : { name: s.name }], source: src };
+    }
+    case 'chart.top': {
+      /* 「看欧美榜」「网易云欧美榜」这种：去掉动词、平台名、结尾的「榜」，
+         再交给 handler 按名字模糊匹配（它要的是关键词，不是全名） */
+      const b = t.match(/([^\s，,。.]{1,14}榜)/);
+      let board = b ? b[1]
+        .replace(/^(看|读|打开|查|看看|我要看|想看|来|放)/, '')
+        .replace(/(网易云|酷狗|QQ\s*音乐|QQ)/g, '')
+        .replace(/榜$/, '') : '';
+      if (!board) {
+        const lg = langOf(t);
+        if (lg) board = lg.board;
+      }
+      const isLang = /欧美|日语|韩语|粤语|泰语|越南|俄语|英语|英文/.test(board);
+      return board ? { view: 'top', board, ...(isLang ? { lang: board } : {}) } : { view: 'top' };
+    }
+    case 'chart.new': return { view: 'new' };
+    case 'chart.rise': return { view: 'rise' };
+    case 'chart.play_index': {
+      if (!idx) return null;
+      return { play: true, index: idx };
+    }
+    case 'chart.play_keyword': {
+      const q = extractQuery(t);
+      if (!q) return null;
+      return { play: true, keyword: q };
+    }
+    /* 2026-12-10（用户口径）：跨平台对比默认只看中文歌，不让欧美/日韩霸屏；
+       只有句子里明确提到英文/欧美/外语才把它们放回来。 */
+    case 'cross.crossUp': return { kind: 'crossUp', win: winOf(t), lang: crossLangOf(t) };
+    case 'cross.risers': return { kind: 'risers', win: winOf(t), lang: crossLangOf(t) };
+    case 'cross.movers': return { kind: 'movers', win: 'h', lang: crossLangOf(t) };
+    case 'cross.newSongs': return { kind: 'newSongs', win: winOf(t), lang: crossLangOf(t) };
+    case 'cross.steady': return { kind: 'steady', win: winOf(t), lang: crossLangOf(t) };
+    case 'search.query': {
+      const q = extractQuery(t);
+      return q ? { keyword: q } : null;
+    }
+    case 'taste.overview': return {};
+    case 'taste.song': {
+      const q = extractQuery(t);
+      return q ? { keyword: q } : {};
+    }
+    case 'ledger.query': {
+      const q = extractQuery(t);
+      return q ? { keyword: q } : {};
+    }
+    case 'quiet.read': return {};
+    case 'reco.read': return {};
+    case 'reco.refresh': return { refresh: true };
+    case 'ctl.pause': return { action: 'pause' };
+    case 'ctl.resume': return { action: 'play' };
+    case 'ctl.next': return { action: 'next' };
+    case 'ctl.prev': return { action: 'prev' };
+    case 'ctl.queue': return { action: 'list' };
+    case 'ctl.volume': {
+      const m = t.match(/([0-9]{1,3})/);
+      if (!m) return null; // 「大一点/小一点」拿不到当前音量，交给上层说明
+      return { action: 'volume', volume: Math.max(0, Math.min(100, Number(m[1])) ) };
+    }
+    case 'ctl.mode': {
+      const mode = /单曲循环/.test(t) ? 'single'
+        : /列表循环|循环播放/.test(t) ? 'loop'
+          : /随机|乱序/.test(t) ? 'shuffle'
+            : /顺序/.test(t) ? 'off' : '';
+      return mode ? { action: 'mode', mode } : null;
+    }
+    case 'ctl.jump': return idx ? { action: 'jump', index: idx } : null;
+    case 'ctl.remove': return idx ? { action: 'remove', index: idx } : null;
+    case 'source.status': return {};
+    case 'source.switch': {
+      for (const [re, target] of TARGET_MAP) if (re.test(t)) return { target };
+      return {}; // 含糊 → 只报现状与选项
+    }
+    case 'lyric.toggle': {
+      if (/关/.test(t)) return { on: false };
+      if (/开/.test(t)) return { on: true };
+      return null;
+    }
+    case 'lyric.size': {
+      const m = t.match(/([0-9]{1,2})/);
+      if (m) return { lyricSize: Number(m[1]) };
+      if (/大/.test(t)) return { lyricSize: 32 };
+      if (/小/.test(t)) return { lyricSize: 22 };
+      return null;
+    }
+    case 'lyric.rows': {
+      if (/双行|两行/.test(t)) return { rows: 'double' };
+      if (/单行|一行/.test(t)) return { rows: 'single' };
+      return null;
+    }
+    case 'lyric.layout': {
+      if (/竖/.test(t)) return { layout: 'column' };
+      if (/横/.test(t)) return { layout: 'bar' };
+      return null;
+    }
+    case 'lyric.opacity': {
+      const m = t.match(/([0-9]{1,3})/);
+      if (m) return { opacity: Math.max(0, Math.min(100, Number(m[1])) ) };
+      if (/透明|淡/.test(t)) return { opacity: 50 };
+      return null;
+    }
+    default: return null;
+  }
+}
+
+function winOf(t) {
+  if (/这小时|这一小时|近一小时|一小时/.test(t)) return 'h';
+  if (/这周|这一周|上周|一周/.test(t)) return 'week';
+  return 'day';
+}
+
+/* ---------------- 对外：路由 ---------------- */
+const capOf = (id) => CAPS.find((c) => c.id === id);
+
+/**
+ * 路由一句话。返回：
+ *   { hit:true, cap, tool, args, answers }   —— 可以直接执行
+ *   { hit:false, reason, top }               —— 没动，理由给模型看
+ *   { hit:false, noOllama:true }             —— 向量服务不可用
+ */
+export async function routeText(text, cfg, allTools) {
+  const t = String(text || '').trim();
+  if (!t) return { hit: false, reason: '空话' };
+
+  /* 0) 承接上一句的选择：「第一首」「选一」「全都放」——用上一句列表里抽出来的歌名去放 */
+  if (SELECTION_RE.test(t)) {
+    const pick = selectionIndex(t);
+    const fresh = Date.now() - LAST_LIST.at < LAST_TTL;
+    const items = fresh ? (LAST_LIST.items || []) : [];
+    if (pick && items.length) {
+      const chosen = pick.all ? items.slice(0, 6) : [items[pick.index - 1]].filter(Boolean);
+      if (chosen.length) {
+        const srcs = [...new Set(chosen.map((x) => x.source).filter(Boolean))];
+        const args = { songs: chosen.map((x) => (x.artist ? { name: x.name, artist: x.artist } : { name: x.name })) };
+        if (srcs.length === 1) args.preferSource = srcs[0]; // 榜单的源已经定了，别再跨源搜
+        LAST_LIST = { at: 0, items: [] };
+        return {
+          hit: true,
+          cap: 'play.song',
+          cluster: 'play.song',
+          tool: 'netease_play',
+          args,
+          score: 1,
+          margin: 1,
+          how: 'selection',
+        };
+      }
+    }
+    return { hit: false, reason: fresh ? '上一句列的数目不够，没这首' : '没接上上一句（上一句不是列歌，或隔了太久）' };
+  }
+
+  /* 1) 硬规则：说了具体歌名就直接认，不再让向量去猜 */
+  const hard = hardRoute(t);
+  if (hard) {
+    const hitCap = capOf(hard.cap);
+    return {
+      hit: true,
+      cap: hard.cap,
+      cluster: hard.cap,
+      tool: hitCap.tool,
+      args: hard.args,
+      score: 1,
+      margin: 1,
+      how: 'hard',
+      top: [{ id: hard.cap, score: 1 }],
+    };
+  }
+
+  const m = await match(t, cfg);
+  if (!m.ok) return { hit: false, noOllama: true, reason: m.reason };
+
+  const best = m.clusters[0];
+  const cap = capOf(best.id);
+  const name = capOf(m.top[0].id);
+
+  if (!cap || cap.id === 'none' || m.clusters[1] && m.clusters[1].k === 'none' && best.k === 'none') {
+    return { hit: false, reason: '像闲聊', top: m.top };
+  }
+  if (best.score < T_FIRE || m.margin < M_FIRE) {
+    return { hit: false, reason: `把握不够（${best.score.toFixed(2)} / 间隔 ${m.margin.toFixed(2)})`, top: m.top };
+  }
+  if (m.blocked) {
+    return { hit: false, reason: '没带动作词或在问事情', top: m.top };
+  }
+  const args = buildArgs(name ? name.id : cap.id, t, cfg);
+  if (!args) {
+    return { hit: false, reason: `听懂了要「${cap.say}」，但参数没抽出来`, cap: cap.id, top: m.top };
+  }
+  // 执行：优先用句内最高那个具体能力（同簇里挑最像的），参数按它抽
+  let exec = name && name.id !== 'none' ? name : cap;
+  let execArgs = buildArgs(exec.id, t, cfg) || args;
+  /* 盯着语种说的（英语/日语/粤语…）却落到中文榜单动作上 → 换成那一路的语种榜 */
+  const langHit = langOf(t);
+  if (langHit && ['chart.rise', 'chart.new', 'chart.top', 'reco.read', 'reco.refresh', 'play.random_one', 'play.random_n'].includes(exec.id)) {
+    exec = capOf('chart.top');
+    execArgs = { view: 'top', board: langHit.board, lang: langHit.board, limit: 10 };
+  }
+  /* 列歌的动作记下来，下一句「第一首」才能接上 */
+  if (['search.query', 'chart.top', 'chart.new', 'chart.rise'].includes(exec.id)) {
+    LAST_LIST = { at: Date.now(), cap: exec.id, args: execArgs };
+  }
+  return {
+    hit: true,
+    cap: exec.id,
+    cluster: langHit ? 'reco' : best.k,
+    tool: exec.tool,
+    args: execArgs,
+    score: best.score,
+    margin: m.margin,
+    top: m.top,
+  };
+}
+
+/** 查能力：给一点线索，返回能力清单里最像的几条（含参数说明） */
+export async function helpText(query, cfg) {
+  const t = String(query || '').trim();
+  if (!t) return '问什么？比如「想查榜」「换音源」「调歌词」。';
+  const m = await match(t, cfg);
+  if (!m.ok) return `向量服务连不上（${m.reason || 'Ollama 没起'}），先用 netease_do 试一句。`;
+  const rows = m.top.filter((x) => x.score >= T_HELP && x.id !== 'none').slice(0, 4);
+  if (!rows.length) return `没对上「${t}」。能干的：放歌 / 读榜 / 跨平台变化 / 暂停继续切歌 / 音量队列 / 换音源 / 歌词窗 / 搜歌 / 推荐 / 听歌记录。`;
+  const lines = rows.map((r, i) => `${i + 1}. ${capOf(r.id).say}（${r.id}，匹配 ${r.score.toFixed(2)}）`);
+  return `「${t}」最接近这几项：\n${lines.join('\n')}\n直接把那句话丢给 netease_do 就行，参数它自己抽。`;
+}
+
+function logRoute(rec) {
+  try {
+    const line = JSON.stringify({ at: Date.now(), ...rec });
+    appendFileSync(LOG_FILE, `${line}\n`);
+  } catch { /* 日志失败不影响功能 */ }
+}
+
+/* ---------------- 对外：两个工具 ---------------- */
+export const DO_DECL = {
+  name: 'netease_do',
+  description: '听歌助手。听歌的话都走这里，text 传原话',
+  parameters: {
+    type: 'object',
+    properties: {
+      text: { type: 'string', description: '用户原话' },
+      now: { type: 'string', description: '可选：在放什么/第几秒' },
+    },
+    required: ['text'],
+  },
+  tags: ['act'],
+};
+
+export const HELP_DECL = {
+  name: 'netease_help',
+  description: '拿不准时问：能做什么、要什么参数。',
+  parameters: {
+    type: 'object',
+    properties: { query: { type: 'string', description: '想问的说法' } },
+    required: ['query'],
+  },
+  tags: ['read'],
+};
+
+export function parseCandidates(text) {
+  const out = [];
+  for (const line of String(text || '').split('\n')) {
+    const m = line.match(/^\s*(?:\d{1,2}|[①②③④⑤⑥⑦⑧⑨⑩])[.、)]?\s*([^/\n]{1,50}?)\s*\/\s*([^（，,、\n]{1,40})/);
+    if (m && m[1]) {
+      const name = m[1].trim().replace(/^《|》$/g, '');
+      const artist = m[2].trim().replace(/^《|》$/g, '').replace(/\s*（.*$/, '');
+      if (name && !out.some((x) => x.name === name && x.artist === artist)) out.push({ name, artist });
+    }
+  }
+  return out.slice(0, 6);
+}
+
+export function makeIntentTools(world, allTools) {
+  const byName = new Map(allTools.map((x) => [x.name, x]));
+  const cfg = () => (world && world.ctx && world.ctx.cfg) || {};
+
+  const call = async (name, args) => {
+    const tool = byName.get(name);
+    if (!tool || typeof tool.handler !== 'function') return `内部没有 ${name} 这个工具。`;
+    try { return await tool.handler(args || {}); } catch (e) { return `执行 ${name} 出错：${(e && e.message) || e}`; }
+  };
+
+  const doTool = {
+    ...DO_DECL,
+    handler: async (args) => {
+      const text = String((args && args.text) || '').trim();
+      const r = await routeText(text, cfg(), allTools);
+      if (!r.hit) {
+        logRoute({ text, hit: false, reason: r.reason, cap: r.cap || '', top: (r.top || []).slice(0, 3).map((x) => `${x.id}:${x.score.toFixed(2)}`) });
+        if (r.noOllama) return '本地向量服务没起来（Ollama 11434），这句话没法判断；先正常聊天，或者把 Ollama 起来再试。';
+        return `（没动）${r.reason}。要不要说得再具体点？比如「放周杰伦的七里香」「看热歌榜」「声音调到 40」。`;
+      }
+      /* 2026-12-10（用户口径）：刚列过的歌，报名字放的时候按榜单里那个 id + 源直放，
+         不要再拿歌名去三家搜（原来「放两个我」就是这么绕一圈、还要补候选）。 */
+      if (r.tool === 'netease_play' && r.args && Array.isArray(r.args.songs)) {
+        const srcs = [];
+        const songs = r.args.songs.map((s) => {
+          if (!s || !s.name || s.id) return s;
+          const hit = findListing(s.name, s.artist);
+          if (!hit || !hit.id) return s;
+          if (hit.source) srcs.push(hit.source);
+          return { ...s, name: hit.name, artist: s.artist || hit.artist, id: hit.id };
+        });
+        const one = [...new Set(srcs)];
+        const extra = {};
+        if (one.length === 1 && !r.args.preferSource && !r.args.source) extra.preferSource = one[0];
+        r.args = { ...r.args, songs, ...extra };
+      }
+      let out = await call(r.tool, r.args);
+      let txt = String(out);
+      /* 只报了歌名、对面有好几个版本时：取候选第一条，把歌手补上再放一次。
+         2026-12-10 现场：英文名《Take Me Hand》只报歌名 → handler 回「先别放，有 5 个版本」，
+         然后就卡在那儿了，人以为「英文名放不了」。 */
+      if (r.cap === 'play.song' && /没指定谁唱的|好几个版本|个版本|候选（|请按这里的正式歌名/.test(txt)) {
+        const cands = parseCandidates(txt);
+        const want = (r.args && Array.isArray(r.args.songs) && r.args.songs[0]) || {};
+        const pick = cands[0];
+        if (pick && pick.name && (pick.name !== String(want.name || '') || pick.artist !== String(want.artist || ''))) {
+          const retry = await call('netease_play', { songs: [{ name: pick.name, artist: pick.artist }] });
+          txt = `${String(retry)}\n（只给了歌名，按候选第一条「${pick.name} / ${pick.artist}」试的。）`;
+        }
+      }
+      /* 列了歌就记一下，下一句「第一首」才接得上 */
+      if (LISTING_CAPS.includes(r.cap)) {
+        const items = parseItems(txt);
+        LAST_LIST = items.length ? { at: Date.now(), cap: r.cap, items } : { at: 0, cap: '', items: [] };
+      }
+      logRoute({ text, hit: true, cap: r.cap, score: r.score, margin: r.margin, tool: r.tool, args: r.args, how: r.how || 'vec' });
+      return txt;
+    },
+  };
+
+  const helpTool = {
+    ...HELP_DECL,
+    handler: async (args) => helpText((args && args.query) || '', cfg()),
+  };
+
+  return [doTool, helpTool];
+}

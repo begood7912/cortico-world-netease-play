@@ -17,7 +17,11 @@
 
 export const TEXT = {
   'set.aiRandomChain.title': {"zh": "随机播放交给 AI（并按推荐开局）", "en": "Let AI handle random play"},
-  'set.aiRandomChain.desc': {"zh": "打开：外面发来「随机播放」的请求时，不再随便抽一首，而是按「今天听点什么」的第一首放，同时把接力点歌打开，之后一首接一首。关掉：随机播放照普通点歌走，不碰推荐、也不动接力开关。回话固定是「正在为你播放X的《X》，并自动开启接力点歌。」", "en": "When a random-play request arrives, start from the top daily pick and turn chaining on."},
+  'set.chartRise.title': {"zh": "榜单变动时主动说一句", "en": "Speak up when charts move"},
+  'set.chartRise.desc': {"zh": "整点榜单一换版，她挑涨得猛的几首念一句，问你要不要听。关掉就完全不报。开机 10 分钟内不报。", "en": "On the hour, she reads out the strongest risers and asks. Off = never. Silent for 10 min after boot."},
+  'set.chartRisePerHour.title': {"zh": "每小时最多说几次", "en": "Times per hour"},
+  'set.chartRisePerHour.desc': {"zh": "1~3 次，默认 1。按整点算，重启也不算新的一轮。", "en": "1-3, default 1. Counted per hour."},
+  'set.aiRandomChain.desc': {"zh": "打开：随机播放按「今天听点什么」第一首开局，并打开接力。关掉：按普通点歌走，不碰推荐和接力。", "en": "Start from the top daily pick and turn chaining on."},
   'set.cardsOn.title': {"zh": "②③④ 一起开关（总闸）", "en": "All three at once"},
   'set.cardsOn.desc': {"zh": "关掉之后三张卡都只显示「打开单独开关就显示内容」，本机模型不再被调用，评论区也不再抓。下面各张卡的单项只在它开着时才有效；数据不会丢，打开就回来。", "en": "Off hides all three cards and stops every model call behind them."},
   'set.showLiked.title': {"zh": "② 顶上显示「多少条留言」", "en": "Show comment count on ②"},

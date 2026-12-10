@@ -19,6 +19,8 @@ import { kugouParseIds, kugouChartById } from './kugoucharts.js';
 import { qqParseIds, qqChartById } from './qqcharts.js';
 import { playerNeeds } from './playerpanel.js';
 import { carrySong } from './playspec.js';
+import { ensureSnap } from './chartsnap.js';
+import { chartCatalogLive } from './chartcat.js';
 import { runProc, payloadOf, parseLastJson, logParseFail, msgOf } from './proc.js';
 /* 3.0.15（用户口径）：每次取到的榜要留两份 —— 「现在取的」快照 + 「历史见过的」只增账。 */
 import { recordChart, warmVectors } from './vecstore.js';
@@ -462,6 +464,65 @@ async function ensureChartInner(cfg, { force = false, source = '', ids = [] } = 
     })
     .finally(() => { inflight = null; });
   return inflight;
+}
+
+/**
+ * 4.0.23（用户口径 2026-12-09）：卡①（今天听点什么）/ 卡⑤（按天气听点什么）的候选池
+ * 改从 chartsnap 的小时快照取 —— 榜、曲目、各家的取链字段（酷狗 hash/albumId/mixSongId、
+ * QQ songmid/mediaMid/songid）快照里都存全了，不用再单独跑一遍取榜接口。
+ *
+ * 只读盘上已有快照（ensureSnap 超过 1 小时才会现取），取不到就返回 null，
+ * 调用方自己退回老的 ensureChart 现取路径。
+ */
+export async function chartSongsFromSnap(cfg, cap = POOL_CAP) {
+  const source = chartSourceOf(cfg);
+  const ids = chartIdsOf(cfg);
+  if (!ids || !ids.length) return null;
+  let cat = null;
+  try { cat = await chartCatalogLive({}); } catch { cat = null; }
+  const srcInfo = ((cat && cat.sources) || []).find((s) => s.key === source) || {};
+  const infoOf = (bid) => {
+    for (const g of (srcInfo.groups || [])) {
+      const hit = (g.items || []).find((it) => String(it.id) === String(bid));
+      if (hit) return hit;
+    }
+    return null;
+  };
+  const charts = [];
+  let at = 0;
+  for (const bid of ids) {
+    const info = infoOf(bid) || {};
+    try {
+      const snap = await ensureSnap(source, { id: bid, name: info.name || '', cover: info.cover || '', freq: info.freq || '', count: Number(info.count) || 0 }, { force: false });
+      const items = (snap && snap.items) || [];
+      if (!items.length) continue;
+      at = Math.max(at, Number(snap.at) || 0);
+      const songs = items.map((x) => {
+        const xs = (x.x && typeof x.x === 'object') ? x.x : {};
+        const s = {
+          name: x.n, artist: x.a, album: x.al, durMs: x.d,
+          rank: Number(x.r) || 0, rankOf: Number(snap.of) || 0, source,
+        };
+        if (source === 'kugou') {
+          s.id = String(x.i || '');
+          s.mixSongId = String(xs.mid || x.i || '');
+          s.hash = String(xs.h || '');
+          s.albumId = String(xs.aid || '');
+        } else if (source === 'qq') {
+          s.id = String(x.i || '');
+          s.songmid = String(xs.sm || x.i || '');
+          s.mediaMid = String(xs.mm || '');
+          s.songid = String(xs.sid || '');
+        } else {
+          s.id = String(x.i || '');
+        }
+        return s;
+      });
+      charts.push({ id: bid, name: info.name || '', songs });
+    } catch { /* 单榜失败不影响别的 */ }
+  }
+  if (!charts.length) return null;
+  return { ok: true, source, charts, at, ids };
 }
 
 /** 4.0.23：取某一个（或几个）榜，不管设置里勾了什么 —— 给音乐搜索页浏览榜用。 */

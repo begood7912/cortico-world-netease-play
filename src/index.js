@@ -1,7 +1,7 @@
 /**
  * 包入口：宿主取 default 导出的 WorldDefinition（cortico world api 6）。
  */
-import { LEDGER_DECL, PLAY_DECL, PLAYER_CTL_DECL, QUIET_DECL, RECO_DECL, SEARCH_DECL, SOURCE_DECL, TASTE_DECL } from './tools.js';
+import { DO_DECL, HELP_DECL } from './intent.js';
 import { OPTIONS_KIND, options } from './playlists.js';
 import { modelNames, cloudModelNames, cloudCacheState, refreshCloudLazy, cloudHintState, EMBED_KIND, CHAT_KIND, MODEL_SOURCE_KIND, CLOUD_MODEL_KIND, VRAM_MODE_KIND } from './ollama.js';
 import { NeteasePlayWorld } from './world.js';
@@ -93,42 +93,10 @@ export default {
   create: (ctx) => new NeteasePlayWorld(ctx),
   describe: {
     tools: [
-      toDescribe(PLAY_DECL, {
-        zh: '点歌：搜歌、排到歌单最前、从这批第一首连续播放、记点歌次数。',
-        en: 'Play songs: search, move to the top of the playlist, play from the first, log counts.',
-      }),
-      toDescribe(LEDGER_DECL, {
-        zh: '查点歌次数账本，看某首点过几次、哪首快够两次。',
-        en: 'Read the play-count ledger.',
-      }),
-      // 0.17.41：describe 少了这两个工具 → 扩展市场的工具表只有 2 个，
-      // 宿主的 `check:extension` 也会因为「tools() 返回的工具没在 describe.tools 里」报红。
-      toDescribe(QUIET_DECL, {
-        zh: '看她安静时想听哪首、接力刚接到哪首（她亲口说的，不是猜的）。',
-        en: 'What she said she wants to hear while it is quiet.',
-      }),
-      toDescribe(RECO_DECL, {
-        zh: '看当前来源（天气 / 听歌历史）推荐了什么；refresh 重算一批并立刻返回。',
-        en: 'Read or refresh the current recommendation shelf.',
-      }),
-      toDescribe(PLAYER_CTL_DECL, {
-        zh: '控制当前播放器：停止按暂停处理，不退出客户端/MPV；也支持暂停、继续、上下首和音量。',
-        en: 'Control the current player: stop means pause (does not quit clients/MPV); also pause/play/next/prev/volume.',
-      }),
-      toDescribe(SOURCE_DECL, {
-        zh: '换播放器（网易云/酷狗 × 客户端/MPV）；不给 target 只报现状与可选项。切源后要接着听需再点一遍歌。',
-        en: 'Switch player (NetEase/Kugou x client/MPV); without target it only reports the current one and the options.',
-      }),
-      /* 0.2.91：AI 侧「搜一下」—— 只搜不点，结果在他面板上弹选择框。 */
-      toDescribe(SEARCH_DECL, {
-        zh: '搜歌：三源各取前三条并在他面板上弹选择框，他点哪条就放哪条；不点歌、不记次数。',
-        en: 'Search: top three from each source, shown as a picker; he clicks one to play it.',
-      }),
-      /* 4.0.18：听歌事实包 —— 听过什么、多久、常听谁、某首听过没；只给计数，结论由模型自己下。 */
-      toDescribe(TASTE_DECL, {
-        zh: '查听歌历史：听过多少首/多久/多少次、最近 5 首、三套 Top10、常听歌手；给 keyword 可查某一首听过几次、上次何时。',
-        en: 'Listening facts: totals, recent five, three top-tens, top artists; keyword looks up one song.',
-      }),
+      /* 4.0.50（用户口径 2026-12-10）：对外只留一个语义入口 + 一个备查。
+         原来是 10 个工具、声明 11,796 字；现在 553 字。具体干什么由 src/intent.js 判。 */
+      toDescribe(DO_DECL, { zh: '听歌' }),
+      toDescribe(HELP_DECL, { zh: '查' }),
     ],
     // 0.17.58：补齐 events —— 宿主的 describe-export 会展开 `def.describe.events`，
     // 缺这个字段在导出时直接 TypeError；运行时还会被 undeclared-names 警告「type 不在 describe.events 里」。

@@ -6,6 +6,28 @@
  * 不缓存会把 CPU 白烧掉。
  */
 import { runProc, parseLastJson, logParseFail, msgOf, profileOf } from './proc.js';
+import { titles } from './audioout.js';
+
+/** 窗口标题「歌名 - 歌手」→ { title, artist }。歌名里本身可能带 " - "，所以从右边切。 */
+function splitTitle(raw) {
+  const s = String(raw || '').trim();
+  if (!s) return null;
+  const i = s.lastIndexOf(' - ');
+  if (i <= 0) return null;
+  const title = s.slice(0, i).trim();
+  const artist = s.slice(i + 3).trim();
+  if (!title) return null;
+  return { title, artist };
+}
+
+/** 播放器进程 → 我们在别处用的 source 口径。认不出就返回空串（调用方按原逻辑处理）。 */
+function sourceOfProc(proc) {
+  const p = String(proc || '').toLowerCase();
+  if (p.includes('cloudmusic')) return 'netease';
+  if (p.includes('kugou')) return 'kugou';
+  if (p.includes('qqmusic')) return 'qq';
+  return '';
+}
 
 /** 缓存有效期。面板 5 秒刷一次，这里 8 秒——同一个数据不会重复起进程。 */
 const TTL_MS = 8000;
@@ -52,6 +74,23 @@ async function run() {
     } else {
       data.at = Date.now();
     }
+  }
+  /* 2026-12-10：PowerShell 那条只给了状态、曲目空着（切歌间隙最常见），
+     补一手 exe 的 title 模式（25ms，不额外起进程之外的东西）——
+     只填空字段，其余一律保留脚本的判断，不改变「在不在放」的口径。 */
+  if (data && data.ok === true && !String(data.title || '').trim()) {
+    try {
+      const list = (await titles() || []).map((t) => ({ ...t, ...(splitTitle(t.title) || {}) }));
+      const one = list.find((t) => t.title && data.app && t.proc === data.app) || list.find((t) => t.title);
+      if (one) {
+        data.title = one.title;
+        data.artist = one.artist || '';
+        if (!data.app) data.app = one.proc;
+        if (!data.source || data.source === 'none') data.source = sourceOfProc(one.proc) || data.source;
+        data.via = 'exe-title';
+        data.at = Date.now();
+      }
+    } catch { /* 补不上就按脚本给的原样走 */ }
   }
   cached = { at: Date.now(), data };
   return data;

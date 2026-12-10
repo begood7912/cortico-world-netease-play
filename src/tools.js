@@ -25,6 +25,8 @@ import { clearQuiet } from './quiet.js';
 import { cdpAlive, ensureClient } from './client.js';
 // 0.1.38（用户口径）：AI 点的歌也必须走**当前选的播放器**，不能一律塞网易云。
 import { playOnBackend } from './playerplay.js';
+import { sourceOfBackend } from './playspec.js';
+import { setListing } from './lastsongs.js';
 import { playerNeeds, playerMeta, playerSet, playerSnapshot } from './playerpanel.js';
 import { ctlDo } from './playerctl.js';
 import { queueSnapshot } from './mpvio.js';
@@ -36,6 +38,17 @@ import { clearKugouQueue, setKugouQueue, kugouQueueLen } from './kgqueue.js';
 import { pickTargetPlaylist } from './recoPick.js';
 // 4.0.20（用户口径）：歌词窗的开关全部交给 AI —— 显示/关闭、字号、AI 字号、单双行、横竖排、不透明度
 import { lyricSet, lyricSnapshot } from './lyricwin.js';
+/* 4.0.38（用户口径 2026-12-09）：榜单交给 AI —— 读榜 / 直接放榜上的歌。 */
+import { chartCatalogCached } from './chartcat.js';
+import { ensureSnap, compareSnap, readSnap } from './chartsnap.js';
+/* 4.0.24（用户口径 2026-12-10）：跨平台变化 —— 同步轮算好的 digest，工具只读 */
+import { digestView } from './crossup.js';
+/* 4.0.38：「建议听什么」在没有涨幅时退到「榜前未听过」，要读听歌记录 */
+import { readListens } from './listening.js';
+import { chartSourceOf, chartIdsOf } from './chart.js';
+/* 4.0.38：「现在建议听什么」走这条 —— 小时涨幅优先，没基线退回日涨幅 */
+import { pickHourRiser } from './chartrise.js';
+import { risePicks } from './risepick.js';
 
 /**
  * 0.17.60（用户口径，A 方案）：她刚提议完的 30 秒内，用工具放的那首如果就是她提议的那首，
@@ -226,6 +239,99 @@ export const DEFAULT_PLAY_PROMPT = PLAY_DECL.description;
  * 触发窄：对方只是要看、要挑、要问版本时用；他明确说"放某首"仍旧走 netease_play。
  * 结果三家各取前 3 条，同时在他面板上弹出选择框 —— 他点哪条就按那一栏的音源放。
  */
+/**
+ * 4.0.38（用户口径 2026-12-09）：把榜单交给 AI ——
+ * 他说「热歌榜上都有什么」「酷狗飙升榜前十念一下」「放热歌榜第八首」「帮我放热歌榜里那首 XX」，
+ * 走这一个工具：`board` 只给榜名关键词，`play` 直接放（配 index 或 keyword）。
+ */
+/**
+ * 4.0.24（用户口径 2026-12-10）：跨平台变化 —— 三源一起看的那一层。
+ *
+ * 用户原话：「三平台都上升了、上升幅度最大的，就可以直接推荐这首」。
+ * 数据是每小时同步后算好的 digest（data\crossup.json），这里只取不发请求。
+ * kind 四个视角分别对应四类问法，别混着回答：
+ *   crossUp  两平台以上同升（单平台刷榜刷不出来的那种）
+ *   risers   今日涨幅最大（按榜长归一，长榜升 200 位未必真火）
+ *   newSongs 昨天不在榜、今天进前排（「有什么新歌好听」走它）
+ *   steady   多榜在榜且稳（「还有什么歌能听」兜底）
+ */
+export const CROSS_DECL = {
+  name: 'netease_cross',
+  description:
+    '跨平台变化：把网易云 / 酷狗 / QQ 三家 149 个榜的今日变动合起来看。**这三类问法用它，别用 netease_chart：**'
+    + '「三个平台都上升的歌 / 哪些歌在多平台一起涨 / 全网都在涨的是哪首」→ `kind: "crossUp"`；'
+    + '「今天涨得最猛的 / 上升幅度最大」→ `kind: "risers"`；'
+    + '「有什么新歌好听 / 最近有什么新歌上榜」→ `kind: "newSongs"`；'
+    + '「还有什么歌可以听 / 有什么歌好听」→ `kind: "steady"`（多榜在榜、名次稳的那批），'
+    + '或者 `kind: "all"` 一次拿四类。'
+    + '数据每小时随榜同步重算一次，回执带「统计时间」和他问的类别；回执里每首自带音源，'
+    + '他要放就按那首的音源走 netease_play（不要用别的源放）。'
+    + '**问「这一小时谁动得最猛 / 全榜什么变化最大」用 `kind: "movers"` + `win: "h"`**：'
+    + '这是不分平台、升跌都算的全榜变化榜，按名次变化绝对值排序。'
+    + '**判读口径要照实说**：`crossUp` 里两个平台算「两平台同升」，三个平台才是「全网同升」；'
+    + '升幅是榜内名次差，不是播放量。',
+  parameters: {
+    type: 'object',
+    properties: {
+      kind: {
+        type: 'string',
+        enum: ['crossUp', 'risers', 'movers', 'newSongs', 'steady', 'all'],
+        description: 'crossUp=两平台以上同升；risers=涨幅最大；movers=全榜变化（升跌都算，按变化绝对值排，小时窗主视图）；newSongs=这个时间窗里新进榜且进前排；steady=多榜稳定可听；all=全都要。',
+      },
+      win: {
+        type: 'string',
+        enum: ['h', 'day', 'week'],
+        description: '看哪个时间窗：h=近一小时，day=比昨天（默认），week=比上周同一天。他说「这小时」「今天」「这一周」时对应填。',
+      },
+      limit: { type: 'integer', description: '每类列多少条，默认 12（最多 30）。' },
+      lang: {
+        type: 'string',
+        enum: ['zh', 'all'],
+        description: '默认 zh：只比中文歌（欧美/日韩榜的条目不进结果）。'
+          + '只有对方明确说了「英文歌 / 欧美 / 外语 / 日语 / 韩语」才传 all。',
+      },
+    },
+    required: [],
+  },
+  tags: ['read'],
+};
+
+
+export const CHART_DECL = {
+  name: 'netease_chart',
+  description:
+    '读榜单上的歌，也能直接放榜里的某一首。**他说的话和要看的东西这样对：**'
+    + '「现在有什么好听的歌 / 有什么歌好听 / 有什么歌可以听」→ 不给 board，直接调它，'
+    + '回执是「播放器卡里选中的三个榜」各前 3 名（热歌榜那一类），挑三条推荐就行；'
+    + '「有什么新歌好听 / 新歌榜 / 最近出新歌了没」→ `board: "新歌"`；'
+    + '「你现在建议我听什么 / 有什么值得一听的 / 今天听什么」→ `view: "rise"`（这一小时往上冲得最狠的那批，'
+    + '没整点基线时自动退回日涨幅），挑三条讲理由；'
+    + '「酷狗飙升榜前十念一下」「放热歌榜第 8 首」→ `board` 只给关键词（「飙升」「热歌」「酷狗热歌」「QQ 新歌」）。'
+    + '榜单目录有三家（网易云 / 酷狗 / QQ）共 149 个榜；`limit` 默认 10，多榜时每榜最多 3 条。'
+    + '**别用 netease_search 去搜榜上有什么**，它只搜不读榜。'
+    + '没点名榜时，这边会自己弹一个「放还是不放」的确认框给用户（三项：放第一首 / 全都放 / 等一会再说），'
+    + '这三项都由这边自己执行 —— 你**不要再说「要不要我放」**，也不用调工具接手；'
+    + '只说句「弹了个框，想听哪首点一下」就够了。'
+    + '**要放时**给 `play: true`，再配 `index`（榜上第几名，1 起）或 `keyword`（歌名片段）；'
+    + '他听完一口气报的几首说「全都放」时，用 `play: true` + `all: true` —— 这批一起排上；'
+    + '回执已经说清放没放成，你照它讲一句就行，**不要再说「我去搜一下」**。',
+  parameters: {
+    type: 'object',
+    properties: {
+      view: { type: 'string', enum: ['top', 'new', 'rise'], description: 'top=读榜（默认）；new=新歌榜；rise=这一小时涨幅最狠的那批（「建议我听什么」走它）。' },
+      board: { type: 'string', description: '榜名关键词，如「热歌」「飙升」「新歌」「酷狗 TOP500」；不给就读选中的三个榜，或按 view 走。' },
+      source: { type: 'string', description: 'netease / kugou / qq；只在同名榜分不清时填。' },
+      limit: { type: 'integer', description: '列多少条，默认 10（最多 30）。' },
+      play: { type: 'boolean', description: 'true = 直接放，要同时给 index 或 keyword；配 all:true 时是把这一批一起排上。' },
+      all: { type: 'boolean', description: '他刚听完一口气报的几首，说「全都放 / 这几首都放」时：配 play:true 用它，把这一批一起排上（先放第一首，后面进队列）。' },
+      index: { type: 'integer', description: '榜上的名次（1 起），配合 play 用。' },
+      keyword: { type: 'string', description: '歌名片段，配合 play 用；他只说歌名时填这个。' },
+    },
+    required: [],
+  },
+  tags: ['read', 'act'],
+};
+
 export const SEARCH_DECL = {
   name: 'netease_search',
   description:
@@ -694,7 +800,16 @@ export function makeTools(world) {
         /* 0.2.66（用户实测）：AI 为了「这首用网易云放」去调了 netease_source，
            结果把**默认音源**也改了（现场：playerBackend 从 mpv-kugou 变成 mpv-netease）。
            现在支持一次性指定：source:'netease'/'kugou' 只影响这一次播放，配置一个字不动。 */
-        const backendOverride = perCallBackend((args && args.source));
+        /* 2026-12-10（用户口径）：榜单里点的歌，源在列榜那一刻就已经定了 ——
+           preferSource 就是那个源。当前后端正好是同一家的客户端就继续用客户端，
+           否则走这一家的 MPV。这样点「第二首」不用再去三家搜，也不会串源。 */
+        let backendOverride = perCallBackend((args && args.source));
+        const preferSrc = String((args && args.preferSource) || '').trim().toLowerCase();
+        if (!backendOverride && preferSrc) {
+          const curId = String(c.playerBackend || 'netease-client');
+          const curSrc = /-client$/.test(curId) ? sourceOfBackend(curId) : '';
+          backendOverride = curSrc === preferSrc ? curId : `mpv-${preferSrc}`;
+        }
         /* 0.2.84（用户口径）：只有「点听歌排名那三列时长」这一次要严格 —— 降档后只剩试听片段就不放。
            点歌名、AI 点歌那些地方一律走老路：该试听就试听。 */
         const fullOnly = Boolean(args && args.fullOnly === true);
@@ -702,7 +817,7 @@ export function makeTools(world) {
            playerplay 只在 by === 'user' 或 undefined 时才写点歌账本，这里给个自己的 by 就跳过了；
            听歌流水由采样器照常记，排名里还是看得到。 */
         const noCount = Boolean(args && args.noCount === true);
-        const backend = backendOverride || playerNeeds(c).id;
+        let backend = backendOverride || playerNeeds(c).id;
         /* 0.17.65：先认「这一次是不是接受她刚才的安静提议」。
            判据两样：这条提议还没作答、而且这次要放的就是她提议的那一首（单曲、歌名归一化比）。
            时间锚点两选一（见 recentIdleOffer）：他点了「放《X》」就按**点击时刻**算 30 秒（0.17.65 主路径，
@@ -725,7 +840,20 @@ export function makeTools(world) {
                1 条：不弹窗，直接放这一版（下面继续走正常播放）；
                2 条：两选一（一、二），没有「全部都放」；
                3 条及以上：三选一。 */
-            if (v && v.ok && v.items.length === 1) {
+            /* 2026-12-10（用户口径）：跨源搜索一次就全发了，回来先看「共识」——
+               两家及以上的第一名是同一个「歌名+歌手」→ 直接认定这一版放，不再问他选哪个。
+               各家报的歌手不一样时才退回弹选项。 */
+            const top = v && v.ok && v.items && v.items[0];
+            if (top && (Number(top.top1) || 0) >= 2) {
+              songs = [{ ...songs[0], name: top.name || want, artist: top.artist || '' }];
+              const tsrc = String(top.src || '');
+              if (tsrc && !backendOverride) {
+                const curId2 = String(c.playerBackend || 'netease-client');
+                const curSrc2 = /-client$/.test(curId2) ? sourceOfBackend(curId2) : '';
+                backendOverride = curSrc2 === tsrc ? curId2 : `mpv-${tsrc}`;
+                backend = backendOverride;
+              }
+            } else if (v && v.ok && v.items.length === 1) {
               const only = v.items[0];
               songs = [{ ...songs[0], name: only.name || want, artist: only.artist || '' }];
             } else if (v && v.ok && v.items.length) {
@@ -986,6 +1114,388 @@ export function makeTools(world) {
           return `${fmtPlay(r)}\n（这是他接受了她刚才的提议：接力点歌已开启，歌单按「此刻页」的规则。）`;
         }
         return fmtPlay(r);
+      },
+    },
+    {
+      ...CROSS_DECL,
+      /* 4.0.24（用户口径 2026-12-10）：跨平台变化只读 digest，不发请求。
+         回执写成「一行一首」，AI 直接念；每首带音源，要放按那个源走 netease_play。 */
+      handler: async (args) => {
+        const kind = String(args.kind || 'all').trim();
+        const win = String(args.win || 'day').trim();
+        const WINNAME = { h: '近一小时', day: '对比昨天', week: '对比上周同一天' };
+        const limit = Math.min(30, Math.max(1, Math.trunc(Number(args.limit) || 12)));
+        const NAME = { netease: '网易云', kugou: '酷狗', qq: 'QQ' };
+        let d = null;
+        /* digestView 按 kind 只回 `list` 一个字段；这里四个分支都要读，
+           所以固定取 'all' 那份（crossUp / risers / newSongs / movers / steady 全在）。 */
+        try { d = digestView('all', 60, win); } catch { d = null; }
+        if (!d) return '跨平台变化还没算出来（三家榜还没同步过一轮）。';
+        const at = d.at ? new Date(Number(d.at)).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) : '';
+        /* 2026-12-10（用户口径）：默认只看中文歌 —— 欧美/日韩榜的条目先剔掉，
+           对方明确说了「英文歌 / 欧美榜」才由 intent 传 lang:'all' 放回来。 */
+        const hasHan = (s) => /[\u4e00-\u9fa5]/.test(String(s || ''));
+        const foreign = (x) => /欧美|英文|英语|日语|日文|韩语|韩文|泰语|越南|俄语/.test(String(x.board || ''))
+          || (!hasHan(x.name) && !hasHan(x.artist));
+        const KEYS = ['crossUp', 'risers', 'newSongs', 'movers', 'steady'];
+        const filterDigest = (v) => {
+          const o = { ...v };
+          for (const k of KEYS) if (Array.isArray(v[k])) o[k] = v[k].filter((x) => !foreign(x));
+          return o;
+        };
+        const onlyZh = String(args.lang || 'zh').trim().toLowerCase() !== 'all';
+        let winEff = win;
+        let kindEff = kind;
+        let lim = limit;
+        let note = '';
+        const rawMovers = (d.movers || []).length;
+        if (onlyZh) d = filterDigest(d);
+        /* 2026-12-10（用户口径）：这个小时的变化如果全是英文歌 —— 默认排除后就没得说了。
+           先在回执里交代一句，再退到「对比昨天」，从涨幅最大的里面挑 3 首。 */
+        if (onlyZh && win === 'h' && rawMovers > 0 && (d.movers || []).length === 0) {
+          d = filterDigest(digestView('all', 60, 'day'));
+          winEff = 'day';
+          kindEff = 'risers';
+          lim = 3;
+          note = '这个小时的变化全是英文歌（默认已排除）。改看昨天的涨幅，挑涨幅最大的 3 首：';
+        }
+        const line = (i, s) => `${i + 1}. ${s}`;
+
+        const plats = (pl) => Object.entries(pl || {})
+          .map(([k, p]) => `${NAME[k] || k}↑${p.d}（第${p.rank}）`)
+          .join(' · ');
+
+        const out = [];
+        if (note) out.push(note);
+        /* 2026-12-10（用户口径）：这些条目本来就带着榜单的 id 和源 ——
+           报出去的同时记下来，下一句「放两个我」直接按 id 取，不用再去三家搜。 */
+        try {
+          const reg = [];
+          for (const [k, rankBase] of [['risers', 1], ['newSongs', 1], ['movers', 1], ['crossUp', 1]]) {
+            (d[k] || []).forEach((x, i) => {
+              if (x && x.name) reg.push({ name: x.name, artist: x.artist, id: x.id, source: x.source, board: x.board, rank: i + rankBase });
+            });
+          }
+          if (reg.length) setListing(reg);
+        } catch { /* 记不住不影响这次诵读 */ }
+        if (kindEff === 'movers' || (kindEff === 'all' && winEff === 'h')) {
+          const list = d.movers || [];
+          out.push(`【全榜变化 · ${WINNAME[winEff] || WINNAME.day}（升跌都算，按变化绝对值排）】${list.length} 首（${at} 统计）`);
+          list.slice(0, lim).forEach((x, i) => {
+            const dir = x.delta > 0 ? '↑' : '↓';
+            out.push(line(i, `${x.artist}《${x.name}》 ${NAME[x.source] || x.source} · ${x.board} 第${x.from}→第${x.to}（${dir}${Math.abs(x.delta)}，榜长 ${x.of}）`));
+          });
+        }
+        if (kindEff === 'crossUp' || kindEff === 'all') {
+          const list = d.crossUp || [];
+          out.push(`【两平台以上同升 · ${WINNAME[winEff] || WINNAME.day}】${list.length} 首（${at} 统计）`);
+          list.slice(0, lim).forEach((x, i) => {
+            out.push(line(i, `${x.artist}《${x.name}》 ${x.up}个平台：${plats(x.plats)}`));
+          });
+        }
+        if (kindEff === 'risers' || kindEff === 'all') {
+          const list = d.risers || [];
+          out.push(`【涨幅最大 · ${WINNAME[winEff] || WINNAME.day}（按榜长归一）】`);
+          list.slice(0, lim).forEach((x, i) => {
+            out.push(line(i, `${x.artist}《${x.name}》 ${NAME[x.source] || x.source} · ${x.board} 第${x.from}→第${x.to}（↑${x.delta}，榜长 ${x.of}）`));
+          });
+        }
+        if (kindEff === 'newSongs' || kindEff === 'all') {
+          const list = d.newSongs || [];
+          out.push(`【这个窗里新进榜且进前排 · ${WINNAME[winEff] || WINNAME.day}】`);
+          list.slice(0, lim).forEach((x, i) => {
+            out.push(line(i, `${x.artist}《${x.name}》 ${NAME[x.source] || x.source} · ${x.board} 第${x.rank}${(x.boards && x.boards.length > 1) ? `（同时 ${x.boards.length} 个榜）` : ''}`));
+          });
+        }
+        if (kindEff === 'steady' || kindEff === 'all') {
+          const list = d.steady || [];
+          out.push(`【还可以听：多榜在榜、今日没掉】`);
+          list.slice(0, lim).forEach((x, i) => {
+            out.push(line(i, `${x.artist}《${x.name}》 ${x.boards} 个榜在榜，最好第 ${x.best}（${x.bestBoard}）`));
+          });
+        }
+        return out.join('\n');
+      },
+    },
+    {
+      ...CHART_DECL,
+      /* 4.0.38（用户口径 2026-12-09）：读榜 + 直接放榜里的歌。
+         榜目录与小时快照都在盘上，不联网也读得到；快照过期才补一次。 */
+            handler: async (args) => {
+        const c = cfg();
+        const key = String(args.board || '').trim();
+        const wantSrc = String(args.source || '').trim().toLowerCase();
+        const view = String(args.view || '').trim().toLowerCase();
+        const limit = Math.min(30, Math.max(1, Math.trunc(Number(args.limit) || 10)));
+        const SRC = { netease: '网易云', kugou: '酷狗', qq: 'QQ' };
+        const home = wantSrc || (() => { try { return chartSourceOf(c); } catch { return 'netease'; } })();
+        /* 2026-12-10（用户口径）：语种榜「跨源取」——三家谁有这个榜就用谁的；
+           播放按**这首歌所属的那个源**走（MPV 三档都能放）。
+           但如果播放器是客户端（*-client），客户端只认自己家的歌：
+           就只用当前客户端那一路的榜，没有就直说「没有」。 */
+        const backendId = String(c.playerBackend || 'netease-client');
+        const clientSrc = /-client$/.test(backendId) ? sourceOfBackend(backendId) : '';
+        const langKey = String(args.lang || '').trim();
+        const hhmm = (t) => new Date(Number(t) || Date.now()).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
+        /* 语音「全都放」（2026-12-09 用户口径）：不用他去点界面，说一句就这几首一起排上。
+           第一首真放，后面进队列，接力接着走。 */
+        const playBatch = async (list) => {
+          const clean = (list || []).filter((x) => x && x.name).slice(0, 8);
+          if (!clean.length) return '这会儿没有可排的歌。';
+          if (!world || typeof world.playAskAll !== 'function') return '这边没法批量排歌。';
+          let r = null;
+          try { r = await world.playAskAll(clean); } catch { r = { ok: false }; }
+          return r && r.ok
+            ? `都排上了：${clean.map((x) => `《${x.name}》`).join('、')}，先放《${clean[0].name}》，后面一首接一首往下走。`
+            : `第一首《${clean[0].name}》都没放出来，这批先算了。`;
+        };
+
+        /* ① 上升视角：只看「飙升」榜（日更的热歌榜一小时基本不动），再不行就给「榜前未听过」 */
+        if (view === 'rise') {
+          const min = Number(c.chartRiseMin) > 0 ? Number(c.chartRiseMin) : 5;
+          const RISE_BOARDS = [
+            { source: 'netease', id: '19723756' },
+            { source: 'kugou', id: '6666' },
+            { source: 'qq', id: '62' },
+          ];
+          let up = null;
+          try { up = pickHourRiser(c, { min, boards: RISE_BOARDS }); } catch { up = null; }
+          if (up && up.ok && up.risers && up.risers.length) {
+            if (args.all === true) return playBatch(up.risers.slice(0, 6));
+            const lines = up.risers.slice(0, limit).map((x, i) => `${i + 1}. 《${x.name}》${x.artist ? ` — ${x.artist}` : ''}`
+              + `　第 ${x.from} → ${x.to} 名（升 ${x.up} 位 · ${x.boardName}）`);
+            return `这一小时冲得最狠的（${lines.length} 条，门槛升 ${min} 位，${hhmm(up.at)} 这一版）：\n${lines.join('\n')}`
+              + '\n（回话挑 3 条讲理由，别念全部；他要放就带 play:true，board 用上面那个榜名，index 用榜上的名次，不是列表序号。）';
+          }
+          let day = null;
+          try { day = risePicks(c, { minRise: Math.min(min, 5) }); } catch { day = null; }
+          if (day && day.ok && day.songs && day.songs.length) {
+            if (args.all === true) return playBatch(day.songs.slice(0, 6));
+            const lines = day.songs.slice(0, limit).map((x, i) => `${i + 1}. 《${x.name}》${x.artist ? ` — ${x.artist}` : ''}`
+              + `　升 ${Number(x.rise) || 0} 位（${x.boardName || ''}）`);
+            return `今天涨幅靠前的（还没有整点基线，先按日涨幅）：\n${lines.join('\n')}`
+              + '\n（回话挑 3 条讲理由；他要放就带 play:true + board + keyword。）';
+          }
+          /* 真没有大跳位时别哑着：给「飙升榜最前面、他还没听过」的几首 */
+          let heardSet = new Set();
+          const nk = (x) => String(x || '').trim().toLowerCase().replace(/[\s\u3000·・,，.。'"“”‘’《》()（）[\]【】\-—_]/g, '');
+          try {
+            const rr = await readListens();
+            const arr = (rr && (rr.items || rr.songs)) || [];
+            heardSet = new Set(arr.map((x) => nk(x.title || x.name)).filter(Boolean));
+          } catch { heardSet = new Set(); }
+          const picks = [];
+          for (const b of RISE_BOARDS) {
+            let snap = null;
+            try { snap = readSnap(b.source, b.id); } catch { snap = null; }
+            const rows = (snap && Array.isArray(snap.items)) ? snap.items : [];
+            for (const it of rows.slice(0, 60)) {
+              const key = nk(it.n);
+              if (!it.n || heardSet.has(key)) continue;
+              if (picks.some((p) => nk(p.name) === key)) continue;
+              picks.push({
+                name: String(it.n),
+                artist: String(it.a || ''),
+                rank: Number(it.r) || 0,
+                board: String(snap.name || b.id),
+                source: b.source,
+              });
+              if (picks.length >= 6) break;
+            }
+            if (picks.length >= 6) break;
+          }
+          if (picks.length) {
+            if (args.all === true) return playBatch(picks.slice(0, 6));
+            const lines = picks.slice(0, limit).map((x, i) => `${i + 1}. 《${x.name}》${x.artist ? ` — ${x.artist}` : ''}`
+              + `　第 ${x.rank} 名（${SRC[x.source] || x.source}·${x.board}）`);
+            return `这一小时榜上没有大跳位，那就听这个 —— 榜单最前面、你还没听过的：\n${lines.join('\n')}`
+              + '\n（回话挑 3 条讲理由；他要放就带 play:true + board + keyword。）';
+          }
+          return '这会儿没有明显往上冲的歌，榜单最前面那几首你也都听过了（等下个整点再问）。';
+        }
+
+        let cat = [];
+        try { cat = await chartCatalogCached(); } catch { cat = []; }
+        /* chartCatalogCached 是「每家一块 + 里面分组」的形状，这里摊平成「每榜一条」 */
+        const flat = [];
+        for (const src of (Array.isArray(cat) ? cat : [])) {
+          const sKey = String((src && src.key) || '');
+          for (const g of ((src && src.groups) || [])) {
+            const bs = (g && g.items) || (g && g.boards) || [];
+            for (const b of bs) {
+              if (b && b.id) {
+                flat.push({
+                  source: sKey,
+                  group: String((g && (g.name || g.label)) || ''),
+                  id: String(b.id),
+                  name: String(b.name || b.id),
+                  cover: String(b.cover || ''),
+                  freq: String(b.freq || ''),
+                });
+              }
+            }
+          }
+        }
+        if (!flat.length) return '榜单目录还没取到（面板打开一次「排行榜」页就会落盘），过一会儿再试。';
+
+        const match = (list, kw) => list.filter((b) => b && b.name && String(b.name).includes(kw));
+        const resolve = (kw, preferSrc) => {
+          let cands = kw ? match(flat, kw) : [];
+          if (preferSrc) cands = cands.filter((b) => b.source === preferSrc);
+          if (!cands.length) cands = kw ? match(flat, kw) : [];
+          if (!cands.length) return null;
+          cands.sort((a, b) => (b.source === home) - (a.source === home)
+            || (/热歌/.test(b.name) ? 1 : 0) - (/热歌/.test(a.name) ? 1 : 0));
+          return cands[0];
+        };
+
+        /* ② 找要读的榜：给了 board 就那一个；没给就读「播放器卡里选中的那三个榜」 */
+        let boards = [];
+        if (key) {
+          let one = resolve(key, wantSrc);
+          /* 客户端播放器：语种榜只认自己家那一路，别拿酷狗的粤语榜去喂 QQ 客户端 */
+          if (one && clientSrc && langKey) {
+            const own = resolve(key, clientSrc);
+            /* resolve 找不到会回落成「任意源」的那一个，所以这里必须再核一遍源 */
+            if (!own || own.source !== clientSrc) {
+              return `现在是${SRC[clientSrc] || clientSrc}客户端，客户端只放得了自己家的歌 —— `
+                + `${langKey}这类榜只有${SRC[one.source] || one.source}有，这边没有能放的${langKey}歌。`;
+            }
+            one = own;
+          }
+          if (!one) return `没找到叫「${key}」的榜。可以说成「网易云热歌榜」「酷狗飙升榜」「QQ 新歌榜」这种，或者只给「热歌」「飙升」「新歌」。`;
+          boards = [one];
+        } else {
+          /* 没点名榜 = 「现在有什么好听的歌」：三家各取一个「热歌」榜（酷狗没有就叫 TOP500），每家前 3 名 */
+          for (const src of ['netease', 'kugou', 'qq']) {
+            const pool = flat.filter((b) => b.source === src);
+            /* 酷狗没有「热歌榜」这种叫法，TOP500 才是它的总榜，优先它 */
+            const top = (src === 'kugou'
+              ? (pool.find((b) => /TOP\s*500/i.test(b.name)) || pool.find((b) => /热歌/.test(b.name)) || null)
+              : (pool.find((b) => /热歌/.test(b.name)) || null));
+            if (top) boards.push(top);
+          }
+          if (!boards.length) {
+            const one = resolve('热歌', '') || flat.find((b) => b.source === home) || flat[0];
+            if (one) boards = [one];
+          }
+        }
+        if (!boards.length) return '这边还不知道该读哪个榜，先说一个榜名。';
+
+        /* ③ 逐个榜取快照 + 名次差值 */
+        const rowsOf = async (board) => {
+          let snap = null;
+          try { snap = await ensureSnap(board.source, board, { force: false }); } catch { snap = null; }
+          if (!snap || !Array.isArray(snap.items) || !snap.items.length) return null;
+          let rows = [];
+          try { rows = (compareSnap(board.source, String(board.id)) || {}).rows || []; } catch { rows = []; }
+          if (!rows.length) rows = snap.items.map((x) => ({ rank: x.r, id: x.i, name: x.n, artist: x.a, delta: 0, state: '' }));
+          return { snap, rows };
+        };
+        const texts = [];
+        const first = { rows: [], board: null, snap: null };
+        /* 每个榜的第一名 —— 弹框第二项「全都放」排的就是这几首 */
+        const tops = [];
+        /* 2026-12-10（用户口径）：报出来的歌把 id + 源一起记下 ——
+           下一句「放第一首 / 放两个我」直接按这一条放，不再拿歌名去三家重搜。 */
+        const listed = [];
+        for (const board of boards) {
+          const got = await rowsOf(board);
+          if (!got) { texts.push(`${SRC[board.source] || board.source} · ${board.name}：这会儿没取到歌单`); continue; }
+          if (!first.rows.length) { first.rows = got.rows; first.board = board; first.snap = got.snap; }
+          const t1 = got.rows[0];
+          if (t1 && t1.name) tops.push({ name: String(t1.name), artist: String(t1.artist || ''), id: String(t1.id || ''), source: String(board.source || ''), board: String(board.name || '') });
+          for (const x of got.rows) {
+            if (x && x.name) listed.push({ name: String(x.name), artist: String(x.artist || ''), id: String(x.id || ''), source: String(board.source || ''), board: String(board.name || ''), rank: Number(x.rank) || 0 });
+          }
+          const per = boards.length > 1 ? Math.min(3, limit) : limit;
+          const lines = got.rows.slice(0, per).map((x) => {
+            const d = Number(x.delta) || 0;
+            const mark = x.state === 'new' ? '　NEW' : (d > 0 ? `　▲${d}` : (d < 0 ? `　▼${-d}` : ''));
+            return `${x.rank}. 《${x.name}》${x.artist ? ` — ${x.artist}` : ''}${mark}`;
+          });
+          texts.push(`${SRC[board.source] || board.source} · ${board.name}（快照 ${hhmm(got.snap.at)}）\n${lines.join('\n')}`);
+        }
+        try { if (listed.length) setListing(listed); } catch { /* 记不住不影响这次诵读 */ }
+
+        /* ④ 点名放某一首：在第一个榜（或他给的那个榜）里找 */
+        if (args.play === true) {
+          /* 语音「全都放」：他说一句「全都放」，不用点界面 —— 刚报的那批一起排上 */
+          if (args.all === true) {
+            const list = tops.length
+              ? tops
+              : (first.rows || []).slice(0, 3).map((x) => ({ name: x.name, artist: x.artist, id: String(x.id || ''), source: String((first.board && first.board.source) || '') }));
+            return playBatch(list);
+          }
+          const rows = first.rows;
+          const board = first.board || boards[0];
+          if (!rows.length) return `「${board.name}」这会儿没数据，放不了。`;
+          const i = Math.trunc(Number(args.index) || 0);
+          const kw = String(args.keyword || '').trim();
+          let it = null;
+          if (i) it = rows.find((x) => Number(x.rank) === i) || rows[i - 1] || null;
+          else if (kw) it = rows.find((x) => String(x.name || '').includes(kw)) || null;
+          if (!it) {
+            return `没在「${board.name}」里找到${i ? `第 ${i} 名` : `「${kw}」`}。前五首是：`
+              + rows.slice(0, 5).map((x) => `《${x.name}》`).join('、') + '。';
+          }
+          /* 放的时候必须走**当前播放器**，而且按「歌所属的那个源」直放 ——
+             原来这里固定调 playSongs（那是网易云客户端那条 python 链路），
+             播放器是 MPV 时等于把歌塞进客户端歌单，用户什么也听不到
+             —— 2026-12-09 实测踩到：《一眼万年》报了名次、AI 说放上了，MPV 一声不出。 */
+          const BACKEND_OF = { netease: 'mpv-netease', kugou: 'mpv-kugou', qq: 'mpv-qq' };
+          /* 客户端只放自家的歌：跨源取来的这首，源不对就直接说没有，别硬塞 */
+          const songSrc = String((board && board.source) || '').trim();
+          if (clientSrc && songSrc && songSrc !== clientSrc) {
+            return `现在是${SRC[clientSrc] || clientSrc}客户端，《${it.name}》来自${SRC[songSrc] || songSrc}，`
+              + `客户端放不了这一首 —— 这边没有能放的这首。`;
+          }
+          const sid = String(it.id == null ? '' : it.id).trim();
+          const passedId = /^\d{4,}$/.test(sid) || /^[0-9A-Za-z]{10,}$/.test(sid) ? sid : '';
+          let r = null;
+          try {
+            r = await playOnBackend(c, {
+              title: String(it.name || ''),
+              artist: String(it.artist || ''),
+              id: passedId,
+              direct: false,
+            }, 'user', BACKEND_OF[board.source] || 'mpv-netease');
+          } catch (e) {
+            r = { ok: false, message: String((e && e.message) || e) };
+          }
+          try { markOrigin('user-ask', { name: String(it.name || ''), artist: String(it.artist || '') }); } catch { /* 标记失败不影响播放 */ }
+          try { markUserAction('play', String(it.name || '')); } catch { /* 记不上不影响播放 */ }
+          refreshPlaylists(c.cdpPort).catch(() => {});
+          if (r && r.ok) return `已放${board.name}上第 ${it.rank} 名：《${it.name}》${it.artist ? ` — ${it.artist}` : ''}${r.message ? `（${r.message}）` : ''}。`;
+          return `${board.name}上第 ${it.rank} 名《${it.name}》没放成：${String((r && (r.message || r.reason)) || '播放链路没响应')}。`;
+        }
+
+        /* ⑤ 「有什么好听的歌」这种通问：报完歌就弹一个「放还是不放」的框（用户口径 2026-12-09）。
+           三个选项：① 放《第一首》 ② 全都放（把三家榜的第一名一起排上） ③ 等一会再说。
+           只有两家以上拿到第一名才给「全都放」，否则退回「放 / 先安静着 / 等一会」那版。
+           点名榜的时候不弹，免得查个榜也来问。 */
+        let asked = false;
+        if (!key && args.play !== true) {
+          const top = tops[0] || (first.rows || [])[0];
+          if (top && top.name && world && typeof world.pushAskBubble === 'function') {
+            try {
+              const r0 = await world.pushAskBubble({
+                pick: { name: String(top.name), artist: String(top.artist || '') },
+                allList: tops.length >= 2 ? tops.map((t) => ({ name: t.name, artist: t.artist, id: t.id, source: t.source })) : [],
+                minutes: 60,
+                flavorFrom: 'chart-top',
+                brief: `他说想听点好听的，我报了 ${boards.map((b) => b.name).join('、')} 各前几首；`
+                  + `三个榜的第一名分别是 ${tops.map((t) => `《${t.name}》（${t.board}）`).join('、')}。`,
+                say: `先放《${top.name}》吗？还是这几首都排上？`,
+              });
+              asked = Boolean(r0 && r0.ok);
+            } catch { asked = false; }
+          }
+        }
+
+        return `${texts.join('\n\n')}`
+          + (asked ? '\n（已经弹了确认框问她要不要放第一首；他点「放」就直接播，不用再问，也别再弹第二个窗口。）' : '')
+          + '\n（回话只挑最值得说的几条，别把榜念完；他要放就带 play:true + board + 第几名 / 歌名。）';
       },
     },
     {
@@ -1318,3 +1828,4 @@ export function makeTools(world) {
     },
   ];
 }
+

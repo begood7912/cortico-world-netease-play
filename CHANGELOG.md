@@ -1,4 +1,40 @@
+## 4.0.25
+
+对外只留两个工具，声明从 11,796 字压到 784 字；点歌链路按榜单 id 直放，升级机器自动补向量。
+
+- **两入口**：`netease_do`（`text` 传原话，可选 `now`）+ `netease_help`（查能力）。`src/index.js` 只导出这两条；`src/world.js` 的 `tools()` 先 `_allTools = makeTools(this)`，再 `_tools = makeIntentTools(this, this._allTools)`，原 11 个 handler 一个没删，留在内部走路由。
+- **`src/intent.js` 判定三层**：41 项能力 / 163 条例句的 `CAPS` → 硬规则 `hardRoute`（书名号、`点歌 A B`、`放 X`、第 N 首、语种、对比涨跌、承接“第一首/选一/全都放”）→ 向量（`bge-m3:latest` 1024 维，本地 Ollama）簇判定 `T_FIRE=0.60` / 间隙 `M_FIRE=0.02`，`CUE`/`INFO_Q` 门禁防截断闲聊。判不准回“没动”，不硬猜。
+- **声明瘦身**：工具 509+323 → 261+209；事件 473 → 211（**英文描述全删，只留 zh**，宿主实测无报错）；提示词 292 → 103。`summary` 压成“听歌/查”两字（宿主列表页要读它，不能整条删）。文件 2,624 → 1,881 字节，内容合计 784 字。
+- **按榜单 id 直放**：新增 `src/lastsongs.js`（`setListing`/`findListing`，TTL 10 分钟，歌名剥括号与标点后比对）。`tools.js` 的 chart handler 循环里累计 `listed[]` 并 `setListing`；cross handler 把 `risers/newSongs/movers/crossUp` 全量登记。`intent.js` 的 `doTool` 对 `netease_play` 的每条 song 命中列表就补 `id` + `artist`，全部同源时补 `preferSource`。实测：列榜后说“放两个我”“放第一首” → 3 次音乐服务器请求、按 id 直放、无重试注记；`放一首晴天` 1 次。
+- **修分词**：`放两个我` 曾被切成“个我”（`m4` 单段规则把“两”当量词吃掉）。改成量词必须带单位（`(?:(?:一|两|几|半)(?:首|支|曲))?(?:首|支|曲)?`），`放第一个` 仍由 `SELECTION_RE` 管。
+- **跨平台口径**：默认只看中文（`lang=zh`，`foreign()` 剔掉欧美/日韩榜与全英文歌名）；小时窗过滤后为空 → 自动退“对比昨天”取升幅前 3，并在回执里先交代一句。`digestView('all', 60, win)` 修掉“读空”bug（旧代码读 `d.risers`，digestView 只回 `list`）。
+- **升级即用**：`warmVecs(cfg)` 在 `NeteasePlayWorld` 构造 1.5 秒后后台静默补齐 163 条例句向量（热机约 2 秒，失败只降级不报错）。新机日志：`[netease-play] 向量预热 已就绪 163 条`。
+- **运维脚本**：`tools/warm-vec.mjs`（预热/补齐，实测 163 条 2.0 秒、1024 维）、`tools/upgrade-check.mjs`（六项自检 + 缺模型时给出 A 装 `bge-m3` / B 只拷 `data/intent-vec.json` 两条路）。`data/intent-vec.json`（8.1 MB、444 个键）**不进 npm 包**（`files` 清单不含 `data/`），包体积 1.4 MB 不变。
+- **往返次数口径**（用户定）：只算与远端模型/宿主侧的往返，音乐服务器请求免费不计。真机 `runs/<id>/toolcalls.jsonl` 显示一句点歌现状 4 轮：`netease_do` → `sovits_speak`+`pet_say`（同轮）→ `append_file`（模型自己写日记，单独一轮）→ `end_turn`。试过在提示词和工具回执里要求“语音/表情/日志一轮发完”，模型两次都没听；按用户要求**已还原**这两处改动，日志改由人格侧命令禁止，插件不碰。
+- 环境提示词重写为 103 字：听歌一律 `netease_do`、照回执说、事件先念再照做、闲聊不调工具。
+- **用法声明自动对齐宿主副本**（现场坑）：宿主第一次挂载世界时会把 `promptDocs.path` 复制成一份用户级副本 `data\home\<bot>\worlds\netease-play\ENV_PROMPT.md`，之后**只读副本**，插件升级改小也不跟着变——本机就卡在 11-24 种的 3,772 字节旧说明（“你在「AI点歌」里…调 `netease_play`”），模型照旧去调早删的工具，日志里一串 `[unknown tool]`；`describe.json` 压到 784 字也白压。新增 `src/envprompt.js` 的 `syncEnvPromptCopy(botDir)`：世界构造时比对副本与包内 `ENV_PROMPT.md`，不一致就**强制替换**（按用户口径不保留旧副本——这段文字一般用户不会改、也不知怎么改，留旧文件反而是隐患；不强制替换，声明压缩在别的机器上永远不会生效）。**而且一台机器只换一次**：换完在同目录落一个 `ENV_PROMPT.synced.json` 记下是哪一版换的，**以后只要有这个标记就不再替换** —— 4.0.25 重启、升到 4.0.26 或 4.0.27 都一律不动（用户自己改过的内容照样保留）；只有**找不到标记**的机器（老版本升上来、或标记被删）才替换一次、然后写下标记。内容本来就一致时只打标记、不算替换；宿主还没种副本时不凭空造（让它自己种）；没 `botDir` 直接跳过；失败只降级不阻塞。日志 `[netease-play] 用法声明已强制替换宿主副本：X 字 → Y 字（版本 4.0.25，只换这一次，旧版不留）`。自测 `_t_envprompt.mjs` 18/18（含“有 4.0.25 标记时升到 4.0.26/4.0.27 都不换”“删掉标记才再换一次”）。实测：重启后 6 分钟前后那份副本仍是旧的长文，重启后 sync 一跑，副本变 220 字节，清空对话重开后一轮 `promptTokens` 从 5.7 万降到 2.7 万，`netease_play` 调用 0 次。
+
+
+跨平台变化：把 149 个榜的变动按「小时 / 日 / 周」三个时间窗合成一份清单，网页加标签、AI 加工具。
+
+- 新增 `src/crossup.js`：读三源快照，按「歌名 + 歌手」归一化合并同一首歌，**三个时间窗各产四类清单** —— `crossUp`（两个平台以上同时上升）、`risers`（升幅，按榜长归一化）、`newSongs`（这个窗里进前排的新进）、`steady`（多榜在榜且没掉，三窗共用）。三窗直接对快照里已有的三套基线：`h` = 上一小时（`prevRank/delta`）、`day` = 昨自然日最后一版（`dayRank/dayDelta`）、`week` = 上周同一天（`weekRank/weekDelta`）。权重集中在 `WEIGHTS` 一处。一次算 0.18~0.20 秒（149 榜 / 9751 条 / 5961 首），结果落 `data\crossup.json`，结构 `counts{ h, day, week }` + `w{ h, day, week }`，顶层 `crossUp/risers/newSongs` 保留为「日」窗兼容旧读法。
+- `src/chartsnap.js`：`snapshotAllCharts` 一轮同步结束后调 `refreshAfterSync()`（先比快照 mtime，没有新快照就不重算），网页与 AI 直接读这份，不再等用时现算。
+- `src/panel.js`：`crossUp`（按 kind + `win` 取）/ `crossUpRun`（手动重算）/ `crossUpAt`（报统计时间、耗时与**三窗**计数 `countsAll`，顶层 `counts` 给「日」窗）。
+- 排行榜页（`webui/panel.js` + `panel.css`）：顶部两个标签「榜单 / 跨平台变化」，徽标是「日」窗两平台以上同升条数；跨平台页**去掉重复标题**，顶上一行只留时间窗标签「小时 / 日 / 周」（默认「日」，点其他窗按需重拉，列表自带滚动）+「统计于」；三个源画成彩色小图标（网易云红 ♪ / 酷狗蓝 K / QQ 绿 Q），点左侧歌名用当前音源放、点右侧某家图标就用那家放；涨跌上红下绿。
+- **小时窗单独一套视图**：跟「前一小时」比的全榜变化（`movers`，不分平台、升跌都算，按名次变化绝对值排序，门槛 ≥10 位），变化最大的排最前；日 / 周仍是原来的四类清单。为此每个平台的收录分两份：`plats` 留「升幅最大」那版给 crossUp/risers 用，`big` 留「变化绝对值最大」那版给 movers 用，互不污染。
+- AI：新增工具 `netease_cross`（`kind` = crossUp / risers / newSongs / steady / all，`win` = h / day / week），回执标题带时间窗名；工具表由 9 个变 10 个，`describe.json` 已重生成。
+- 实测（2026-12-10 12:42 快照）：三窗计数 `h` = `day` = 146/687/40，`week` = 0/0/40。`h` 与 `day` 相同是数据现状 —— 今天只跑过 11:55 这一个整点版，`hours[1]` 正好是昨晚最后一版，等于日窗基线；`week` 为 0 是因为快照刚开始记，`days` 里还没有 7 天前的键，等积累满一周自然有数（面板上会提示「周窗还没有可比基线」）。
+- 口径提醒：三家 id 体系互不相通，匹配靠名字归一化，同名翻唱/Remix 可能被并成一首；升幅是榜内名次差，不是播放量。
+
 ## 4.0.22
+
+原生小工具 `bin/audioout.exe` 加 `title` 模式并接进「读现在在放什么」。
+
+- 同一个 exe、同一个文件名：不带参数仍是 0.2.57 那套输出（224 字节音频峰值，调用方一行不改）；`title` 只枚举播放器窗口标题，输出 `{"ok":true,"titles":[{"proc":"cloudmusic.exe","title":"歌名 - 歌手"}]}`，实测 26~28ms（首次 55ms）；另留 `all` 模式（峰值+标题合并一条）。
+- 过滤口径：只认 `cloudmusic.exe / kugou.exe / mpv.exe`，标题必须含 `" - "`，剔掉桌面歌词/迷你播放器/MSCTFIME UI/输入法这类噪声窗口。
+- `src/audioout.js` 新增 `titles()`：3 秒超时、失败返回空数组、被系统策略拦的证据与峰值探测共用 `exeBlocked`（一处确诊两处都不再撞）。
+- `src/nowplaying.js`：PowerShell 那条给了状态但曲目空着（切歌间隙最常见）时，用 `titles()` 补歌名/歌手/音源，只填空字段，不改变「在不在放」的判断；补上了会打 `via:'exe-title'`。
+- 构建：`C:\Tools\w64devkit\bin\g++.exe -O2 -s -static -fno-exceptions -fno-rtti -o ..\bin\audioout.exe audioout.cpp -lole32 -luuid`；旧版本留在 `bin\audioout-0.2.57.exe.bak`。`native/audioout.cpp` 与 `D:\Dev\coopanion-world-netease-play-native-src\audioout.cpp` 已同步。
 
 修网易云歌词链路：以前硬依赖客户端 CDP，MPV·网易云 播放时客户端没开就永远没词。
 

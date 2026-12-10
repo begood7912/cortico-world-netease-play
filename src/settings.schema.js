@@ -55,6 +55,12 @@ export const SETTING_SCHEMA = Object.fromEntries([
   def('idleBootGuardMin', 'int', 5, { group: 'chain', range: [0, 60], affects: ['cards', 'panel'] }),
   def('idleRepeatMin', 'int', 60, { group: 'chain', range: [0, 1440], affects: ['cards', 'panel'] }),
   def('askTwoOnly', 'bool', false, { group: 'chain', affects: ['cards', 'panel'] }),
+  // 4.0.38（用户口径 2026-12-09）：每小时榜单变动主动开口 —— 上一整点 vs 这一整点，涨幅过这个门槛就问一句。
+  // 不管当前有没有在听歌；同一首 6 小时内不重复问。
+  def('chartRise', 'bool', false, { group: 'chain', affects: ['cards', 'voice', 'panel'] }),
+  def('chartRiseMin', 'int', 10, { group: 'chain', range: [1, 200], affects: ['cards', 'panel'] }),
+  // 4.0.39（用户口径 2026-12-09）：每小时最多开口几次 —— 每次都要花一次模型调用（token），不是本机算出来的。
+  def('chartRisePerHour', 'int', 1, { group: 'chain', range: [1, 3], affects: ['cards', 'panel'] }),
   def('chainPick', 'bool', true, { group: 'chain', affects: ['chain', 'panel'] }),
   def('chainSpeak', 'bool', true, { group: 'chain', affects: ['chain', 'voice'] }),
   // 0.17.33：接力挑歌的来源二选一 —— 'reco' = 卡①「今天听点什么」，'wx' = 卡片5「按天气听点什么」

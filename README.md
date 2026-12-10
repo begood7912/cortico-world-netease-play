@@ -7,6 +7,8 @@ Coopanion 的一个 World 插件（`kind: world`，`api: 6`）：让大肥鱼帮
 
 **用 MPV 模式可以更快地从多源播放歌曲**——零窗口、不抢焦点；跨源换着放也只有 MPV 模式支持。
 
+**软件声明已压到 784 字**（原 11,796 字）：对外只剩 `netease_do` / `netease_help` 两个入口，放歌、看榜、切歌、换源这些具体干什么，由插件自己的语义路由判，不占模型上下文。
+
 当前版本号只在 `package.json` 里维护，本文件和其它文档都不写死版本。安装步骤见下，发布流程见 `PUBLISH.md`。
 
 ## 安装（一句话版）
@@ -39,28 +41,70 @@ Coopanion 的一个 World 插件（`kind: world`，`api: 6`）：让大肥鱼帮
 - **天气**：后台按固定间隔抓一次，落 `data/weather-cache.json`；其余所有读天气的地方只读这份缓存。
 - **面板四个页签**：此刻 / 听歌排名 / 模型 / 设置。
 
+## 工具：两个入口（语义路由）
+
+对外只有两个工具，具体干什么由 `src/intent.js` 判，不占模型上下文：
+
+| 工具 | 作用 |
+|---|---|
+| `netease_do` | 一句话进：`text` 传用户原话（可选 `now` 带“正在放什么/第几秒”）。内部按硬规则 + 1024 维向量路由到原来的 11 个 handler，回执里直接给“实际放了什么 + 该说的话” |
+| `netease_help` | 拿不准时查：`query` 传说法，返回能不能做、要什么参数 |
+
+判定顺序：硬规则（书名号 / `点歌 A B` / `放 X` / 第 N 首 / 语种 / 对比涨跌）→ 能力例句向量（`bge-m3:latest`，本地 Ollama）→ 簇阈值 + 动作词门禁，判不准就返回“没动”，让模型接着聊。
+
+声明总量（`describe.json` 内容字）：**784 字** —— 工具 470、事件 211（只留中文）、提示词 103，另加极简 `summary` 供宿主列表页显示。
+
+## 自检与排障（可直接让 AI 跑的命令）
+
+```powershell
+node tools/warm-vec.mjs        # 预热/补齐能力例句向量（163 条，热机约 2s）
+node tools/upgrade-check.mjs   # 六项自检：声明是不是两入口、提示词是否同步、缓存、模型维度
+node _gen_describe.mjs         # 改完声明/提示词后重生成 describe.json（发版前必跑）
+node _t_describe.mjs           # 核对 describe.json 与代码、ENV_PROMPT.md 是否一致
+Get-Content data\intent.log -Tail 10   # 每句判成什么：cap / how(hard|vec|selection) / 耗时
+```
+
+看一次对话花了多少“远端往返”（真正的开销，音乐服务器请求不算）：读
+`data\home\companion\data\runs\<run-id>\toolcalls.jsonl`，同一 `round` 号就是同一条回复（可含多个工具），`round` 个数才是模型被调用的次数。
+
+**提示词改了却像没改？先查宿主那份副本。** 宿主第一次挂载世界时会把 `ENV_PROMPT.md` 复制成
+`data\home\<bot>\worlds\netease-play\ENV_PROMPT.md`，之后只读副本，插件升级改小也不会跟着变
+（本机就卡过 11-24 那份 3,772 字节的旧“AI点歌 / `netease_play`”说明）。4.0.25 起世界启动会**强制替换**成包内那份
+（不留旧副本），且**一台机器只换一次**——换完落一个 `ENV_PROMPT.synced.json` 记下哪一版换的，以后有这个标记就不再动：
+4.0.25 重启、升到 4.0.26 或 4.0.27 都不会再替换，用户自己改过的内容保留；只有没这个标记的机器才换一次。手工核对：
+
+```powershell
+Get-Content "D:\Programs\Coopanion\data\home\companion\worlds\netease-play\ENV_PROMPT.md"
+# 路径按实际安装位置换：<安装目录>\data\home\<bot>\worlds\netease-play\ENV_PROMPT.md
+```
+
+首行应是“你在「陪听」里。”；仍是“你在「AI点歌」里…”就说明是旧副本，删掉或覆盖后重启宿主即可。
+
 ## 目录
 
 ```
 package.json      World 声明（kind=world, api=6, webUiClient=webui/panel.js）
 describe.json     工具/事件自描述（扩展市场 / 宿主自检用，不参与运行；由 _gen_describe.mjs 生成）
-ENV_PROMPT.md     用法提示词模板（带 {{song.port}} 等占位符，由宿主渲染）
+ENV_PROMPT.md     用法提示词模板（103 字，由宿主渲染）
 src/              宿主侧代码：L1 接口 / L2 业务 / L3 服务 / L4 基础
+  intent.js       两个语义入口 + 硬规则/向量路由（41 项能力、163 条例句）
+  lastsongs.js    列歌结果登记（10 分钟），让“放第一首/放某首”直接按榜单 id 取
+  envprompt.js    启动时把宿主那份 worlds\netease-play\ENV_PROMPT.md 副本强制替换成包内这份
   manifest.js     分层总表（新增模块必须在这里登记，_t_manifest.mjs 会查）
 py/               子进程脚本（Python / Node / PowerShell），随包走
+tools/            运维脚本（warm-vec.mjs 预热向量、upgrade-check.mjs 升级自检）
 webui/            客户端面板（panel.js + panel.css）
 ```
 
-## 五个工具
+## 内部能力（不再是工具，由 `netease_do` 路由）
 
-| 工具 | 作用 |
-|---|---|
-| `netease_play` | 点歌：`songs[]` / `playlist` / `auto` / `random` |
-| `netease_ledger` | 查点歌次数账本 |
-| `netease_quiet` | 她安静时说了想听哪首 / 接力接到哪首 |
-| `netease_reco` | 看当前来源的推荐；`refresh:true` 立刻返回并后台重算 |
-| `netease_ctl` | 控制播放器：`stop`(按暂停)、pause/play/toggle/next/prev/volume；MPV 队列 `list`/`jump`/`remove`/`mode`（index 从 1 数） |
-| `netease_lyric` | 桌面歌词窗：`on` 开关、`lyricSize`/`aiSize` 字号、`rows` 单/双行、`layout` 横/竖排、`opacity` 歌词不透明度、`aiOpacity` AI 行不透明度 |
+| 旧工具（handler） | 现在怎么到 | 说明 |
+|---|---|---|
+| `netease_play` | 放歌 / 点歌手 / 随便来一首 / 一次放几首 / 这首换源 | `songs[]` / `playlist` / `auto` / `random` 由路由抽参 |
+| `netease_chart` | 看榜 / 榜上第 N 首 / 语种榜 | `board`、`lang`、`index`、`play` |
+| `netease_cross` | 跨平台谁在涨 / 这小时变化最大 | `kind`、`win=h|day|week`、`lang=zh|all` |
+| `netease_ctl` | 暂停继续切歌 / 音量 / 队列 | `ctl.stop` 不存在，stop 只是 pause 的别名 |
+| `netease_ledger` / `netease_quiet` / `netease_reco` / `netease_lyric` / 搜歌 / 听歌记录 / 换源 / 音量 | 其余说法 | 同一套路由，判不准会回“没动”让模型接着聊 |
 
 ## 配置
 

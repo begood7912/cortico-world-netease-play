@@ -291,7 +291,7 @@ function ensureServer() {
 /** 起服务（重复调用无副作用）。宿主 start() 里调一次即可。 */
 export function startWebApi(cfg, ctx) {
   applyCfg(cfg, ctx);
-  /* 4.0.23（用户口径）：全部榜每小时取一次，盘上留三代快照，供涨跌对比 */
+  /* 4.0.23（用户口径）：全部榜每小时取一次，盘上按四段留存（今日 24 时版 / 近 7 日 / 上周 7 日 / 更早每周 4 版） */
   try { startChartSnap(); } catch (e) { console.error('[chartSnap] start failed', e); }
   return ensureServer();
 }

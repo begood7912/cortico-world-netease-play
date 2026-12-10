@@ -1496,9 +1496,158 @@
 /* 右栏 */
 .npr-main { flex: 1 1 auto; min-width: 0; min-height: 0; display: flex; flex-direction: column; padding: 12px 16px 0; position: relative; overflow: hidden; }
 .npr-bar { display: flex; align-items: center; gap: 8px; min-height: 34px; padding-bottom: 8px; }
+/* 2026-12-09（用户口径）：顶栏「播放全部」——原来「刷新」那个位置。
+   注意：`.npr button` 那条重置（border:0/background:none/padding:0）特异性比单类高，
+   所以这里写成 `.npr .npr-pabtn`，不然只剩 height 生效、画出来是一行光字。 */
+.npr .npr-pabtn {
+  flex: 0 0 auto;
+  height: 26px;
+  padding: 0 12px;
+  border: 1px solid rgba(0, 0, 0, .16);
+  border-radius: 13px;
+  background: #fff;
+  color: #333;
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+  transition: background .15s ease, border-color .15s ease;
+}
+.npr .npr-pabtn:hover { background: #f5f6f8; border-color: rgba(0, 0, 0, .3); }
+.npr .npr-pabtn:disabled { opacity: .45; cursor: default; }
 .npr-vtitle { margin: 0; font-size: 16px; font-weight: 600; }
 .npr-vcnt { font-size: 11.5px; color: var(--npr-sub); font-variant-numeric: tabular-nums; }
 .npr-grow { flex: 1 1 auto; }
+/* 4.0.24（用户口径 2026-12-10）：排行榜页顶部两个标签 —— 榜单 / 跨平台变化。
+   徽标那个数字是「两平台以上同升」的条数，没有就不显示。 */
+.npr-tabs { display: flex; align-items: center; gap: 4px; padding: 2px 0 8px; }
+.npr .npr-tab {
+  position: relative;
+  height: 26px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 13px;
+  background: transparent;
+  color: var(--npr-sub);
+  font-size: 12.5px;
+  line-height: 1;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.npr .npr-tab:hover { background: #f0f2f5; }
+.npr .npr-tab.on { background: #e8ebef; color: var(--npr-ink); font-weight: 600; }
+.npr .npr-tabn {
+  font-style: normal;
+  font-size: 10.5px;
+  min-width: 16px;
+  height: 16px;
+  line-height: 16px;
+  padding: 0 5px;
+  border-radius: 8px;
+  background: #e05a4f;
+  color: #fff;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.npr-cross { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; padding-bottom: 12px; }
+.npr-crosssub { font-size: 11px; color: var(--npr-sub); padding: 2px 0 4px; }
+/* 跨平台页里的时间窗：小时 / 日 / 周 */
+.npr-wtabs { display: flex; align-items: center; gap: 4px; padding: 2px 0 4px; }
+.npr .npr-wtab {
+  height: 24px;
+  padding: 0 11px;
+  border: 0;
+  border-radius: 12px;
+  background: #f2f4f7;
+  color: var(--npr-sub);
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+}
+.npr .npr-wtab:hover { background: #eceff3; }
+.npr .npr-wtab.on { background: #e8ebef; color: var(--npr-ink); font-weight: 600; }
+/* 跨平台行里的涨跌：上红下绿，跟榜单行同一套色 */
+.npr .npr-crmeta-d { font-weight: 600; padding: 0 1px; }
+.npr .npr-crmeta-d.up { color: #d2402f; }
+.npr .npr-crmeta-d.down { color: #1a9c5b; }
+.npr .npr-cmplat { display: inline-block; }
+/* 三个源做成彩色小图标（网易云红 / 酷狗蓝 / QQ 绿），点哪个就用哪家放 */
+.npr .npr-schip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 20px;
+  padding: 0 7px 0 3px;
+  border: 0;
+  border-radius: 10px;
+  background: #f3f5f8;
+  cursor: pointer;
+}
+.npr .npr-schip:hover { background: #e9edf3; }
+.npr .npr-sic {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  border-radius: 7px;
+  color: #fff;
+  font-size: 9px;
+  font-style: normal;
+  font-weight: 700;
+  line-height: 1;
+}
+.npr .npr-schip-netease .npr-sic { background: #e60026; }
+.npr .npr-schip-kugou .npr-sic { background: #1aa7e8; }
+.npr .npr-schip-qq .npr-sic { background: #31c27c; }
+.npr .npr-srank { color: var(--npr-sub); font-size: 10.5px; }
+.npr .npr-cmct { font-size: 10.5px; color: var(--npr-sub); }
+.npr .npr-cmsep { display: inline-block; width: 5px; }
+/* 行里的歌名块改成按钮（原来整行一个按钮，现在左右分开点） */
+.npr .npr-crmain {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+  overflow: hidden;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+.npr-crosslist { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
+.npr .npr-crow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  height: 34px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+.npr .npr-crow:hover { background: #f2f4f7; }
+.npr-crmain { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 1px; overflow: hidden; }
+.npr-crt { font-size: 13px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.npr-cra { font-size: 11px; color: var(--npr-sub); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.npr-crmeta {
+  flex: 0 0 auto;
+  max-width: 62%;
+  font-size: 11px;
+  color: var(--npr-sub);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .npr-search {
   display: flex;
   align-items: center;
@@ -1761,7 +1910,7 @@
 }
 .npr-th { padding: 0 8px; white-space: nowrap; }
 .npr-th.r { text-align: right; font-variant-numeric: tabular-nums; }
-.npr-thead .npr-th:nth-child(1) { flex: 0 0 34px; }
+.npr-thead .npr-th:nth-child(1) { flex: 0 0 58px; }
 .npr-thead .npr-th:nth-child(2) { flex: 1 1 auto; }
 .npr-thead .npr-th:nth-child(3) { flex: 0 0 62px; }
 .npr-thead .npr-th:nth-child(4) { flex: 0 0 78px; }   /* 时长列：文案带源名（「时长 · 酷狗」）要一行放得下 */
@@ -1781,7 +1930,18 @@
 .npr-row:nth-child(odd) { background: var(--npr-zebra); }
 .npr-row:hover { background: #f2f5f7; }
 .npr-row.playing { background: #eff8f2; }
-.npr-row .npr-rk { flex: 0 0 34px; padding-left: 12px; font-size: 12px; color: var(--npr-sub); font-variant-numeric: tabular-nums; }
+.npr-row .npr-rk { flex: 0 0 58px; padding-left: 12px; font-size: 12px; color: var(--npr-sub); font-variant-numeric: tabular-nums; }
+/* 名次 + 涨跌：上升红（国内看盘口径）、下降绿；持平和缺基线都不画 */
+.npr-row .npr-rk { display: flex; align-items: center; gap: 3px; }
+.npr-rkn { font-variant-numeric: tabular-nums; }
+.npr-dlt { font-size: 9.5px; line-height: 1; white-space: nowrap; }
+.npr-dlt.up { color: #d2402f; }
+.npr-dlt.down { color: #1a9c5b; }
+/* 新上榜：绿字 NEW（用户口径 2026-12-09） */
+.npr-new { font-size: 9px; font-weight: 700; color: #1a9c5b; letter-spacing: .3px; }
+.npr-cmpv .npr-new { font-size: 8.5px; }
+/* 涨跌数字统一右对齐成「+N / -N」，短数字也占同宽，列才对得齐 */
+.npr-rk .npr-dlt, .npr-cmpv .npr-dlt { min-width: 26px; text-align: right; }
 .npr-row.top .npr-rk { color: #d0553d; font-weight: 600; }
 .npr-mid { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 10px; padding: 0 8px; }
 .npr-cv {
@@ -1798,6 +1958,8 @@
 .npr-txt { display: flex; flex-direction: column; min-width: 0; gap: 2px; }
 .npr-nm { font-size: 13px; line-height: 1.35; color: var(--npr-ink); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .npr-row.playing .npr-nm { color: #1a9c5b; }
+.npr-vip { display: inline-block; margin-left: 4px; padding: 0 3px; border-radius: 3px; font-size: 9.5px; line-height: 13px; vertical-align: 1px;
+  color: #c08a00; border: 1px solid rgba(192,138,0,.45); background: rgba(255,196,0,.10); letter-spacing: .2px; }
 .npr-ar { font-size: 11.5px; line-height: 1.3; color: var(--npr-sub); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .npr-tags { display: inline-flex; gap: 3px; flex: 0 0 auto; }
 .npr-tag { font-size: 10px; line-height: 15px; padding: 0 4px; border-radius: 3px; color: #fff; }
@@ -1817,6 +1979,15 @@
 /* 单列模式：行里的时长格跟表头「时长 · XX」同宽（78px），右边缘才对得齐；
    dur3 三列模式由下面 .npr-duk 的 54px 覆盖。 */
 .npr-row .npr-du { flex: 0 0 78px; }
+
+/* 排行榜三列对比名次（上周 / 昨天 / 上一小时）：表头和行用同一套宽度，右对齐 */
+.npr-thead .npr-th.npr-cmp3 { flex: 0 0 auto; padding: 0 4px; }
+.npr-cmp3 { display: inline-flex; justify-content: flex-end; gap: 4px; flex: 0 0 auto; padding: 0 4px; }
+.npr-cmph, .npr-cmpv { flex: 0 0 46px; text-align: right; font-variant-numeric: tabular-nums; }
+.npr-cmph { font-size: 11px; color: var(--npr-sub); }
+.npr-cmpv { font-size: 11.5px; color: #4a5058; padding-top: 1px; display: inline-flex; justify-content: flex-end; align-items: center; gap: 2px; }
+.npr-cmpv .npr-dlt { font-size: 11px; font-weight: 600; }
+.npr-cmpv.off { color: var(--npr-sub); opacity: .45; }
 
 /* 2026-12-05（用户口径）：网页版把「时长」拆成 网易云 / 酷狗 / QQ 三列。
    面板里只有一列（.npr-du，按当前音源取、缺就留空）；

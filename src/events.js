@@ -17,8 +17,7 @@
 export const ASK_EVENT = {
   type: 'netease-play.ask',
   description: {
-    zh: '她安静太久、播放器确实停着：请她先开口说一句，再弹「要放歌吗」选择题。状态类事件。',
-    en: 'The room stayed quiet too long: say one line, then show the "play it?" picker. State event.',
+    zh: '安静太久且停着：先开口，再弹窗。',
   },
   trigger: 'flush',
   tags: ['snapshot'],
@@ -27,8 +26,7 @@ export const ASK_EVENT = {
 export const HER_LINE_EVENT = {
   type: 'netease-play.her-line',
   description: {
-    zh: '她自己要说的一句话（接力接下、换了一批、没放上等）：原样念出来，不用回答。发言类事件。',
-    en: 'One line she wants to say (chain pick, new batch, failed to play): voice it as-is, do not answer it.',
+    zh: '她要说的那句：原样念，不回答。',
   },
   trigger: 'flush',
   tags: ['speak'],

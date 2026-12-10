@@ -17,7 +17,7 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { payloadOf, msgOf, parseLastJson, logParseFail, runProc } from './proc.js';
 import { cachePath } from './store.js';
-import { ensureChart, chartSongs, chartSourceOf } from './chart.js';
+import { ensureChart, chartSongs, chartSongsFromSnap, chartSourceOf } from './chart.js';
 import { playerNeeds } from './playerpanel.js';
 import { carrySong } from './playspec.js';
 
@@ -98,7 +98,10 @@ export async function buildPool(cfg, { cap = POOL_CAP, wantDaily = true } = {}) 
   const needs = playerNeeds(cfg);
   const source = chartSourceOf(cfg);
   const limit = Math.max(1, Number(cap) || POOL_CAP);
-  const chart = await ensureChart(cfg).catch((e) => ({ ok: false, error: String((e && e.message) || e) }));
+  /* 4.0.23（用户口径 2026-12-09）：优先读 chartsnap 的小时快照（卡①/卡⑤ 的池），
+     快照里各家的取链字段都全；读不到再退回老的现取接口。 */
+  const snapChart = await chartSongsFromSnap(cfg).catch(() => null);
+  const chart = snapChart || await ensureChart(cfg).catch((e) => ({ ok: false, error: String((e && e.message) || e) }));
 
   // ① 每日推荐（只有网易云客户端有登录态；MPV 模式不启动客户端，直接跳过）
   //    用户口径：用网易云客户端时生效，用 MPV 时不生效。跳过也能避免白等 20 秒 CDP。

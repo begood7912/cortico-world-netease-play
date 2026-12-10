@@ -19,6 +19,7 @@
 import { chartOptions, MAX_CHARTS, parseChartIds, chartNames, joinChartIds } from './charts.js';
 import { kugouChartOptions, kugouParseIds, kugouChartNames, kugouJoinIds, KUGOUS_MAX } from './kugoucharts.js';
 import { qqChartOptions, qqParseIds, qqChartNames, qqJoinIds, QQ_MAX } from './qqcharts.js';
+import { chartCatalogCached } from './chartcat.js';
 import { QQ_TIERS, qqTierOf } from './qqpanel.js';
 import { qqExe } from './qqclient.js';
 import { existsSync } from 'node:fs';
@@ -163,44 +164,75 @@ export function chartIdsFor(cfg) {
   return parseChartIds(cfg && cfg.chainCharts);
 }
 
+/**
+ * 4.0.23（用户口径 2026-12-09）：播放器卡的榜目录改读**后端排行榜那份缓存目录**
+ * （chartcat，三源 149 个榜、主力榜置顶），不再每次调用现取、也不再用另抄一份的静态表。
+ * 目录还没落盘过（第一次装、刚清过数据）才退回静态表；名字解析同理。
+ */
+function catalogGroupsOf(source) {
+  const one = (chartCatalogCached() || []).find((s) => s.key === source) || null;
+  const gs = (one && one.groups) || [];
+  return gs.map((g) => ({
+    key: g.key,
+    label: g.label,
+    labelEn: g.label,
+    items: ((g.items || []).map((it) => ({ value: String(it.id), label: it.name }))),
+  }));
+}
+
+function catalogNamesOf(source, ids) {
+  const one = (chartCatalogCached() || []).find((s) => s.key === source) || null;
+  const map = new Map();
+  for (const g of ((one && one.groups) || [])) {
+    for (const it of (g.items || [])) map.set(String(it.id), String(it.name || ''));
+  }
+  return ids.map((id) => map.get(String(id)) || '');
+}
+
 /** 当前音源的榜单目录（分组 + 每条的名字 + 已勾）。 */
 export function chartCatalogFor(cfg) {
   const needs = playerNeeds(cfg);
   const ids = chartIdsFor(cfg);
   if (needs.source === 'kugou') {
+    const cat = catalogGroupsOf('kugou');
+    const nms = catalogNamesOf('kugou', ids);
     return {
       source: 'kugou',
       key: CHART_KEYS.kugou,
       title: '酷狗榜',
       max: KUGOUS_MAX,
-      groups: kugouChartOptions(),
+      groups: cat.length ? cat : kugouChartOptions(),
       ids,
-      names: kugouChartNames(ids),
+      names: nms.some(Boolean) ? nms : kugouChartNames(ids),
       joined: kugouJoinIds(ids),
       defaults: ['8888', '6666'],
     };
   }
   if (needs.source === 'qq') {
+    const cat = catalogGroupsOf('qq');
+    const nms = catalogNamesOf('qq', ids);
     return {
       source: 'qq',
       key: CHART_KEYS.qq,
       title: 'QQ 音乐榜',
       max: QQ_MAX,
-      groups: qqChartOptions(),
+      groups: cat.length ? cat : qqChartOptions(),
       ids,
-      names: qqChartNames(ids),
+      names: nms.some(Boolean) ? nms : qqChartNames(ids),
       joined: qqJoinIds(ids),
       defaults: ['26', '62'],
     };
   }
+  const cat = catalogGroupsOf('netease');
+  const nms = catalogNamesOf('netease', ids);
   return {
     source: 'netease',
     key: CHART_KEYS.netease,
     title: '网易云榜',
     max: MAX_CHARTS,
-    groups: chartOptions(),
+    groups: cat.length ? cat : chartOptions(),
     ids,
-    names: chartNames(ids),
+    names: nms.some(Boolean) ? nms : chartNames(ids),
     joined: joinChartIds(ids),
     defaults: ['3778678', '19723756'],
   };
