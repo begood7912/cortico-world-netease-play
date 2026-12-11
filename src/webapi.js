@@ -19,6 +19,7 @@ import { createServer } from 'node:http';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { panelInvoke } from './panel.js';
+import { lyricThemeColors } from './lyricwin.js';
 import { startChartSnap } from './chartsnap.js';
 import { chartCatalogLive } from './chartcat.js';
 import { ensureCatCover, readCatCover } from './chartcovers.js';
@@ -27,26 +28,30 @@ const PORT_DEFAULT = 58123;
 /* 网页版首页：_build_web.mjs 生成的同款单文件（与面板同一套 CSS/JS）。
    从这里打开就是同源，跨域、混合内容、私有网络预检全都不用管。 */
 const PAGE = fileURLToPath(new URL('../webui/web.html', import.meta.url));
-const PAGE_SEARCH = fileURLToPath(new URL('../webui/web-search.html', import.meta.url));
 let srv = null;
 let lastCfg = null;
 let lastCtx = null;
+/* 4.0.33（用户口径「网页版『换一批』没反应」）：now 面板的 recoRefresh / wxRecoRefresh
+   这类方法要拿世界实例（world.recoRefresh），以前 webapi 只传 cfg/ctx，世界一栏给的是
+   null，于是网页点「换一批」永远回「世界还没就绪」。这里把世界本身也记下来。 */
+let lastWorld = null;
 let boundPort = 0;
 /** 正在 listen 的端口（0 = 没在起）。挡住同一端口被重复 createServer。 */
 let pendingPort = 0;
 
 const wantPort = () => Number(lastCfg && lastCfg.webPort) || PORT_DEFAULT;
 
-function applyCfg(cfg, ctx) {
+function applyCfg(cfg, ctx, world) {
   if (cfg && typeof cfg === 'object') lastCfg = cfg;
   if (ctx && typeof ctx === 'object') lastCtx = ctx;
+  if (world) lastWorld = world;
 }
 
 /** 宿主每次调面板前把最新 cfg / ctx 递进来（配置改了不用重启网页服务）。
  *  4.0.0：顺带盯住 `cfg.webPort` —— 配置里换了端口，下一次面板调用就搬过去，
  *  不用重启宿主（以前只认第一次的端口，改了配置等于没改）。 */
-export function noteCfg(cfg, ctx) {
-  applyCfg(cfg, ctx);
+export function noteCfg(cfg, ctx, world) {
+  applyCfg(cfg, ctx, world);
   ensureServer();
 }
 
@@ -147,8 +152,12 @@ async function handle(req, res) {
     res.end();
     return;
   }
-  /* 首页：本机浏览器直接打开 http://127.0.0.1:58123/ 就是「陪听记忆」网页版 */
-  if (url.pathname === '/' || url.pathname === '/index.html' || url.pathname === '/rank') {
+  /* 首页：本机浏览器直接打开 http://127.0.0.1:58123/ 就是「陪听」网页版 ——
+     4.0.26（用户口径）：一张网页、顶部三颗标签（此刻 / 记忆 / 榜单），
+     老地址 /rank、/search、/now 都指向同一张，只是落到对应标签。 */
+  if (url.pathname === '/' || url.pathname === '/index.html'
+    || url.pathname === '/rank' || url.pathname === '/now'
+    || url.pathname === '/search' || url.pathname === '/search.html') {
     try {
       const html = readFileSync(PAGE, 'utf8');
       send(res, 200, html, 'text/html; charset=utf-8');
@@ -158,9 +167,7 @@ async function handle(req, res) {
     }
     return;
   }
-  /* 4.0.23（用户口径）：「前端只是链接，后面全部是网页内容」——
-     音乐搜索页也走同源网页：http://127.0.0.1:58123/search */
-  if (url.pathname === '/search' || url.pathname === '/search.html') {
+  if (url.pathname === '/search-old') {
     try {
       const html = readFileSync(PAGE_SEARCH, 'utf8');
       send(res, 200, html, 'text/html; charset=utf-8');
@@ -204,7 +211,35 @@ async function handle(req, res) {
     res.end(hit.buf);
     return;
   }
-  if (url.pathname === '/api/ping') {    send(res, 200, { ok: true, world: 'netease-play', web: 'rank', port: boundPort, ver: ver() });
+  if (url.pathname === '/api/ping') {    send(res, 200, { ok: true, world: 'netease-play', web: 'tabs', tabs: ['now', 'rank', 'search'], port: boundPort, ver: ver() });
+    return;
+  }
+  /* 4.0.33（用户口径「主题色从『当前歌词』那一格取」）：网页跟歌词窗一个色。
+     lyricThemeColors() 已经把「现在真正在显示的那几个字色」算好了（跟随宿主主题时
+     走 themeMap，否则用自己存的颜色），这里原样交出去，前端写成 CSS 变量。 */
+  if (url.pathname === '/api/theme') {
+    let t = null;
+    try { t = lyricThemeColors(); } catch { t = null; }
+    const safe = t || {};
+    send(res, 200, {
+      ok: !!safe.ok,
+      name: safe.name || '',
+      id: safe.id || '',
+      dark: !!safe.dark,
+      follow: !!safe.follow,
+      themeMap: safe.themeMap || {},
+      /* 这是「当前歌词」那一格 —— 网页的主色就用它 */
+      lyric: safe.lyric || '',
+      accent: safe.lyric || safe.accent || '',
+      accent2: safe.ai || safe.accent2 || '',
+      ink: safe.outline || safe.ink || '',
+      inkSoft: safe.speak || safe.inkSoft || '',
+      inkDim: safe.inkDim || '',
+      line: safe.line || '',
+      paper: safe.paper || '',
+      sheet: safe.bg || safe.sheet || '',
+      onAccent: safe.onAccent || '',
+    });
     return;
   }
   /* 主入口：{ panel, method, args } —— args 必须给数组（宿主协议就是这么要求） */
@@ -221,7 +256,7 @@ async function handle(req, res) {
     }
     if (!Array.isArray(args)) args = [{}];
     try {
-      const r = await panelInvoke(lastCfg || {}, panel, method, args, lastCtx, null);
+      const r = await panelInvoke(lastCfg || {}, panel, method, args, lastCtx, lastWorld);
       send(res, 200, r === undefined ? { ok: true } : r);
     } catch (e) {
       send(res, 200, { ok: false, error: e instanceof Error ? e.message : String(e) });
@@ -289,9 +324,12 @@ function ensureServer() {
 }
 
 /** 起服务（重复调用无副作用）。宿主 start() 里调一次即可。 */
-export function startWebApi(cfg, ctx) {
-  applyCfg(cfg, ctx);
-  /* 4.0.23（用户口径）：全部榜每小时取一次，盘上留三代快照，供涨跌对比 */
+export function startWebApi(cfg, ctx, world) {
+  applyCfg(cfg, ctx, world);
+  /* 4.0.23（用户口径）：全部榜每小时取一次，盘上按四段留存（今日 24 时版 / 近 7 日 / 上周 7 日 / 更早每周 4 版） */
   try { startChartSnap(); } catch (e) { console.error('[chartSnap] start failed', e); }
   return ensureServer();
 }
+
+
+

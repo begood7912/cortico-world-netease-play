@@ -42,8 +42,9 @@ export const ENDPOINTS = {
  */
 export const MANIFEST = [
   // L1 接口层
-  { id: 'index', layer: 'L1', status: 'current', kind: 'internal', entry: ['index.js', 'world.js', 'events.js'], affects: ['panel', 'settings', 'chain', 'cards', 'reco', 'account', 'voice'], note: '包入口与装配；events.js 是事件自描述的唯一真源（推送与 describe 共用）' },
-  { id: 'tools', layer: 'L1', status: 'current', kind: 'internal', entry: ['tools.js'], affects: ['chain', 'account'], note: '七个工具的声明与结果格式化（0.2.91 加 netease_search）' },
+  { id: 'index', layer: 'L1', status: 'current', kind: 'internal', entry: ['index.js', 'world.js', 'events.js', 'envprompt.js'], affects: ['panel', 'settings', 'chain', 'cards', 'reco', 'account', 'voice'], note: '包入口与装配；events.js 是事件自描述的唯一真源（推送与 describe 共用）；envprompt.js 启动时把宿主那份 worlds\\netease-play\\ENV_PROMPT.md 副本对齐成包内这份（备份后覆盖），解决「包改了、宿主还读旧说明」' },
+  { id: 'tools', layer: 'L1', status: 'current', kind: 'internal', entry: ['tools.js', 'lastsongs.js'], affects: ['chain', 'account'], note: '工具 handler 与结果格式化；lastsongs.js 记最近一次列榜结果（TTL 10 分钟），让「放第一首/放某首」按榜单 id 直取' },
+  { id: 'intent', layer: 'L1', status: 'current', kind: 'mixed', endpoints: ['model'], entry: ['intent.js'], affects: ['chain', 'voice', 'panel'], note: '两个语义入口 netease_do / netease_help：硬规则 + 41 项能力 163 条例句的 1024 维向量路由（bge-m3，本地 Ollama），命中后转给内部 handler；向量缓存 data\\intent-vec.json、路由日志 data\\intent.log' },
   { id: 'panel', layer: 'L1', status: 'current', kind: 'internal', entry: ['panel.js'], affects: ['panel'], note: '面板四个页签的快照，只读' },
 
   // L2 业务层
@@ -51,7 +52,7 @@ export const MANIFEST = [
   { id: 'listen', layer: 'L2', status: 'current', kind: 'internal', entry: ['listening.js', 'listenstats.js'], affects: ['panel', 'chain', 'cards'], note: '采样节拍、30/60/90 触发、安静判定；listenstats.js 是听歌聚合表（唯一权威表，老流水只读一次迁移后归档）' },
   { id: 'cards', layer: 'L2', status: 'current', kind: 'mixed', endpoints: ['model', 'voice'], entry: ['cards.js', 'take.js', 'like.js', 'comment.js', 'her-reply.js', 'liked.js', 'lyric.js'], affects: ['panel', 'cards', 'voice'], note: '三张卡的生成、赞数、歌词、出声' },
   { id: 'reco', layer: 'L2', status: 'current', kind: 'mixed', endpoints: ['netease', 'model'], entry: ['recommend.js', 'chart.js', 'charts.js', 'qweather.js', 'wxreco.js', 'songpool.js'], affects: ['panel', 'reco'], note: '候选合并、打分、缓存与榜单目录；天气实况与「按天气挑歌」（卡片5）' },
-  { id: 'idle', layer: 'L2', status: 'current', kind: 'mixed', endpoints: ['model', 'voice', 'netease'], entry: ['idle.js', 'wants.js', 'quiet.js', 'answers.js'], affects: ['panel', 'cards', 'voice'], note: '安静提议、想听清单、气泡回弹' },
+  { id: 'idle', layer: 'L2', status: 'current', kind: 'mixed', endpoints: ['model', 'voice', 'netease'], entry: ['idle.js', 'risepick.js', 'wants.js', 'quiet.js', 'answers.js'], affects: ['panel', 'cards', 'voice'], note: '安静提议、想听清单、气泡回弹' },
 
   // L3 服务层（对端全部在这一层，业务层不许直接连）
   { id: 'netease', layer: 'L3', status: 'current', kind: 'endpoint', endpoints: ['netease'], entry: ['client.js', 'playlists.js', 'recoPlaylist.js', 'recoClear.js', 'songid.js'], affects: ['account', 'reco'], note: '客户端在不在、歌单读写、每天清零、歌曲 id 解析（账本/流水/排名页统一按 id 记）' },
@@ -64,7 +65,7 @@ export const MANIFEST = [
   /* 0.2.87（用户口径）：「听歌排名」后面那页「音乐搜索」——
      一次搜三家、三栏并列、四档相关度重排，点哪栏用哪栏的 MPV 后端。
      自己没有 adapter，三家的搜索各自留在 netease / kugou / qq 三块里。 */
-    { id: 'search', layer: 'L3', status: 'current', kind: 'internal', entry: ['searchpanel.js', 'chartcat.js', 'chartsnap.js', 'chartcovers.js'], affects: ['panel'], note: '音乐搜索页后端：榜单目录（三家人家接口现取，带封面/更新周期/曲目数，chartcat.js）、榜封面存本地（chartcovers.js，149 张约 1.1 MB，只补缺不刷新）、全部榜每小时三代快照（chartsnap.js）；旧的 searchpanel.js 只留历史' },
+    { id: 'search', layer: 'L3', status: 'current', kind: 'internal', entry: ['searchpanel.js', 'chartcat.js', 'chartsnap.js', 'chartcovers.js', 'chartrise.js', 'crossup.js'], affects: ['panel'], note: '音乐搜索页后端：榜单目录（三家人家接口现取，带封面/更新周期/曲目数，chartcat.js）、榜封面存本地（chartcovers.js，149 张约 1.1 MB，只补缺不刷新）、全部榜每小时四段快照（chartsnap.js，今日 24 时版 / 近 7 日 / 上周 7 日 / 更早按周留 4 周）；chartrise.js 比「上一整点 vs 这一整点」挑出每小时冲得最狠的那首（只读盘上的快照，不联网），risepick.js 是安静推歌的涨幅挑选；旧的 searchpanel.js 只留历史' },
   /* 3.0.5（用户口径）：此刻页进度条后面那颗「下载」—— 直链存本机 MP3/FLAC。
      取链复用 netease 那块（neteaseUrl），这里只管下载、校验、写标签、落盘。 */
   { id: 'download', layer: 'L3', status: 'current', kind: 'mixed', endpoints: ['netease'], entry: ['download.js'], affects: ['panel'], note: '下载当前这首：直链多 CDN 重试 + 大小校验 + ID3v2.3/FLAC 标签与封面，落 data/downloads，后台 job 报进度' },
@@ -150,3 +151,4 @@ export function assertRoutable(id) {
   }
   return b;
 }
+

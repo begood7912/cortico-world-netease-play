@@ -634,6 +634,8 @@ export async function peekNextWx(cfg, { exclude = [] } = {}) {
     rankOf: Number(it.s.rankOf) || 0,
     // 0.2.2（用户口径）：候选也要带来源榜，不能只剩一个孤零零的 #排名
     from: String(it.s.from || ''),
+    /* 4.0.33（用户口径「卡5 榜单标签没配色」）：来源音源也得跟着走，前端才知道该染哪种颜色 */
+    source: String(it.s.source || ''),
     sim: Math.round((Number(it.cos) || 0) * 1000) / 1000,
   })).filter((x) => x.name);
   return { name: s.name, artist: s.artist || '', id: s.id || '', line: cand.line, cands };

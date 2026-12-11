@@ -340,9 +340,12 @@ async function findSongmid(title, artist) {
       const sameTitle = n === t || (t.length >= 4 && (n.startsWith(t) || n.includes(t)) && n.length <= t.length + 6);
       const sameArtist = !!a && norm(x.singer).includes(a);
       const s = (n === t ? 4 : sameTitle ? 2 : 0) + (sameArtist ? 1 : 0);
-      return { x, s, ok: sameTitle, i };
+      return { x, s, ok: sameTitle, art: !a || sameArtist, i };
     })
-    .filter((o) => o.ok && !!str(o.x.songid))
+    /* 4.0.33（实测）：以前只要歌名对得上就收，歌手对不上也照收 ——
+       《晴天》王杰 被接到了周杰伦那首（songid 97773）的评论区。
+       有歌手名时就必须同歌手，宁可判没找到也不念别人的评论。 */
+    .filter((o) => o.ok && o.art && !!str(o.x.songid))
     .sort((p, q) => q.s - p.s || p.i - q.i);
   if (!hit.length) return null;
   /* 搜到一次就把 mid↔id 记住，下次这首歌（或同一位歌手换歌）直接查，不再搜。 */

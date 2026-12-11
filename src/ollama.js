@@ -40,10 +40,17 @@ export const VRAM_MODE_KIND = 'vram-mode';
  *   纯 CPU ctx1024   0.00 GB，稳态 1.28~1.41 s
  * 三个档的句子质量没有可见差别 —— 少塞几层只是变慢，不是变傻。
  * 卡① 本来就是「10 秒级可以接受」，所以 1.1 秒换 1.8 GB 显存是划算的。
+ *
+ * 2026-12-10 起 eco 的 numCtx 从 1024 抬到 4096：记忆工具的 ev3（三级总结）
+ * 也用 qwen3vl:4b + num_ctx 4096，两边必须同模型、同 num_ctx、同 num_gpu
+ * （ollama 的 runner 由这三项一起决定），否则会各起一个 runner 把 8 GB 显存挤爆。
+ * 实测（qwen3vl:4b，GPU 8 层，ctx4096，num_predict 60）：显存增量约 1.1 GB
+ * （整卡占用 3074→4217 MiB），首次含加载 3.86 s，之后稳态 0.23~0.25 s。
+ * 注意：别拿「不设 num_predict」的长回复去比延迟，那测的是生成字数不是模型速度。
  */
 export function vramPlan(cfg) {
   const m = String((cfg && cfg.vramMode) || 'auto').trim() || 'auto';
-  if (m === 'eco') return { numCtx: 1024, numGpu: 8 };
+  if (m === 'eco') return { numCtx: 4096, numGpu: 8 };
   if (m === 'cpu') return { numCtx: 1024, numGpu: 0 };
   return { numCtx: 2048, numGpu: undefined };
 }

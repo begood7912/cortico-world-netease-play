@@ -175,3 +175,50 @@ export async function audioOutput({ fresh = false } = {}) {
 export function cachedAudioOutput() {
   return cached ? cached.data : null;
 }
+
+/**
+ * 2026-12-10（用户口径「把 title 模式接上去」）：
+ * 只读播放器窗口标题（「歌名 - 歌手」），同一个 exe 的 `title` 参数，
+ * 一次扫进程表 + EnumWindows，实测 25ms 上下（旧路走 PowerShell 要 0.6~0.8 秒）。
+ *
+ * 契约跟 audioOutput 一致：失败/被策略拦/没有播放器窗口 → 空数组，绝不抛。
+ * 被策略拦的证据与 audioOutput 共用 `exeBlocked`，一处确诊另一处也不再撞。
+ */
+export function titles() {
+  return new Promise((resolve) => {
+    const done = (list) => resolve(Array.isArray(list) ? list : []);
+    if (!existsSync(EXE)) return done([]);
+    if (exeBlocked) return done([]);
+
+    const onFail = (why) => {
+      if (looksBlocked(why)) {
+        exeBlocked = { reason: String((why && (why.code ? why.code + '/ ' : '') + (why.message || why)) || 'unknown'), at: Date.now() };
+        if (!blockLogged) {
+          blockLogged = true;
+          external('audioout', 'exe-blocked', { reason: exeBlocked.reason, note: 'title 模式同样被拦；窗口标题退回 PowerShell' });
+        }
+      }
+      done([]);
+    };
+
+    let child = null;
+    try {
+      child = execFile(
+        EXE,
+        ['title'],
+        { timeout: 3000, windowsHide: true, encoding: 'utf8', maxBuffer: 256 * 1024, cwd: dirname(EXE) },
+        (err, stdout) => {
+          if (err) return onFail(err);
+          const j = parseLastJson(stdout);
+          if (!j || j.ok !== true || !Array.isArray(j.titles)) return done([]);
+          done(j.titles
+            .filter((t) => t && String(t.title || '').trim())
+            .map((t) => ({ proc: String(t.proc || ''), title: String(t.title || '').trim() })));
+        },
+      );
+    } catch (e) {
+      return onFail(e);
+    }
+    if (child && typeof child.on === 'function') child.on('error', onFail);
+  });
+}

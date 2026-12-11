@@ -1496,9 +1496,158 @@
 /* 右栏 */
 .npr-main { flex: 1 1 auto; min-width: 0; min-height: 0; display: flex; flex-direction: column; padding: 12px 16px 0; position: relative; overflow: hidden; }
 .npr-bar { display: flex; align-items: center; gap: 8px; min-height: 34px; padding-bottom: 8px; }
+/* 2026-12-09（用户口径）：顶栏「播放全部」——原来「刷新」那个位置。
+   注意：`.npr button` 那条重置（border:0/background:none/padding:0）特异性比单类高，
+   所以这里写成 `.npr .npr-pabtn`，不然只剩 height 生效、画出来是一行光字。 */
+.npr .npr-pabtn {
+  flex: 0 0 auto;
+  height: 26px;
+  padding: 0 12px;
+  border: 1px solid rgba(0, 0, 0, .16);
+  border-radius: 13px;
+  background: #fff;
+  color: #333;
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+  transition: background .15s ease, border-color .15s ease;
+}
+.npr .npr-pabtn:hover { background: #f5f6f8; border-color: rgba(0, 0, 0, .3); }
+.npr .npr-pabtn:disabled { opacity: .45; cursor: default; }
 .npr-vtitle { margin: 0; font-size: 16px; font-weight: 600; }
 .npr-vcnt { font-size: 11.5px; color: var(--npr-sub); font-variant-numeric: tabular-nums; }
 .npr-grow { flex: 1 1 auto; }
+/* 4.0.24（用户口径 2026-12-10）：排行榜页顶部两个标签 —— 榜单 / 跨平台变化。
+   徽标那个数字是「两平台以上同升」的条数，没有就不显示。 */
+.npr-tabs { display: flex; align-items: center; gap: 4px; padding: 2px 0 8px; }
+.npr .npr-tab {
+  position: relative;
+  height: 26px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 13px;
+  background: transparent;
+  color: var(--npr-sub);
+  font-size: 12.5px;
+  line-height: 1;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.npr .npr-tab:hover { background: #f0f2f5; }
+.npr .npr-tab.on { background: #e8ebef; color: var(--npr-ink); font-weight: 600; }
+.npr .npr-tabn {
+  font-style: normal;
+  font-size: 10.5px;
+  min-width: 16px;
+  height: 16px;
+  line-height: 16px;
+  padding: 0 5px;
+  border-radius: 8px;
+  background: #e05a4f;
+  color: #fff;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.npr-cross { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; padding-bottom: 12px; }
+.npr-crosssub { font-size: 11px; color: var(--npr-sub); padding: 2px 0 4px; }
+/* 跨平台页里的时间窗：小时 / 日 / 周 */
+.npr-wtabs { display: flex; align-items: center; gap: 4px; padding: 2px 0 4px; }
+.npr .npr-wtab {
+  height: 24px;
+  padding: 0 11px;
+  border: 0;
+  border-radius: 12px;
+  background: #f2f4f7;
+  color: var(--npr-sub);
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+}
+.npr .npr-wtab:hover { background: #eceff3; }
+.npr .npr-wtab.on { background: #e8ebef; color: var(--npr-ink); font-weight: 600; }
+/* 跨平台行里的涨跌：上红下绿，跟榜单行同一套色 */
+.npr .npr-crmeta-d { font-weight: 600; padding: 0 1px; }
+.npr .npr-crmeta-d.up { color: #d2402f; }
+.npr .npr-crmeta-d.down { color: #1a9c5b; }
+.npr .npr-cmplat { display: inline-block; }
+/* 三个源做成彩色小图标（网易云红 / 酷狗蓝 / QQ 绿），点哪个就用哪家放 */
+.npr .npr-schip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 20px;
+  padding: 0 7px 0 3px;
+  border: 0;
+  border-radius: 10px;
+  background: #f3f5f8;
+  cursor: pointer;
+}
+.npr .npr-schip:hover { background: #e9edf3; }
+.npr .npr-sic {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  border-radius: 7px;
+  color: #fff;
+  font-size: 9px;
+  font-style: normal;
+  font-weight: 700;
+  line-height: 1;
+}
+.npr .npr-schip-netease .npr-sic { background: #e60026; }
+.npr .npr-schip-kugou .npr-sic { background: #1aa7e8; }
+.npr .npr-schip-qq .npr-sic { background: #31c27c; }
+.npr .npr-srank { color: var(--npr-sub); font-size: 10.5px; }
+.npr .npr-cmct { font-size: 10.5px; color: var(--npr-sub); }
+.npr .npr-cmsep { display: inline-block; width: 5px; }
+/* 行里的歌名块改成按钮（原来整行一个按钮，现在左右分开点） */
+.npr .npr-crmain {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+  overflow: hidden;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+.npr-crosslist { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
+.npr .npr-crow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  height: 34px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+.npr .npr-crow:hover { background: #f2f4f7; }
+.npr-crmain { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 1px; overflow: hidden; }
+.npr-crt { font-size: 13px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.npr-cra { font-size: 11px; color: var(--npr-sub); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.npr-crmeta {
+  flex: 0 0 auto;
+  max-width: 62%;
+  font-size: 11px;
+  color: var(--npr-sub);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .npr-search {
   display: flex;
   align-items: center;
@@ -1761,7 +1910,7 @@
 }
 .npr-th { padding: 0 8px; white-space: nowrap; }
 .npr-th.r { text-align: right; font-variant-numeric: tabular-nums; }
-.npr-thead .npr-th:nth-child(1) { flex: 0 0 34px; }
+.npr-thead .npr-th:nth-child(1) { flex: 0 0 58px; }
 .npr-thead .npr-th:nth-child(2) { flex: 1 1 auto; }
 .npr-thead .npr-th:nth-child(3) { flex: 0 0 62px; }
 .npr-thead .npr-th:nth-child(4) { flex: 0 0 78px; }   /* 时长列：文案带源名（「时长 · 酷狗」）要一行放得下 */
@@ -1781,7 +1930,18 @@
 .npr-row:nth-child(odd) { background: var(--npr-zebra); }
 .npr-row:hover { background: #f2f5f7; }
 .npr-row.playing { background: #eff8f2; }
-.npr-row .npr-rk { flex: 0 0 34px; padding-left: 12px; font-size: 12px; color: var(--npr-sub); font-variant-numeric: tabular-nums; }
+.npr-row .npr-rk { flex: 0 0 58px; padding-left: 12px; font-size: 12px; color: var(--npr-sub); font-variant-numeric: tabular-nums; }
+/* 名次 + 涨跌：上升红（国内看盘口径）、下降绿；持平和缺基线都不画 */
+.npr-row .npr-rk { display: flex; align-items: center; gap: 3px; }
+.npr-rkn { font-variant-numeric: tabular-nums; }
+.npr-dlt { font-size: 9.5px; line-height: 1; white-space: nowrap; }
+.npr-dlt.up { color: #d2402f; }
+.npr-dlt.down { color: #1a9c5b; }
+/* 新上榜：绿字 NEW（用户口径 2026-12-09） */
+.npr-new { font-size: 9px; font-weight: 700; color: #1a9c5b; letter-spacing: .3px; }
+.npr-cmpv .npr-new { font-size: 8.5px; }
+/* 涨跌数字统一右对齐成「+N / -N」，短数字也占同宽，列才对得齐 */
+.npr-rk .npr-dlt, .npr-cmpv .npr-dlt { min-width: 26px; text-align: right; }
 .npr-row.top .npr-rk { color: #d0553d; font-weight: 600; }
 .npr-mid { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 10px; padding: 0 8px; }
 .npr-cv {
@@ -1798,6 +1958,8 @@
 .npr-txt { display: flex; flex-direction: column; min-width: 0; gap: 2px; }
 .npr-nm { font-size: 13px; line-height: 1.35; color: var(--npr-ink); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .npr-row.playing .npr-nm { color: #1a9c5b; }
+.npr-vip { display: inline-block; margin-left: 4px; padding: 0 3px; border-radius: 3px; font-size: 9.5px; line-height: 13px; vertical-align: 1px;
+  color: #c08a00; border: 1px solid rgba(192,138,0,.45); background: rgba(255,196,0,.10); letter-spacing: .2px; }
 .npr-ar { font-size: 11.5px; line-height: 1.3; color: var(--npr-sub); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .npr-tags { display: inline-flex; gap: 3px; flex: 0 0 auto; }
 .npr-tag { font-size: 10px; line-height: 15px; padding: 0 4px; border-radius: 3px; color: #fff; }
@@ -1817,6 +1979,15 @@
 /* 单列模式：行里的时长格跟表头「时长 · XX」同宽（78px），右边缘才对得齐；
    dur3 三列模式由下面 .npr-duk 的 54px 覆盖。 */
 .npr-row .npr-du { flex: 0 0 78px; }
+
+/* 排行榜三列对比名次（上周 / 昨天 / 上一小时）：表头和行用同一套宽度，右对齐 */
+.npr-thead .npr-th.npr-cmp3 { flex: 0 0 auto; padding: 0 4px; }
+.npr-cmp3 { display: inline-flex; justify-content: flex-end; gap: 4px; flex: 0 0 auto; padding: 0 4px; }
+.npr-cmph, .npr-cmpv { flex: 0 0 46px; text-align: right; font-variant-numeric: tabular-nums; }
+.npr-cmph { font-size: 11px; color: var(--npr-sub); }
+.npr-cmpv { font-size: 11.5px; color: #4a5058; padding-top: 1px; display: inline-flex; justify-content: flex-end; align-items: center; gap: 2px; }
+.npr-cmpv .npr-dlt { font-size: 11px; font-weight: 600; }
+.npr-cmpv.off { color: var(--npr-sub); opacity: .45; }
 
 /* 2026-12-05（用户口径）：网页版把「时长」拆成 网易云 / 酷狗 / QQ 三列。
    面板里只有一列（.npr-du，按当前音源取、缺就留空）；
@@ -2216,3 +2387,221 @@
 .np-ly-th-sc.on { border-color: rgba(217,45,122,.85); background: rgba(217,45,122,.12); }
 .np-ly-th-i { flex: 0 0 auto; width: 12px; height: 12px; border-radius: 3px; border: 1px solid rgba(127,127,127,.45); }
 .np-ly-th-b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ===== 4.0.28 此刻页照「陪听记忆」两栏骨架 =====
+   左栏 232px：标题 + 这一首的大封面与名字 + 底部小字；
+   右主区滚动放卡，控制条压在最底下那条（跟记忆 / 榜单页底部播放条一个位置）。 */
+.np-now3 .npr-side { flex: 0 0 232px; width: 232px; }
+.np-side-hero { display: flex; flex-direction: column; gap: 10px; padding: 0 6px 14px; }
+.np-side-hero .np-cov { width: 100%; height: auto; aspect-ratio: 1 / 1; border-radius: 10px; font-size: 44px; }
+.np-side-hero .np-covtxt { gap: 4px; }
+.np-side-hero .np-eyebrow { font-size: 11px; }
+.np-side-hero .np-line { flex-direction: column; align-items: flex-start; gap: 2px; }
+.np-side-hero .np-title { font-size: 16.5px; line-height: 1.3; }
+.np-side-hero .np-sub { font-size: 12px; }
+.np-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 4px 0 10px; display: flex; flex-direction: column; gap: 10px; }
+.np-dock { flex: 0 0 auto; margin: 0 -16px; padding: 10px 16px 12px; border-top: 1px solid var(--npr-line); background: #fff; }
+.np-dock .np-ctl { margin: 0; }
+.np-now3 .np-cols { flex-wrap: wrap; }
+.np-now3 .np-card { border-radius: 10px; }
+/* 宽卡在竖向 flex 里别再被拉伸（否则卡里会出现一大块空白） */
+.np-now3 .np-body > .np-card-wide,
+.np-now3 .np-body > .np-cols { flex: 0 0 auto; }
+/* 三张卡按内容高度，不跟整行拉齐（否则内容少的卡底下拖一大块空） */
+.np-now3 .np-cols { align-items: flex-start; }
+/* ===== 4.0.29 底部播放控件：带框窗口（边线取主题主色）+ 2×2 四格封面 =====
+   用户口径：播放控件整条用一个带框的窗口框起来，边线用主题主色；封面从 1 格改 4 格。 */
+.np-dock-box {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--accent, #d92d7a);
+  border-radius: 12px;
+  background: #fff;
+}
+.np-dock-cv {
+  flex: 0 0 76px;
+  width: 76px;
+  height: 76px;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  grid-template-rows: 1fr 1fr;
+  gap: 2px;
+  border-radius: 7px;
+  overflow: hidden;
+  background: #eef1f6;
+}
+.np-dock-cell { position: relative; overflow: hidden; background: #eef1f6; }
+.np-dock-ci { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity 160ms ease; }
+.np-dock-ci.on { opacity: 1; }
+/* 同一张封面切四个象限：左上 / 右上 / 左下 / 右下 */
+.np-dock-cell:nth-child(1) .np-dock-ci { object-position: 0% 0%; }
+.np-dock-cell:nth-child(2) .np-dock-ci { object-position: 100% 0%; }
+.np-dock-cell:nth-child(3) .np-dock-ci { object-position: 0% 100%; }
+.np-dock-cell:nth-child(4) .np-dock-ci { object-position: 100% 100%; }
+.np-dock-col { flex: 1 1 auto; min-width: 0; }
+/* 4.0.29 微调：封面放到 84（每格 41），行距收紧一点，让控件尽量排两行 */
+.np-dock-cv { flex: 0 0 84px; width: 84px; height: 84px; }
+.np-now3 .np-dock .np-ctl { row-gap: 6px; }
+.np-now3 .np-dock-box { padding: 11px 12px; }
+/* ===== 4.0.29 收正（用户口径）：封面是一张图放大 4 倍，不是四张拼格 =====
+   旧口径里做过 2×2 四格，用户否掉：图片放大即可。这里覆盖掉那几条网格规则。 */
+.np-dock-cv { display: block; flex: 0 0 108px; width: 108px; height: 108px; border-radius: 8px; }
+.np-dock-cell { display: none; }
+.np-now3 .np-dock-cv .np-dock-ci { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: center; }
+/* 4.0.30 收正：封面就一张，尺寸放大到 4 倍（原 52px → 208px），不再是拼格 */
+.np-dock-cv {
+  position: relative;
+  overflow: hidden;
+  display: block;
+  flex: 0 0 208px;
+  width: 208px;
+  height: 208px;
+  border-radius: 10px;
+}
+.np-now3 .np-dock-cv .np-dock-ci { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: center; }
+/* ===== 4.0.31 去掉左栏，回到单栏；带框窗口打头，控件回原位 ===== */
+.np-now1 .np-dock { border: 0; margin: 0; padding: 0; background: none; }
+.np-dock-col { display: flex; flex-direction: column; gap: 8px; min-width: 0; flex: 1 1 auto; }
+.np-now1 .np-dock-box { align-items: flex-start; }
+.np-now1 .np-dock-box .np-hero { gap: 10px; }
+/* ===== 4.0.32 此刻页左右结构：左栏整条放播放控件，右主区滚卡片 =====
+   左栏加宽到 300，控件在窄栏里竖排：封面满栏、名字居中、按钮居中，音量与进度各占一整行。 */
+.np-now2 .npr-side { flex: 0 0 300px; width: 300px; padding: 14px 14px 10px; gap: 0; }
+.np-now2 .npr-h1 { margin: 0 0 10px 2px; }
+.np-now2 .np-dock-box { flex-direction: column; align-items: stretch; gap: 10px; padding: 12px; }
+.np-now2 .np-dock-cv { flex: 0 0 auto; width: 100%; height: auto; aspect-ratio: 1 / 1; }
+.np-now2 .np-dock-col { gap: 10px; }
+.np-now2 .np-hero { flex-direction: column; align-items: center; text-align: center; gap: 3px; }
+.np-now2 .np-line { flex-direction: column; align-items: center; gap: 1px; text-align: center; }
+.np-now2 .np-title { font-size: 17px; }
+.np-now2 .np-sub { font-size: 12px; }
+.np-now2 .np-ctl { justify-content: center; gap: 6px; margin: 0; }
+.np-now2 .np-ctl-vol, .np-now2 .np-ctl-prog { width: 100%; }
+.np-now2 .np-ctl-volrange { flex: 1 1 auto; width: auto; min-width: 90px; }
+.np-now2 .np-ctl-progrange { flex: 1 1 auto; width: auto; min-width: 90px; }
+.np-now2 .np-ctl-via { font-size: 10.5px; opacity: .9; }
+.np-now2 .np-body { padding: 2px 0 10px; gap: 10px; }
+.np-now2 .np-body > .np-card-wide, .np-now2 .np-body > .np-cols { flex: 0 0 auto; }
+.np-now2 .np-cols { align-items: flex-start; }
+.np-now2 .np-foot { margin-top: 8px; }
+/* 右主区窄了些，三张卡压成一排；左栏小字沉到最底下 */
+.np-now2 .np-card { flex: 1 1 160px; min-width: 150px; }
+.np-now2 .np-foot { margin-top: auto; }
+/* ===== 4.0.33 左栏细节：页名位置放「菱此刻在陪听」（字号照原「此刻」= 15/600），按钮改图标 ===== */
+.np-now2 .np-eyebrow { margin: 0 0 10px 2px; font-size: 15px; font-weight: 600; letter-spacing: .2px; color: var(--npr-ink); }
+.np-now2 .np-ctl-ico {
+  flex: 0 0 auto;
+  width: 34px;
+  min-width: 34px;
+  height: 34px;
+  padding: 0;
+  border-radius: 17px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.np-now2 .np-ctl-main { width: 44px; min-width: 44px; height: 44px; border-radius: 22px; background: var(--accent, #d92d7a); border-color: transparent; color: #fff; }
+.np-now2 .np-ctl-main:hover:not(:disabled) { border-color: transparent; opacity: .92; }
+.np-now2 .np-ctl-dl { min-width: 34px; }
+.np-now2 .np-ctl-dl.np-ctl-busy { width: auto; min-width: 52px; font-size: 11.5px; }
+/* 4.0.33（用户口径「位置不对」）：此刻页控制条分行，别再靠 flex-wrap 碰运气 */
+.np-now2 .np-ctl { flex-direction: column; flex-wrap: nowrap; align-items: stretch; gap: 5px; }
+.np-now2 .np-ctl-badges { display: flex; gap: 6px; justify-content: center; flex-wrap: wrap; }
+.np-now2 .np-ctl-btns { display: flex; align-items: center; justify-content: center; gap: 10px; margin: 3px 0 4px; }
+.np-now2 .np-ctl-mode.np-ctl-mode-off { opacity: .55; }
+/* 4.0.33（用户口径）：卡② 卡③ 并一行，卡④「别人怎么说」单独占一整行 */
+.np-now2 .np-cols {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  align-items: start;
+  gap: 10px;
+}
+.np-now2 .np-cols > .np-card { min-width: 0; }
+.np-now2 .np-cols > .np-card:nth-child(3) { grid-column: 1 / -1; }
+/* 4.0.33（用户口径「大小对齐」）：卡② 卡③ 两栏高度拉齐（内容顶对齐，卡片等长） */
+.np-now2 .np-cols { align-items: stretch; }
+.np-now2 .np-cols > .np-card { height: 100%; }
+/* 4.0.33（用户口径）：此刻页卡①~卡⑤ 的边框取「AI 行」那一格（= accent-2），
+   跟播放窗那条「当前歌词」的边线错开一个色，别整页一个色。 */
+.np-now2 .np-card { border-color: var(--accent-2, #f2762e); }
+/* 4.0.33（用户口径）：抬头第一个字（宿主名字，来自 herName）跟主题色，后面正文照旧 */
+.np-eyebrow-name { color: var(--accent, #4562f5); }
+/* 4.0.33（用户口径）：榜名小格按源上色，取各家主色（跟记忆页小标签同一套）
+   网易云红 / 酷狗蓝 / QQ 绿；每日推荐等没有源的保持原来的灰。 */
+.np-rc-from-ne { color: #c62f2f; border-color: rgba(198, 47, 47, .45); background: rgba(198, 47, 47, .07); }
+.np-rc-from-kg { color: #1a8fe3; border-color: rgba(44, 162, 240, .45); background: rgba(44, 162, 240, .07); }
+.np-rc-from-qq { color: #21a861; border-color: rgba(49, 194, 124, .45); background: rgba(49, 194, 124, .08); }
+/* 4.0.33（用户口径）：控制按钮分两行 —— 上一首/播放/下一首；随机、下载、播放列表 */
+.np-now2 .np-ctl-alt { margin: 2px 0 6px; }
+.np-now2 .np-ctl-alt .np-ctl-dl { min-width: 34px; }
+/* 4.0.33（用户口碑）：左右对齐 —— 左栏顶边与右侧卡片顶边同一条线（12px），
+   「菱此刻在陪听」从裸文字改成单独一个带框的小条（边框取主题色，与播放窗同款圆角）。 */
+.np-now2 .npr-side { padding: 12px 14px 10px; }
+.np-now2 .np-eyebrow {
+  margin: 0 0 10px;
+  padding: 8px 12px;
+  border: 1px solid var(--accent, #d92d7a);
+  border-radius: 12px;
+  box-sizing: border-box;
+  width: 100%;
+}
+.np-now2 .np-side-head { width: 100%; }
+/* 4.0.33（用户口径）：「换一批」加框，形状照那张 TOP500 小牌 —— 圆角方框、淡底、同色字；
+   框与字取「下一句」那一格（speak → --ink-soft）。 */
+.np-now2 .np-rc-again {
+  border-radius: 7px;
+  padding: 2px 10px;
+  border: 1px solid var(--ink-soft, #5c5c62);
+  background: color-mix(in srgb, var(--ink-soft, #5c5c62) 7%, #fff);
+  color: var(--ink-soft, #5c5c62);
+}
+.np-now2 .np-rc-again:hover {
+  border-color: var(--ink-soft, #5c5c62);
+  background: color-mix(in srgb, var(--ink-soft, #5c5c62) 14%, #fff);
+  color: var(--ink-soft, #5c5c62);
+}
+/* 4.0.33（用户口径）：此刻页几张卡的标题（今天听点什么 / 她听这首歌时 / 她听完什么感觉 / 别人怎么说）
+   字号统一到左栏「菱此刻在陪听」那一行（15px / 600），一行行看着齐。
+   换一批那颗按钮也跟着放到同一号，免得夹在标题行里显小。 */
+.np-now2 .np-card h3 { font-size: 15px; font-weight: 600; letter-spacing: .2px; }
+.np-now2 .np-rc-again { font-size: 13px; padding: 3px 12px; }
+/* 4.0.33（用户口径）：左栏小条的高度收到和右卡标题行（含「换一批」那颗钮）一致，
+   原来内边距 8 上下，整条比右边标题行高一截。 */
+.np-now2 .np-eyebrow { padding: 5px 12px; line-height: 1.45; }
+/* 再收一点：小条高度对齐右卡标题行（30px），上下内边距 3 */
+.np-now2 .np-eyebrow { padding: 3px 12px; line-height: 1.4; }
+/* 左栏容器从页签条下沿（47）起算，右主区从 49 起算 —— 左边多补 2px，两块顶边才真正齐 */
+.np-now2 .npr-side { padding-top: 14px; }
+/* 右卡圆角是 10px，左栏小条原来 12px，圆角不同看着高度也不一样 —— 统一 10px，
+   上下边距 3.5 把外高收到正好 30px（与右卡标题行同高）。 */
+.np-now2 .np-eyebrow { border-radius: 10px; padding: 3.5px 12px; line-height: 1.4; }
+/* 文字才是要齐的：右卡标题从卡片上沿缩进 12px，左栏小条却贴在 61，
+   于是字的中线差 9px。左栏上边距补到 23，两行字的基线才对上。 */
+.np-now2 .npr-side { padding-top: 23px; }
+/* 右主区分两段：上段 卡①/卡⑤（全宽的那些），下段 卡②③④ 那张两列网格，
+   两段之间一条浅线分开，免得一长串卡连着看不出分组。 */
+.np-now2 .np-body > .np-cols {
+  margin-top: 4px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line, #e3e3e6);
+}
+/* 用户口径：以「边框」齐为准 —— 左栏小条的框顶边跟右卡框顶边同一条线（都是 61） */
+.np-now2 .npr-side { padding-top: 14px; }
+/* 两个都要齐：框顶边贴 61，字的中线也对到右卡标题的 85。
+   做法：小条顶边仍是 61，靠上内边距把字压到卡片标题的基线高度（框因此比标题行高一点）。 */
+.np-now2 .np-eyebrow {
+  height: auto;
+  padding: 13px 12px 3px;
+  line-height: 1.4;
+  border-radius: 10px;
+}
+/* 用户口径：左边上面那条 —— 文字在框里居中，框内上下空白一样（不再为了对右卡标题而偏下）。
+   上下各 4px，外高 31，跟右卡标题行（30）基本等高。 */
+.np-now2 .np-eyebrow {
+  padding: 4px 12px;
+  line-height: 1.4;
+  display: flex;
+  align-items: center;
+}

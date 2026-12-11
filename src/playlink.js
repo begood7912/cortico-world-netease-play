@@ -105,6 +105,10 @@ const ARTIST_SEP = /[\/\\、,，&＆丨|×]+|\b(?:feat|ft|vs)\.?\s*/i;
 
 function artistNames(text) {
   return str(text)
+    /* 2026-12-10：QQ 的歌手常带别名括号「邱振哲 (Qiu Pika)」，
+       原来括号里的英文会把整串拼成 qiupika 一整块，跟「邱振哲」一个字都对不上，
+       于是明明搜到同一首也报「没有这首歌」。这里先把括号/方括号里的别名扔掉。 */
+    .replace(/[（(【\[][^）)】\]]*[）)】\]]/g, ' ')
     .split(ARTIST_SEP)
     .map((x) => normArtist(x))
     .filter(Boolean);
@@ -118,7 +122,9 @@ function artistHit(candArtist, wantArtist) {
   const set = new Set(c);
   const hit = w.filter((a) => set.has(a)).length;
   const max = Math.max(w.length, c.length);
-  return hit / max > 0.6;
+  if (hit / max > 0.6) return true;
+  /* 去掉别名后仍整串不等时，再给一次「包含」的机会（名字≥3 个字，避免短名乱撞） */
+  return w.some((a) => a.length >= 3 && c.some((x) => x.includes(a) || a.includes(x)));
 }
 /**
  * 0.2.85（用户口径）：点歌名必须**歌名完全一致 + 歌手对得上**才算这一首。

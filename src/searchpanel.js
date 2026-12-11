@@ -117,6 +117,9 @@ const KG_FIELDS = (it) => ({
   hash: str(it.hash), sqHash: str(it.sqHash), highHash: str(it.highHash),
   albumId: str(it.albumId), mixSongId: str(it.mixSongId),
   cover: str(it.cover),
+  /* 2026-12-11：酷狗搜索结果带语种（国语/粤语/英语/日语…），一路带到列表与选播里，
+     这样才能「搜粤语歌」并只留粤语那几条。 */
+  ...(it.lang ? { lang: str(it.lang) } : {}),
 });
 const QQ_FIELDS = (it) => ({
   songmid: str(it.songmid), mediaMid: str(it.mediaMid), songid: str(it.songid),

@@ -76,7 +76,8 @@ pnpm add cortico-world-netease-play
 |---|---|
 | 包名 | `cortico-world-netease-play`（World id `netease-play`） |
 | npm 账号 | `begood7912`（`104105@qq.com`），已开 2FA |
-| 发布专用配置 | `C:\Users\begoo\.npmrc-npmjs`（granular token `publish-netease-play1012`，权限 **Read and write (stage only)**，勾了 bypass 2FA；**token 会过期，过期就重新生成**） |
+| 发布专用配置 | `C:\Users\begoo\.npmrc-npmjs`（granular token `publish-netease-play-1210`，权限 **Read and write (publish and stage)**，只授权 `cortico-world-netease-play`；旧 token `publish-netease-play1012` 已换成它，**token 会过期，过期就重新生成**） |
+| 发版必须带 `--userconfig` | **只用 `--userconfig=C:\Users\begoo\.npmrc-npmjs` 发布**；默认 `C:\Users\begoo\.npmrc` 里那串也跟着换成了同一个新 token，但它是日常/镜像用的，别拿它当发版入口（2026-12-10 就是漏了这个参数，用默认配置里的过期 token 报 401） |
 | Node / npm | `D:\Dev\node\node.exe`、`D:\Dev\node\npm.cmd`（v22 / npm 12） |
 | Git | `D:\Git\cmd\git.exe`，远端 `https://github.com/begood7912/cortico-world-netease-play.git` |
 | 开发目录 | `D:\Dev\coopanion-world-netease-play`（宿主以 `link:D:/Dev/...` 挂载，改完重载插件即生效） |
@@ -149,6 +150,8 @@ D:\Dev\node\npm.cmd publish --userconfig='C:\Users\begoo\.npmrc-npmjs' --registr
 |---|---|---|---|
 | 3.0.3 | `npm publish` 直发 | 2026-12-02 05:25Z / 12-02 13:25 | 10.9.9 |
 | 3.0.14 | `npm publish` 直发 | 2026-12-03 00:28Z / 12-03 08:28 | 12.2.3 |
+| 4.0.21 / 4.0.22 | `npm publish` 直发（带 `--userconfig` 指 `.npmrc-npmjs`） | 2026-12-09 06:07Z / 06:18Z（14:07 / 14:18） | 12.x |
+| 4.0.25 | `npm publish` 直发 | 2026-12-10 08:57Z / 16:57 | 12.x |
 
 两次都是「一条命令、没要验证码、没走网页」。注意服务端返回的是 `PUT … 202 Accepted`，
 CLI 会打「being processed and may take a few minutes」——**这不是失败**，实测约 1–3 分钟后
@@ -156,6 +159,8 @@ CLI 会打「being processed and may take a few minutes」——**这不是失�
 
 - 直发报 `E403 E_STAGE_REQUIRED` 才退到暂存：`npm stage publish --userconfig=… --registry …`，
   成功打印 `has been staged with id <uuid>`、`status: validating`，再去网页 Approve。
+- 直发报 `E401` / `E404`：先看**用没带 `--userconfig`**。默认 `C:\Users\begoo\.npmrc` 曾经揣着一串 9 月就过期的
+  token，不带参数发布会被它挡成 401（2026-12-10 踩过）；发布永远走 `.npmrc-npmjs`，`whoami` 先确认是 `begood7912`。
 - **别用镜像 registry**：`extensions\.npmrc` 里是 `registry=https://registry.npmjs.org`，发布也走官方。
 
 **bypass-2FA 到底免了什么（2026-12 核对口径，别记错）**

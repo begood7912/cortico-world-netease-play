@@ -42,11 +42,21 @@ let askMode = null;
  * 问之前先记一笔「这次弹了几项」。
  * 两项版：① 播放此刻 ② 不播放； 三项版：① 听《X》 ② 换另外一首 ③ 不播放。
  */
-export function setAskMode({ twoOnly, pick } = {}) {
+export function setAskMode({ twoOnly, pick, allList, kind } = {}) {
   askMode = {
     at: Date.now(),
     twoOnly: !!twoOnly,
+    kind: String(kind || ''),
     pick: pick ? { name: String(pick.name || ''), artist: String(pick.artist || '') } : null,
+    allList: (Array.isArray(allList) ? allList : [])
+      .filter((p) => p && p.name)
+      .slice(0, 5)
+      .map((p) => ({
+        name: String(p.name || ''),
+        artist: String(p.artist || ''),
+        id: String(p.id || ''),
+        source: String(p.source || ''),
+      })),
   };
   try {
     appendFileSync(MODE_FILE, '', 'utf8');
@@ -66,15 +76,29 @@ function readAskMode() {
   return askMode;
 }
 
-/** 选项序号 → 语义（play / quiet / later）。 */
-function intentOf(index, twoOnly) {
+/** 选项序号 → 语义（play / quiet / later / all）。 */
+function intentOf(index, mode) {
   if (!index) return '';
+  const twoOnly = !!(mode && mode.twoOnly);
+  // 2026-12-09（用户口径，报歌那次）：① 放《第一首》 ② 全都放 ③ 等一会再说。
+  // 这一版第二项是「全都放」，不是「一直安静」——标题文本里也写明了一次几项。
+  const isAll = !twoOnly && !!(mode && mode.kind === 'chart-all');
   if (index === 1) return 'play';
+  if (isAll) {
+    if (index === 2) return 'all';
+    if (index === 3) return 'later';
+    return '';
+  }
   // 0.0.1.6.36 用户口径：① 放 ② 一直保持安静 ③ 等一会再说；点叉 = 第二个。
   if (twoOnly) return index === 2 ? 'quiet' : '';
   if (index === 2) return 'quiet';
   if (index === 3) return 'later';
   return '';
+}
+
+/** 现在这次弹窗的形状（选项语义换算用，也对外给「全都放」拿那几首）。 */
+export function currentAsk() {
+  return readAskMode();
 }
 
 let timer = null;
@@ -123,7 +147,7 @@ function scan(store, onAnswer) {
     const index = m ? Number(m[1]) : 0;
     const option = m && m[2] ? String(m[2]) : '';
     const mode = readAskMode();
-    const intent = ours ? intentOf(index, !!(mode && mode.twoOnly)) : '';
+    const intent = ours ? intentOf(index, mode) : '';
     const tsMs = Date.parse(String(e.ts || ''));
     const ageMs = Number.isFinite(tsMs) ? Date.now() - tsMs : -1;
     // 只有「刚刚点的」才允许触发动作（0.0.1.6.28）。

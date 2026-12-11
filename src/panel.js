@@ -11,6 +11,7 @@
  */
 import { readLedger, playSongs } from './python.js';
 import { logPath } from './store.js';
+import { event } from './log.js';
 import { playSong, logPlay } from './play.js';
 import { playOnBackend } from './playerplay.js';
 import { setKugouQueue, clearKugouQueue } from './kgqueue.js';
@@ -47,6 +48,9 @@ import { chartIdsOf, chartSourceOf } from './chart.js';
 import { chartCatalogLive } from './chartcat.js';
 import { catCoverDataUrl, coverDataUrls } from './chartcovers.js';
 import { compareSnap, ensureSnap, snapStatus, snapshotAllCharts } from './chartsnap.js';
+/* 4.0.24（用户口径 2026-12-10）：跨平台变化 —— 三源同升 / 今日涨幅 / 新歌 / 还可以听。
+   同步轮结束自动算一份落盘，这里只读。 */
+import { digestView, recomputeDigest, readDigest } from './crossup.js';
 /* 3.0.5：此刻页进度条后面那个「下载」—— 直链下载 + ID3/FLAC 标签（把云主机 np_dl.mjs 搬进 src）。
    3.0.6：加「下载目录」设置与系统选目录对话框。 */
 import { dlStart, dlStatus, dlOpen, dlDirOf } from './download.js';
@@ -86,6 +90,8 @@ import { applyPick } from './recoPick.js';
 import { remember, resolveMany, cachedId } from './songid.js';
 /* 0.2.71：此刻页要认得出「MPV 里正在放的其实是 QQ 的歌」—— 来源判到实际曲目，不只看设置。 */
 import { current as mpvCurrent, playUrl as mpvPlayUrl } from './mpvio.js';
+/* 4.0.33：判断「正在放的这条是不是本机文件」——卡④ 拿它决定评论去哪家查。 */
+import { isLocalPath } from './localplay.js';
 
 
 /**
@@ -282,6 +288,89 @@ async function rankArtistPlayAll(cfg, artistName) {
   if (!j.ok) return { ok: false, error: j.error || '没放成', count: tracks.length };
   if (!j.played) return { ok: false, error: '加进歌单了，但没放起来', count: tracks.length };
   return { ok: true, count: tracks.length, queued: tracks.length, message: `正在播放第 1 首，后面 ${tracks.length - 1} 首已加入歌单` };
+}
+
+/**
+ * 2026-12-09（用户口径）：排行榜页顶栏加「播放全部」——
+ * 把当前这个榜的歌从第一首开始放，后面的全部排进队列。
+ *
+ * · 放哪一路：按歌所属的源（网易云→MPV·网易云 / 酷狗→MPV·酷狗 / QQ→MPV·QQ），
+ *   榜里的 id 都是那一家自己的 id，直接按 id 放，不再按歌名重搜一遍。
+ * · 顺序：第一首立刻放（等结果）；剩下的在后台一首首 enqueue，
+ *   不让 200 首把这次调用挂几十秒 —— 前端点完就能看到第一首在放。
+ */
+async function rankBoardPlayAll(cfg, a) {
+  const BACKEND_OF = { netease: 'mpv-netease', kugou: 'mpv-kugou', qq: 'mpv-qq' };
+  const boardSrc = String((a && a.source) || 'netease').toLowerCase();
+  const needs = playerNeeds(cfg);
+  const songs = (Array.isArray(a && a.items) ? a.items : [])
+    .map((it, i) => ({
+      name: String((it && (it.name || it.title)) || '').trim(),
+      title: String((it && (it.name || it.title)) || '').trim(),
+      artist: String((it && it.artist) || '').trim(),
+      id: String((it && it.id) || '').trim(),
+      source: String((it && it.source) || boardSrc).toLowerCase(),
+      rank: Number(it && it.rank) || i + 1,
+    }))
+    .filter((s) => s.name)
+    .slice(0, 300);
+  if (!songs.length) return { ok: false, error: '这个榜还没取到歌', count: 0 };
+
+  /* 客户端后端（网易云客户端）没有 enqueue 这条路：走 playSongs 一次加进歌单更稳 */
+  if (needs.id === 'netease-client') {
+    const out = await playSongs({
+      playlist: (cfg && cfg.playlist) || '',
+      songs: songs.map((s) => ({ name: s.name, artist: s.artist, id: s.id })),
+      auto: false,
+      dryRun: false,
+      cdpPort: cfg && cfg.cdpPort,
+      favAt: cfg && cfg.favThreshold,
+      autoFav: !(cfg && cfg.autoFav === false),
+      allowRestart: !!(cfg && cfg.allowRestart === true),
+    });
+    const j = out && out.result;
+    if (!j || !j.ok) return { ok: false, error: (j && j.error) || '没放成', count: songs.length };
+    return { ok: true, count: songs.length, queued: songs.length - 1, message: `正在播放第 1 首，后面 ${songs.length - 1} 首已加入歌单` };
+  }
+
+  const backendOf = (s) => BACKEND_OF[s.source] || (needs && needs.id) || 'mpv-netease';
+  const first = songs[0];
+  /* 2026-12-10（用户口径）：点「播放全部」先把现有播放列表整个清空，再从第一首开始排。
+     MPV 这路就是 playUrl 的 listMode='clear'：它会把 MPV 里的 playlist 换掉、
+     并把内存队列重置成只有这一首（失败时不会动旧队列，所以第一首放不成也不会白清）。 */
+  clearKugouQueue();
+  const clearCfg = { ...(cfg || {}), mpvListMode: 'clear' };
+  let r = null;
+  try {
+    r = await playOnBackend(clearCfg, { title: first.name, artist: first.artist, id: first.id, direct: true }, 'user', backendOf(first), { enqueue: false });
+  } catch (e) {
+    r = { ok: false, message: String((e && e.message) || e) };
+  }
+  if (!r || r.ok === false) {
+    return { ok: false, error: (r && (r.message || r.reason)) || '第一首没放成', count: songs.length };
+  }
+
+  /* 后面的一首首入队：不 await，失败了也只是少几首，第一首已经在放 */
+  let queued = 0;
+  let failed = 0;
+  void (async () => {
+    for (const s of songs.slice(1)) {
+      try {
+        const one = await playOnBackend(cfg, { title: s.name, artist: s.artist, id: s.id, direct: true }, 'user', backendOf(s), { enqueue: true });
+        if (one && one.ok !== false) queued += 1;
+        else failed += 1;
+      } catch {
+        failed += 1;
+      }
+    }
+    event('play.boardAll', { total: songs.length, queued, failed });
+  })();
+  return {
+    ok: true,
+    count: songs.length,
+    cleared: true,
+    message: `原播放列表已清空 · ${r && r.message ? `${r.message} · ` : ''}后面 ${songs.length - 1} 首正在排队`,
+  };
 }
 
 /** 账本里的时间格式是 "YYYY-MM-DD HH:MM"，浏览器解析不保证，统一转 ISO。 */
@@ -620,6 +709,12 @@ async function nowSnapshot(cfg, ctx, fresh = true) {
     const cur = mpvCurrent() || null;
     const curSrc = String((cur && cur.source) || '').trim().toLowerCase();
     if (curSrc === 'qq' || curSrc === 'kugou' || curSrc === 'netease') csrc = curSrc;
+    /* 4.0.33（用户口径「本地的评论就没了」）：本地文件（下好的 MP3/FLAC）只剩一个来源标记，
+       没有那家的 songid/songmid，照来源去查评论区经常搜不到（QQ 那侧偶发搜不到就空白半小时）。
+       这类一律按「歌名+歌手」去网易云找，覆盖面最大，评论也不再整卡空白。 */
+    /* 4.0.33：判据跟面板那个「MPV · 本地」标签同一个 —— 队列里这条 URL 是不是本机路径。
+       （localFile 只有 playerctl 的输出里有，mpvio 的队列项没这个字段，照它判永远不成立。） */
+    if (cur && isLocalPath(String(cur.url || ''))) csrc = 'netease';
     if (csrc === 'qq') {
       qqMid = String((cur && cur.songmid) || '');
       qqSid = /^\d{4,}$/.test(String((cur && cur.songid) || '')) ? String(cur.songid) : '';
@@ -1045,10 +1140,15 @@ async function nowSnapshot(cfg, ctx, fresh = true) {
           carry: carryIds(it),
           durMs: Number(it.durMs) || 0,
           from: it.from || '',
+          /* 4.0.33（用户口径）：榜名小格要按源上色，这里把源透出去（以前被剥掉，
+             前端只能一律画成灰的） */
+          source: it.source || '',
           basis: it.basis ? { title: it.basis.title, sim: Number(it.basis.sim) || 0 } : null,
         })),
         historyCount: Number(recommend.historyCount) || 0,
         candidateCount: Number(recommend.candidateCount) || 0,
+        /* 4.0.33：整池属于哪家（兜底给榜名小格上色用） */
+        source: recommend.source || '',
     poolSize: Number(recommend.poolSize) || 0,
         at: recommend.at,
         // 0.17.6：候选数据是什么时候从网易云拉下来的 —— 页面文案该显示这个，
@@ -1534,12 +1634,14 @@ export async function panelInvoke(cfg, panel, method, args, ctx, worldIn) {
       } catch { /* 补不上就用首字 */ }
       return st;
     }
+    /* 2026-12-09（用户口径）：排行榜页顶栏「播放全部」——整榜从第一首开始放，其余排队 */
+    if (method === 'boardPlayAll') return rankBoardPlayAll(c, a);
     if (method === 'history' || method === 'snapshot') return { list: historyOf(c) };
     if (method === 'histPush') return { list: pushHistory(c, a.kw, ctx && ctx.persist) };
     if (method === 'histClear') return { list: clearHistory(c, ctx && ctx.persist) };
     /* 4.0.23（用户口径）：音乐搜索页照「陪听记忆」那套布局重做，主作用是看榜。
        catalog 给前端左栏的榜目录（三家的分组 + 榜名 + id），board 按 id 现取一个榜。 */
-    /* 4.0.23（用户口径）：榜单快照 —— 全部榜每小时一轮，盘上留三代（现在 / 上次 / 上上次） */
+    /* 4.0.23（用户口径）：榜单快照 —— 全部榜每小时一轮，盘上按四段留存（今日 24 时版 / 近 7 日 / 上周 7 日 / 更早每周 4 版） */
     if (method === 'chartSnapStatus') {
       return { ok: true, ...snapStatus() };
     }
@@ -1553,6 +1655,37 @@ export async function panelInvoke(cfg, panel, method, args, ctx, worldIn) {
       const id = String((a && a.id) || '').trim();
       if (!id) return { ok: false, error: '没给榜 id' };
       return compareSnap(src, id);
+    }
+    /* 4.0.24（用户口径 2026-12-10）：跨平台变化。
+       kind = crossUp（两平台以上同升）/ risers（今日涨幅，按榜长归一化）/
+              newSongs（昨天不在、今天进前排）/ steady（还可以听）/ all（四类都给）
+       数据是同步轮结束时算好的 data\crossup.json，这里只读，不再重复算。 */
+    if (method === 'crossUp') {
+      const kind = String((a && a.kind) || 'all');
+      const limit = Number((a && a.limit) || 16);
+      /* win = h / day / week：面板上「小时 / 日 / 周」三个标签，默认日窗 */
+      const win = String((a && a.win) || 'day');
+      return { ok: true, ...digestView(kind, limit, win) };
+    }
+    if (method === 'crossUpRun') {
+      /* 手动重算一次（改权重后自测用） */
+      const d = recomputeDigest();
+      return { ok: true, at: d.at, ms: d.ms, counts: d.counts };
+    }
+    if (method === 'crossUpAt') {
+      const d = readDigest();
+      /* counts 现在是三窗各自的；顶层给「日」窗那份，另附 all 让网页切标签时有数可标 */
+      const dayCounts = (d.counts && d.counts.day) || d.counts || {};
+      return {
+        ok: true,
+        at: d.at,
+        ms: d.ms,
+        boards: d.boards,
+        tracks: d.tracks,
+        songs: d.songs,
+        counts: dayCounts,
+        countsAll: d.counts || {},
+      };
     }
     if (method === 'chartCatalog') {
       /* 4.0.23：目录照 go-music-dl 走三家的实时接口（带封面 / 更新周期 / 曲目数），
@@ -1600,18 +1733,36 @@ export async function panelInvoke(cfg, panel, method, args, ctx, worldIn) {
       let err = '';
       for (const bid of list) {
         const info = infoOf(bid) || {};
-        const board = { id: bid, name: info.name || '', cover: info.cover || '', freq: info.freq || '' };
+        const board = { id: bid, name: info.name || '', cover: info.cover || '', freq: info.freq || '', count: Number(info.count) || 0 };
         try {
           const snap = await ensureSnap(src, board, { force });
           const items = (snap && snap.items) || [];
+          /* 三列名次（用户口径 2026-12-09）：上一小时 / 昨天 / 上周同一天，各自一条基线；
+             缺哪段就留 0，前端显示「—」 */
+          const cmp = compareSnap(src, bid);
+          const cmap = new Map();
+          if (cmp && cmp.ok && Array.isArray(cmp.rows)) for (const r of cmp.rows) cmap.set(String(r.id), r);
           for (const x of items) {
+            const c0 = cmap.get(String(x.i)) || {};
             songs.push({
               id: x.i,
               name: x.n,
               artist: x.a,
+              album: x.al || '',
               durMs: x.d,
               cover: x.c,
+              vip: Number(x.v) || 0,
+              extra: (x.x && typeof x.x === 'object') ? x.x : {},
               rank: x.r,
+              rankOf: Number(snap.of) || 0,
+              prevRank: Number(c0.prevRank) || 0,
+              prev2Rank: Number(c0.prev2Rank) || 0,
+              firstRank: Number(c0.firstRank) || 0,
+              rank6h: Number(c0.rank6h) || 0,
+              rank6hAt: Number(c0.rank6hAt) || 0,
+              dayRank: Number(c0.dayRank) || 0,
+              weekRank: Number(c0.weekRank) || 0,
+              rankState: String(c0.state || 'unknown'),
               board: board.name,
             });
           }

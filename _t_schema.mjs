@@ -15,7 +15,7 @@ const EXPECT = {
   aiPlayPrompt: '',
   quietStart: '23:00', quietEnd: '07:00', quietOn: false,
   chainPick: true, chainSpeak: true, chainSource: 'reco', chainPlaylist: false, chainClearDaily: true,
-  chainClearHour: 6, chainCharts: '3778678,19723756',
+  chainClearHour: 6, chartRise: false, chartRiseMin: 10, chartRisePerHour: 1, chainCharts: '3778678,19723756',
   // 0.2.40：MPV 播放列表模式与上限
   mpvListMode: 'clear', mpvListLimit: 20,
   // 3.0.20：MPV 是否常驻（不随宿主退出），默认开
@@ -34,10 +34,10 @@ const EXPECT = {
   promptHearHead: '', promptHearTail: '', promptFeelHead: '', promptFeelTail: '', promptCommentHead: '', promptCommentTail: '',
 };
 check('默认值与旧表逐项一致', eq(DEFAULTS, EXPECT), JSON.stringify(Object.keys(EXPECT).filter((k) => DEFAULTS[k] !== EXPECT[k])));
-check('键数 65（…3.0.6 加 dlDir / 3.0.20 加 mpvKeepAlive）', Object.keys(SETTING_SCHEMA).length === 65, String(Object.keys(SETTING_SCHEMA).length));
-check('白名单 23 布尔 + 7 数字 + 35 文本', BOOL_KEYS.length === 23 && INT_KEYS.length === 7 && STR_KEYS.length === 35, `${BOOL_KEYS.length}/${INT_KEYS.length}/${STR_KEYS.length}`);
+check('键数 68（4.0.39 加 chartRisePerHour）', Object.keys(SETTING_SCHEMA).length === 68, String(Object.keys(SETTING_SCHEMA).length));
+check('白名单 24 布尔 + 9 数字 + 35 文本', BOOL_KEYS.length === 24 && INT_KEYS.length === 9 && STR_KEYS.length === 35, `${BOOL_KEYS.length}/${INT_KEYS.length}/${STR_KEYS.length}`);
 check('六段提示词齐全', PROMPT_KEYS.length === 6);
-check('范围表 7 项', Object.keys(RANGES).length === 7, String(Object.keys(RANGES).join(',')));
+check('范围表 9 项', Object.keys(RANGES).length === 9, String(Object.keys(RANGES).join(',')));
 check('schema 自检通过', lintSchema(AFFECTS).length === 0, lintSchema(AFFECTS).join('; '));
 check('反查：改 cards 面涉及 6 个键', keysAffecting('cards').length > 0, String(keysAffecting('cards').length));
 
@@ -68,5 +68,6 @@ check('榜单归一去重', r.values.chainCharts === '3778678,19723756', r.value
 
 console.log('\n' + (bad ? bad + ' 项未通过' : '全部通过'));
 process.exit(bad ? 1 : 0);
+
 
 

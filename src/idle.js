@@ -27,12 +27,27 @@ import { peekRecommend } from './recommend.js';
 import { peekWxReco, peekNextWx } from './wxreco.js';
 import { isWeatherActive } from './source.js';
 import { readListens } from './listening.js';
+/* 2026-12-09（用户口径）：安静推歌改成「从榜上突然往上冲的那首里挑 + 用当前天气写一句」。 */
+import { risePicks, DEFAULT_MIN_RISE } from './risepick.js';
+/* 2026-12-09（用户口径）：每小时榜单变动主动开口 —— 只比「上一整点 vs 这一整点」。 */
+import { pickHourRiser, hourRisers } from './chartrise.js';
+import { peekWeather, wxProbe } from './qweather.js';
 // 0.16.86（第 132 节 A4）：歌名比对统一走接力那套 sameKey（归一化 + 允许包含），
 // 不再自己用 toLowerCase 精确比 —— 播放条会把歌手拼进标题，精确比一定漏。
 import { sameKey } from './chain.js';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const FILE = state('idle.json');
+
+/* 4.0.39：每小时主动开口的「今天这个小时说过几次」要落盘 —— 软件重启还在同一小时，
+   不落盘就会把刚报过的那版再报一遍。 */
+const RISE_BEAT_FILE = state('chartrise.json');
+export function readRiseBeat() {
+  try { return readJson(RISE_BEAT_FILE) || {}; } catch { return {}; }
+}
+export function writeRiseBeat(obj) {
+  try { writeJson(RISE_BEAT_FILE, obj || {}); } catch { /* 写不进就退回内存计数 */ }
+}
 
 /** 提议的有效期。两小时后还挂着「她刚才想听这首」，用户会以为坏了。 */
 const HOLD_MS = 2 * 60 * 60 * 1000;
@@ -443,6 +458,312 @@ async function writeWxWords({ cfg, persona, probe }) {
   } catch {
     return out;
   }
+}
+
+/**
+ * 2026-12-09（用户口径）：涨幅推歌 —— 从「榜上今天突然往上冲」的那几首里挑一首，
+ * 再拿当前天气写一句开场，接上歌名和涨幅，最后仍然是固定的「要我帮你放吗？」
+ *
+ * 数据全来自盘上的小时快照（跟排行榜页同一份），不联网现取。
+ * 开关：`idleRise`（false/0 = 关，退回老的推荐池口径）；大档门槛：`idleRiseMin`（默认 5 位）。
+ *
+ * 两档语气（用户口径 2026-12-09）：
+ *   涨 1~4 位 = 小档 —— 不动声色，躲在被窝里取暖/空调下乘凉，那首「也好像只是翻了个身」；
+ *   涨 ≥5 位 = 大档 —— 猛烈往上冲，配一句半开玩笑的反问。
+ */
+async function writeRiseLine({ cfg, persona, probe, avoid = '', mode = 'big', rise = 0, fromRank = 0, toRank = 0, scene = '' }) {
+  if (!hasModel(cfg) || !probe) return '';
+  const who = persona ? `${persona}\n\n` : '';
+  const prev = String(avoid || '').trim();
+  const small = mode === 'small';
+  const SCN_DEFAULT = '这次按你看着顺眼的一类来写：刚从外面回来、在家刚做完一件事、或者闲着的时候。';
+  const SCN = {
+    A: '这次必须写「刚从外面回来」这一类：我出去干了什么、外面怎么对我、回来怎么缓过来。',
+    B: '这次必须写「在家刚做完一件事」这一类：我现在做的是什么、天气让这件事更难受还是更舒服、做完歇下来。',
+    C: '这次必须写「闲着的时候」这一类：我本来就没在忙，天气让身体有了什么具体感觉。',
+  }[String(scene || '').toUpperCase()] || SCN_DEFAULT;
+  const sys = `${who}外面此刻是：${probe}。\n`
+    + `眼下有一首歌，从第 ${fromRank || '?'} 名挪到了第 ${toRank || '?'} 名，动了 ${rise || 1} 位。\n`
+    + '别干巴巴只说一句它涨了几位——先给我一小段生活场景，让这句话有来头、有身体感。\n'
+    + SCN + '\n'
+    + '场景里的天气必须有具体回敬，和上面的气温风力对得上；'
+    + '**不许套用任何成句的身体形容**（手冻得发紫、风灌进领口、耳朵嗡嗡响、后颈发紧这种都不许），'
+    + '按这份气温自己现想一个别人没怎么说过的细节。\n'
+    + (small
+      ? '这一档它只挪了一点点，场景就要小而松，不要写出门、来回折腾那种大动静。\n'
+      : '这一档它冲得挺猛，场景就得有来回的力气，别只写瘫着。\n')
+    + '然后场景收尾时我顺手瞄了一眼大家最近在听什么，咦一下，发现这首正往上走 —— 用它当话头的转折。\n'
+    + '你只管写这前半段（生活场景 + 咦那一下 + 往上走的形容）。\n'
+    + '歌名、第几名、要不要放，后面会由我固定接上，你**一句都别写**；也别写「榜」「排行」「排名」「热搜」「热度」。\n'
+    + '口语、不分行、不加引号、合计不超过 80 字；写的是我自己的视角，自称「我」；'
+    + (prev ? `上次说过「${prev.slice(0, 30)}」，这次换个说法。\n` : '');
+  try {
+    const raw = await chatAny(cfg, [
+      { role: 'system', content: sys },
+      { role: 'user', content: '就写这几句。' },
+    ], { temperature: small ? 0.8 : 0.9, numPredict: 180, timeoutMs: 20000 });
+    // 「咦？」会被念成两个问句，统一压成「咦，」（只留结尾那一个问号）；
+    // 后面还要接「要我帮你放吗？」，所以「咋样/怎么样/如何？」这类追问一并去掉
+    const out = trimLine(raw, 82)
+      /* 模型常把提示词里的「动了 N 位」抄成台词，开头整句剥掉（位置数字后面固定那句会报） */
+      .replace(/^.*?动了\s*\d+\s*位[，。；—\s]*/, '')
+      .replace(/^.*?动作[要得]够[猛劲][，。；—\s]*/, '')
+      .replace(/^[它这那][一]?口气/, '')
+      /* 名次数字只能由后面固定那句报，前半段里冒出来的数字句整段切掉 */
+      .replace(/[，。；？]?[^，。；？！]*\d[^，。；？！]*/g, '')
+      /* 中文数字写的名次也剥掉（「刚从第六挪到第五」这种） */
+      .replace(/[，。；？]?[^，。；？！]*(从)?第[一二三四五六七八九十百零]+名?[^，。；？！]*(挪|窜|升|冲|跑|滑|跳|爬)(到|至)[^，。；？！]*第[一二三四五六七八九十百零]+名?[^，。；？！]*/g, '')
+      .replace(/榜单|热榜|排行榜|榜上|歌榜|音乐榜|新歌榜/g, '歌单')
+      .replace(/^[，、；：。\s]+/, '')
+      .replace(/咦？/g, '咦，')
+      .replace(/[，,]?\s*(咋样|怎么样|如何)？/g, '')
+      .replace(/[，,]?\s*你猜[^。？！]*？/g, '')
+      .replace(/[，,]?\s*猜猜看[^。？！]*？/g, '')
+      .replace(/[，,]?\s*问号[。，]?/g, '。')
+      .replace(/哪首/g, '一首')
+      .replace(/[，,]?\s*(天气|气温|外面)[^，。；！？]*(不凑热闹|可有可无|冷不冷[^，。；！？]*|管不着)[，。；]?/g, '')
+      .replace(/[，,]?\s*天气(不凑热闹|可有可无)[，。]?/g, '')
+      .replace(/[，,。；]?\s*咦[，。]?$/,'')
+      .replace(/[，,。；—\-、]\s*$/,'')
+      .replace(/^[，,。；—\-、\s]+/, '');
+    /* 模型要是没写出「往上走」那半句，代码补一句，保证后面接名次时有话头；
+       但补的时候别再叠一个「咦」—— 上面已经压过一次，重复会念成两句怪话 */
+    const riseWord = small ? '挪了几位' : '冲上去了';
+    let out2 = out;
+    /* 跑偏的（跑到「点歌/想听/推荐/帮你放」去了）整句作废，宁可用固定话头 */
+    if (/点歌|想听|推荐|建议听|帮你放/.test(out2)) out2 = '';
+    if (out2 && /往上|上冲|上去|上位|一位|往前|名次|窜|蹿|冲|挪|爬|升/.test(out2)) return out2;
+    if (out2) return /咦/.test(out2) ? `${out2.replace(/[，,。；—、]+$/g, '')}，一首歌正${riseWord}` : `${out2}，咦，一首歌正${riseWord}`;
+    return '';
+  } catch {
+    return '';
+  }
+}
+
+export async function buildRiseOffer({ cfg, persona, idleSec } = {}) {
+  const c = cfg || {};
+  if (c.idleRise === false || c.idleRise === 0 || c.idleRise === '0') return { ok: false, reason: 'off' };
+  const bigMin = c.idleRiseMin == null || c.idleRiseMin === ''
+    ? DEFAULT_MIN_RISE
+    : Math.max(1, Number(c.idleRiseMin) || DEFAULT_MIN_RISE);
+  const all = risePicks(c, { minRise: 1 });
+  if (!all.ok) return { ok: false, reason: all.reason || 'no-rise', source: all.source, songs: all.songs || [] };
+  /* 有钱就按大档说，没有就按小档淡淡地说（涨 1~4 位） */
+  const big = all.songs.filter((x) => Number(x.rise) >= bigMin);
+  const group = big.length ? big : all.songs.filter((x) => Number(x.rise) < bigMin);
+  if (!group.length) return { ok: false, reason: 'no-rise', source: all.source, songs: all.songs };
+  const mode = big.length ? 'big' : 'small';
+  const sub = group.slice(0, Math.min(6, group.length));
+  const pick = sub[Math.floor(Math.random() * sub.length)];
+  const probe = wxProbe(peekWeather());
+  const prevSpoken = String((peekIdle() || {}).spoken || '');
+  /* 场景类别由代码随机定（小档只在家/闲着，大档才带出门来回），避免每轮都写成同一套 */
+  const scene = mode === 'small'
+    ? pickOne(['B', 'C', 'C'], '')
+    : pickOne(['A', 'B', 'A'], '');
+  const headRaw = await writeRiseLine({
+    cfg: c, persona, probe, avoid: prevSpoken, mode, scene,
+    rise: Number(pick.rise) || 0, fromRank: pick.fromRank, toRank: pick.rank,
+  });
+  /* 兜底照同一骨架；小档也淡淡地说，不喊「猛」 */
+  const cold = probe.includes('冷') || Number((peekWeather() || {}).now && peekWeather().now.temp) < 12;
+  const fallback = !probe
+    ? '顺手翻了翻，咦，有一首歌悄悄往上挪了几位，好像只是翻了个身'
+    : mode === 'small'
+      ? `${cold ? '这么冷的天，索性钻进被窝里取暖' : '这么热的天，干脆躲在空调底下乘凉'}；`
+        + '躺了一会儿顺手翻了翻，咦，有一首歌悄悄往上挪了几位，好像也只是翻了个身'
+      : `${cold ? '刚想出门，一伸脚就被冷风顶回来，缩回屋里裹紧外套' : '刚想出门，一股热气扑上来，只好退回屋里'}；`
+        + '闲着翻了翻，咦，一首歌正猛烈地往上冲，它这么猛，也是为了活动取暖吗';
+  const head = headRaw || pickOne([fallback, ...OPENERS.map((x) => x.replace(/。$/, ''))], prevSpoken);
+  const headText = /[。！？!?]$/.test(head) ? head : `${head}。`;
+  /* 用户口径（2026-12-09）：口头不再报「从第 A 名窜到 B 名」这类具体数字，
+     前半段已经把「往上走」说过了，这里只平平地报个歌名；数字留在 brief 里给宿主 */
+  const spoken = `${headText}是《${pick.name}》。要我帮你放吗？`;
+  const brief = `${pick.boardName || '排行榜'}里《${pick.name}》`
+    + `${pick.artist ? `（${pick.artist}）` : ''}从第 ${pick.fromRank} 名升到第 ${pick.rank} 名`
+    + `（升了 ${pick.rise} 位，${mode === 'small' ? '只算小挪' : '算明显上冲'}），她这会儿想听这首。`;
+  return {
+    ok: true,
+    mode,
+    pick,
+    spoken,
+    flavor: head,
+    flavorFrom: 'rise',
+    weather: probe,
+    brief,
+    rise: Number(pick.rise) || 0,
+    board: String(pick.boardName || ''),
+    at: Number(all.at) || 0,
+    candidates: all.songs || [],
+    model: modelLabel(c),
+    idleSec: Number(idleSec) || 0,
+  };
+}
+
+/**
+ * 2026-12-09（用户口径）：每一小时榜单换版后，看「这一小时里谁往上冲得最狠」，
+ * 冲过门槛（`chartRiseMin`，默认 10 位）就主动开口问要不要听 —— 不管当前有没有在放歌。
+ * 开关：`chartRise`（没写 = 关，只有 true 才开口）。
+ */
+export async function buildHourRiseOffer({ cfg, persona, idleSec, min, pick: given = null, boards: boardList = null, enterTop = 0 } = {}) {
+  const c = cfg || {};
+  if (c.chartRise !== true && c.chartRise !== '1' && c.chartRise !== 1) return { ok: false, reason: 'off' };
+  const threshold = Number(min) > 0 ? Number(min) : (Number(c.chartRiseMin) > 0 ? Number(c.chartRiseMin) : 10);
+  let pick = given || null;
+  let at = 0;
+  let candidates = [];
+  if (!pick) {
+    const all = pickHourRiser(c, {
+      min: threshold,
+      enterTop,
+      boards: boardList || [
+        { source: 'netease', id: '19723756' },
+        { source: 'kugou', id: '6666' },
+        { source: 'qq', id: '62' },
+      ],
+    });
+    if (!all.ok) return { ok: false, reason: all.reason || 'no-boards' };
+    if (!all.pick) return { ok: false, reason: 'no-rise', at: all.at, candidates: all.risers || [] };
+    pick = all.pick;
+    at = Number(all.at) || 0;
+    candidates = all.risers || [];
+  }
+  const probe = wxProbe(peekWeather());
+  const prevSpoken = String((peekIdle() || {}).spoken || '');
+  let headRaw = '';
+  if (pick.enter) {
+    const lines = [
+      '刚翻了下榜单，前十的位置上多了个新面孔',
+      '刷了一眼榜单，前十里头冒出个新名字',
+      '顺手看了眼榜单，前十刚换进来一首',
+    ];
+    headRaw = lines[Math.floor(Math.random() * lines.length)];
+  } else {
+    headRaw = await writeRiseLine({
+      cfg: c, persona, probe, avoid: prevSpoken, mode: 'big',
+      rise: pick.up, fromRank: pick.from, toRank: pick.to,
+    });
+  }
+  const head = headRaw || (pick.enter ? '刚翻了下榜单，前十的位置上多了个新面孔' : '翻手机的时候瞥到，咦，有一首歌这一小时往上冲得挺猛');
+  const headText = /[。！？!?]$/.test(head) ? head : `${head}。`;
+  const spoken = `${headText}是《${pick.name}》。要我帮你放吗？`;
+  const boards = ((pick.boards && pick.boards.length) ? pick.boards : [pick.boardName || '']).filter(Boolean).join('、');
+  const brief = pick.enter
+    ? `${boards}里《${pick.name}》${pick.artist ? `（${pick.artist}）` : ''}是新进榜的，现在排第 ${pick.to} 名。`
+    : `${boards}里《${pick.name}》${pick.artist ? `（${pick.artist}）` : ''}`
+      + `这一小时从第 ${pick.from} 名升到第 ${pick.to} 名（升了 ${pick.up} 位），她是这一小时里往上冲得最凶的那首。`;
+  return {
+    ok: true,
+    mode: 'hour',
+    pick: {
+      name: String(pick.name),
+      artist: String(pick.artist || ''),
+      // 快照行里 id 是带 '#' 的键；接力 / 播放都按纯数字 id 找
+      id: String(pick.key || '').replace(/^#/, ''),
+      hash: '',
+      albumId: '',
+      mixSongId: '',
+    },
+    spoken,
+    flavor: head,
+    flavorFrom: 'hour-rise',
+    weather: probe,
+    brief,
+    rise: pick.enter ? 0 : pick.up,
+    enter: Boolean(pick.enter),
+    board: String(pick.boardName || ''),
+    at: at || Number(pick.at) || 0,
+    min: threshold,
+    candidates,
+    model: modelLabel(c),
+    idleSec: Number(idleSec) || 0,
+  };
+}
+
+/**
+ * 榜动一次报**多首**（2026-12-09 用户口径）：
+ * 「变动大的，如果有大于 20 的几首、或者大于 10 的，有几首就报几首；然后可以挑名字说，
+ * 或者说全都放（语音说就行）」。
+ *
+ * 和 buildHourRiseOffer 的区别：那个只挑一首、只报一首；这个把这一小时
+ * **所有过线的**都念出来（最多 limit 首），结尾让用户「报名字」或「全都放」。
+ * 口头一样不报具体名次，名次和涨幅只留在 brief 里给宿主看。
+ */
+export async function buildRiseMultiOffer({ cfg, persona, idleSec, min, boards: boardList = null, enterTop = 0, skip = null, limit = 5 } = {}) {
+  const c = cfg || {};
+  if (c.chartRise !== true && c.chartRise !== '1' && c.chartRise !== 1) return { ok: false, reason: 'off' };
+  const threshold = Number(min) > 0 ? Number(min) : (Number(c.chartRiseMin) > 0 ? Number(c.chartRiseMin) : 10);
+  const all = hourRisers(c, {
+    min: threshold,
+    enterTop,
+    boards: boardList || [
+      { source: 'netease', id: '19723756' },
+      { source: 'kugou', id: '6666' },
+      { source: 'qq', id: '62' },
+    ],
+  });
+  if (!all.ok) return { ok: false, reason: all.reason || 'no-boards' };
+  const skipSet = skip instanceof Set ? skip : null;
+  const list = (all.risers || [])
+    .filter((x) => x && x.name)
+    .filter((x) => !skipSet || !skipSet.has(`${String(x.name)}|${String(x.artist || '')}`.toLowerCase()))
+    .slice(0, Math.max(1, Math.min(8, Number(limit) || 5)));
+  if (!list.length) return { ok: false, reason: 'no-rise', at: all.at, risers: all.risers || [] };
+
+  const picks = list.map((x) => ({
+    name: String(x.name),
+    artist: String(x.artist || ''),
+    // 快照行里的 id 带 '#'；播放要纯数字 id
+    id: String(x.key || '').replace(/^#/, ''),
+    hash: '',
+    albumId: '',
+    mixSongId: '',
+    up: x.enter ? 0 : Number(x.up) || 0,
+    from: Number(x.from) || 0,
+    to: Number(x.to) || 0,
+    enter: Boolean(x.enter),
+    board: String(x.boardName || ''),
+    // 歌所属的那个源：放的时候按源直放，别一律塞网易云
+    source: String(x.source || ''),
+  }));
+
+  const names = picks.map((p) => `《${p.name}》`);
+  const heads = [
+    '刚翻了下榜单',
+    '刷了一眼榜单',
+    '顺手看了下榜单',
+  ];
+  const head = heads[Math.floor(Math.random() * heads.length)];
+  const spoken = picks.length === 1
+    ? `${head}，${names[0]}这一小时往上窜得挺猛。想听就说一声，我这就放。`
+    : `${head}，${names.join('、')}这几首都往上窜。想听哪首跟我说名字，或者说一句「全都放」，我就一起给你排上。`;
+  const boardsText = picks.map((p) => p.board).filter(Boolean);
+  const brief = picks.length === 1
+    ? `${boardsText[0] || ''}里${names[0]}${picks[0].artist ? `（${picks[0].artist}）` : ''}`
+      + `${picks[0].enter ? `新进榜，现在第 ${picks[0].to} 名` : `从第 ${picks[0].from} 名升到第 ${picks[0].to} 名（升 ${picks[0].up} 位）`}。`
+    : `这一小时过 ${threshold} 位门槛的一共 ${picks.length} 首：`
+      + picks.map((p) => `${p.name}${p.artist ? `（${p.artist}）` : ''}`
+        + `${p.enter ? `[${p.board}] 新进榜 第 ${p.to} 名` : `[${p.board}] 第 ${p.from}→${p.to} 名（升 ${p.up}）`}`).join('；')
+      + '。';
+  return {
+    ok: true,
+    mode: picks.length > 1 ? 'hour-multi' : 'hour',
+    picks,
+    pick: picks[0],
+    spoken,
+    flavor: head,
+    flavorFrom: 'hour-rise',
+    weather: wxProbe(peekWeather()),
+    brief,
+    rise: picks[0].up,
+    enter: picks[0].enter,
+    board: picks[0].board,
+    at: Number(all.at) || 0,
+    min: threshold,
+    risers: all.risers || [],
+    model: modelLabel(c),
+    idleSec: Number(idleSec) || 0,
+  };
 }
 
 export async function buildIdle({ cfg, persona, idleSec } = {}) {

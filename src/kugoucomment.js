@@ -135,6 +135,15 @@ async function run({ title, artist, withPic = false }) {
       lastErr = String((e && e.message) || e);
     }
   }
+  /* 4.0.33（用户报「父亲的散文诗·徐俊雅 没找到这首的评论」）：勾了「带图评论」时，
+     只要这首歌底下没人发图，整条就被判成没评论 —— 其实文字评论一大把。
+     带图优先、拿不到就退回纯文字（hasPic=false），别让卡④ 空白。 */
+  if (withPic) {
+    try {
+      const r = await run({ title, artist, withPic: false });
+      if (r && r.ok) return { ...r, hasPic: false, noPic: true };
+    } catch { /* 退回也失败就按原来的错 */ }
+  }
   return { ok: false, reason: 'no-comment', error: lastErr };
 }
 

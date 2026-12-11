@@ -152,6 +152,49 @@ export function lyricThemePalette() {
   };
 }
 
+/**
+ * 4.0.33（用户口径「主题色从『当前歌词』那一格取」）：把歌词窗**现在真正在显示**的
+ * 那几个字色交出去，网页版拿它当主题色（--accent），跟歌词窗保持一个色。
+ * 口径和歌词窗完全一致：勾了「跟随宿主主题」就按 themeMap 去宿主配色里取，
+ * 没勾就用自己存的那几个颜色。
+ */
+export function lyricThemeColors() {
+  const cfg = lyricConfig();
+  const pal = lyricThemePalette();
+  const p = pal.ok ? (pal.dark ? pal.darkPal : pal.light) : {};
+  const pick = (slot, fallback) => {
+    if (cfg.themeFollow) {
+      const key = (cfg.themeMap || {})[slot];
+      if (key && p[key]) return p[key];
+    }
+    return fallback;
+  };
+  return {
+    ok: pal.ok,
+    name: pal.name,
+    id: pal.id,
+    dark: !!pal.dark,
+    follow: !!cfg.themeFollow,
+    themeMap: cfg.themeMap || {},
+    /* 网页版要的是这一格：「当前歌词」 */
+    lyric: pick('lyric', cfg.lyricColor),
+    speak: pick('speak', cfg.speakColor),
+    ai: pick('ai', cfg.aiColor),
+    outline: pick('outline', cfg.lyricColor),
+    bg: pick('bg', '#000000'),
+    /* 顺带把整份配色也交了，网页要描边/文字色时可以按需取 */
+    accent: p.accent || '',
+    accent2: p['accent-2'] || '',
+    ink: p.ink || '',
+    inkSoft: p['ink-soft'] || '',
+    inkDim: p['ink-dim'] || '',
+    line: p.line || '',
+    paper: p.paper || '',
+    sheet: p.sheet || '',
+    onAccent: p['on-accent'] || '',
+  };
+}
+
 export function lyricSnapshot() {
   const cfg = lyricConfig();
   return {

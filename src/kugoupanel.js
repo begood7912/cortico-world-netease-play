@@ -924,6 +924,10 @@ export async function kugouSearch(keyword, opts = {}) {
     vip: Number(x.PayType != null ? x.PayType : x.Fee) === 3,
     /* 封面：酷狗给的是带 {size} 占位的地址，换成 240 就是现成 jpg（实测 200 / image/jpeg） */
     cover: String(x.Image || x.AlbumImage || '').replace('{size}', '240'),
+    /* 语种（2026-12-11）：song_search_v2 每条也带 trans_param.language，
+       取值就是「国语 / 粤语 / 英语 / 日语 / 韩语 / 泰语 / 纯音乐…」这种中文标签。
+       搜「粤语歌」时用它把混进来的国语剔掉。 */
+    lang: strip(((x.trans_param || {}).language) || ''),
   }));
   return { ok: true, keyword: kw, page, total: Number(d.total) || 0, list };
 }

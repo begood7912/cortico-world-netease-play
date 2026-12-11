@@ -6,6 +6,9 @@ import { SETTING_SCHEMA } from './settings.schema.js';
 import { DEFAULT_PLAYLIST, PKG_ROOT } from './python.js';
 import { OPTIONS_KIND, nameById, refresh as refreshPlaylists } from './playlists.js';
 import { panelInvoke } from './panel.js';
+import { makeIntentTools, warmVecs } from './intent.js';
+// 4.0.25：宿主那份「用法声明」副本不随包更新，启动时自己核对一遍（见 src\envprompt.js）
+import { syncEnvPromptCopy } from './envprompt.js';
 // 4.0.0：本机 HTTP 接口（给 doubao.link 上的「陪听记忆」网页版用）
 import { startWebApi, noteCfg } from './webapi.js';
 // 0.2.53：启动时把 MPV 的播放模式补一遍（默认随机）—— MPV 常驻，光等 ensureRunning 等不到
@@ -28,7 +31,9 @@ import { refreshVoices } from './winvoice.js';
 import { refreshVoices as refreshEdgeVoices } from './edgevoice.js';
 // 安静时间（0.17.11）：窗口内只拦「出声 + 自动开口生成」，后台刷新不受影响
 import { inQuietHours, quietLabel } from './quietHours.js';
-import { buildIdle, bootedRecently, firstAskSec, markIdleAnswered, markIdlePlayClick, saveIdle, peekIdle, pickIdleSong, lastAskAnchor } from './idle.js';
+import { buildIdle, buildRiseOffer, buildHourRiseOffer, buildRiseMultiOffer, bootedRecently, firstAskSec, markIdleAnswered, markIdlePlayClick, saveIdle, peekIdle, pickIdleSong, lastAskAnchor, readRiseBeat, writeRiseBeat } from './idle.js';
+/* 2026-12-09（用户口径）：每小时榜动 → 主动开口。 */
+import { onChartHour } from './chartsnap.js';
 // 接力点歌（一首接一首）：状态、剩余秒数、来源标记、歌单每日清零（0.16.58 去掉了「最多 6 首」）
 import { AHEAD_SEC, SAY_AHEAD_SEC, ARM_GIVEUP_MS, CHAIN_RETRY_MS, CHAIN_RETRY_MAX, VERIFY_WAIT_MS, PROMISE_TTL_MS, peekChain, saveChain, markClosed, keyOf, sameKey, sameTrack, gateVerdict, markOrigin, setPickWait, resetChainOnStartup, chainStateOf, displayOffer, pickWaitLeft, logChainEvent, userRequestHold, chainSpeakAllowed } from './chain.js';
 // 0.17.43（A8）：用户动作的统一定义 —— 以后加"什么算用户动作"只改 userAction.js
@@ -44,6 +49,7 @@ import { addToRecoPlaylist, clearRecoPlaylist, ensureRecoPlaylist, RECO_PLAYLIST
 // 世界自己按播放（接力 / 换一批 / 她问「要放吗」都用它），和面板点歌是同一套
 // 0.16.86（第 132 节 A8）：queue.js（自动连播 5 首）整套删掉了，接力点歌取代它
 import { playSong } from './play.js';
+import { playOnBackend } from './playerplay.js';
 // 第 121 节：点歌落到哪张歌单 —— 只有 1 号窗口（含接力）看那个勾，其他面板走默认歌单
 import { applyPick, PANEL_NOW } from './recoPick.js';
 // 酷狗 token 自动续期：把宿主的 persist 交给 kugoupanel，自动刷新成功才写回配置
@@ -73,7 +79,7 @@ import { readProgress } from './progress.js';
 import { addWant } from './wants.js';
 import { makeTools } from './tools.js';
 // 读回弹：世界侧扫宿主事件库，识别桌宠气泡的回答（点叉/选项原文都落 data\answer-log.jsonl）
-import { startAnswerWatch, stopAnswerWatch, setAskMode } from './answers.js';
+import { startAnswerWatch, stopAnswerWatch, setAskMode, currentAsk } from './answers.js';
 import { isQuietForever, setQuietForever, peekQuiet, clearQuiet } from './quiet.js';
 
 /** 用法声明（环境提示词）的落盘位置：包内 ENV_PROMPT.md。 */
@@ -152,6 +158,22 @@ export class NeteasePlayWorld {
       setKugouPersist((patch) => ctx.persist(patch));
       setQqPersist((patch) => ctx.persist(patch));
     }
+    /* 升级上来的机器：宿主里那份 worlds\netease-play\ENV_PROMPT.md 是第一次挂载时种下的副本，
+       之后插件改小也不跟着变（现场卡在 11-24 的 3,772 字节旧说明）。启动就先对齐它。 */
+    try { syncEnvPromptCopy(ctx && ctx.botDir); } catch { /* 同步失败不影响启动 */ }
+    /* 升级上来的机器：启动 1.5s 后后台静默补向量（例句 163 条，热机约 2s）。
+       不阻塞出工具、失败只降级不影响判句，用户第一句就能命中缓存。 */
+    try {
+      const cfg = (ctx && ctx.cfg) || {};
+      const t = setTimeout(() => {
+        warmVecs(cfg)
+          .then((r) => console.log('[netease-play] 向量预热', r.ok
+            ? `${r.rebuilt ? '重建（版本/例句变了）后' : ''}${r.added ? `补 ${r.added}/${r.total} 条` : `已就绪 ${r.total} 条`}`
+            : '失败：Ollama 或 bge-m3 不在，判句暂走硬规则'))
+          .catch(() => {});
+      }, 1500);
+      if (t && typeof t.unref === 'function') t.unref();
+    } catch { /* 预热失败不影响出工具 */ }
   }
 
   /**
@@ -295,7 +317,10 @@ export class NeteasePlayWorld {
   }
 
   tools() {
-    if (!this._tools) this._tools = makeTools(this);
+    /* 4.0.50（用户口径 2026-12-10）：对外只留两个入口 —— netease_do / netease_help。
+       原来的 11 个 handler 仍全在 _allTools 里，由语义路由在内部调（声明从 11,796 字降到 553 字）。 */
+    if (!this._allTools) this._allTools = makeTools(this);
+    if (!this._tools) this._tools = makeIntentTools(this, this._allTools);
     return this._tools;
   }
 
@@ -304,7 +329,7 @@ export class NeteasePlayWorld {
    * 三家各取前 `limit` 条，存进 `_aiPick`，面板轮询到就弹选择框；他自己点哪条就用哪一栏的音源放。
    * 明确点歌仍走 netease_play 的严格匹配，这条路不改动。
    */
-  async searchPick({ keyword = '', limit = 3 } = {}) {
+  async searchPick({ keyword = '', limit = 3, lang = '' } = {}) {
     const c = (this.ctx && this.ctx.cfg) || {};
     const kw = String(keyword || '').trim().slice(0, 60);
     if (!kw) return { ok: false, kw: '', items: [], error: '没给关键词' };
@@ -319,42 +344,64 @@ export class NeteasePlayWorld {
       const list = (rowOf[s] && rowOf[s].col && rowOf[s].col.list) || [];
       pools[s] = list.map((it) => ({ ...it, src: s }));
     }
+    /* 2026-12-11（用户口径）：有特定语种就**先走酷狗**（语种标签只有酷狗给得出来），
+       酷狗这一栏只留该语种、排在最前面；网易云 / QQ 没有单曲语种标签，
+       但不能因此把它们整栏丢掉 —— 排在酷狗后面兜底，标题/清单里照样能看到。
+       没点名语种时保持原来的三源对比。 */
+    const wantLang = String(lang || '').trim();
+    if (wantLang) {
+      pools.kugou = pools.kugou.filter((it) => String(it.lang || '') === wantLang);
+    }
     /* 0.2.93（用户口径）：总数固定凑满 9 条 —— 每家先拿 3 条；某家挂了/条数不够，
-       差额由其余几家轮流补（例如只剩两家 → 5+4）。 */
+       差额由其余几家轮流补（例如只剩两家 → 5+4）。
+       指定语种时：酷狗先占到 9 条（够就整栏是酷狗），不够再由另外两家按顺序补。 */
     const target = Math.max(9, limit * 3);
     const items = [];
     const used = { netease: 0, kugou: 0, qq: 0 };
-    for (const s of SRC) {
-      for (let i = 0; i < limit && used[s] < pools[s].length; i += 1) {
-        items.push(pools[s][used[s]]);
-        used[s] += 1;
+    const plan = wantLang
+      ? [{ s: 'kugou', quota: target }, { s: 'netease', quota: limit }, { s: 'qq', quota: limit }]
+      : SRC.map((s) => ({ s, quota: limit }));
+    for (const p of plan) {
+      for (let i = 0; i < p.quota && used[p.s] < pools[p.s].length; i += 1) {
+        items.push(pools[p.s][used[p.s]]);
+        used[p.s] += 1;
       }
     }
     let grew = true;
     while (items.length < target && grew) {
       grew = false;
-      for (const s of SRC) {
+      for (const p of plan) {
         if (items.length >= target) break;
-        if (used[s] >= pools[s].length) continue;
-        items.push(pools[s][used[s]]);
-        used[s] += 1;
+        if (used[p.s] >= pools[p.s].length) continue;
+        items.push(pools[p.s][used[p.s]]);
+        used[p.s] += 1;
         grew = true;
       }
     }
     this._aiPick = items.length ? { kw, at: Date.now(), items } : null;
     /* 0.2.94（用户口径）：弹窗只给两个选项 —— 先各源挑一条（优先非 VIP、跨源、不重名），
-       挑不满再按顺序补。序号是 items 里的下标，前端直接用。 */
+       挑不满再按顺序补。序号是 items 里的下标，前端直接用。
+       指定语种时两个选项都给酷狗（别的源没有语种标签，挑上去很可能不是那个语种）。 */
     const suggest = [];
     {
       const seen = new Set();
+      if (wantLang) {
+        for (let i = 0; i < items.length && suggest.length < 2; i += 1) {
+          if (items[i].src !== 'kugou') continue;
+          const name = String(items[i].name || '');
+          if (!name || seen.has(name)) continue;
+          seen.add(name);
+          suggest.push(i);
+        }
+      }
       const order = items.map((it, i) => ({ it, i })).sort((a, b) => Number(!!a.it.vip) - Number(!!b.it.vip));
       for (const { it, i } of order) {
+        if (suggest.length >= 2) break;
         const name = String(it.name || '');
         if (!name || seen.has(name)) continue;
         if (suggest.some((k) => items[k].src === it.src)) continue;
         seen.add(name);
         suggest.push(i);
-        if (suggest.length >= 2) break;
       }
       for (let i = 0; i < items.length && suggest.length < 2; i += 1) {
         if (!suggest.includes(i)) suggest.push(i);
@@ -377,6 +424,10 @@ export class NeteasePlayWorld {
       .replace(/（/g, '(').replace(/）/g, ')')
       .replace(/\s+/g, '').trim();
     const want = norm(name);
+    /* 2026-12-10：QQ 的条目常带后缀「(from GTAVI: The Album)」——
+       只按整串比对会把它当另一首歌，跨源共识永远凑不齐。这里剥掉尾部括号再比。 */
+    const base = (s) => norm(s).replace(/(\([^)]*\)|\[[^\]]*\]|（[^）]*）)$/g, '');
+    const wantBase = base(name);
     const one = (src) => searchOne(c, { kw: name, page: 1, src }).catch(() => ({ col: { list: [] } }));
     const [ne, kg, qq] = await Promise.all([one('netease'), one('kugou'), one('qq')]);
     const SRC = ['netease', 'kugou', 'qq'];
@@ -389,7 +440,7 @@ export class NeteasePlayWorld {
       const seenHere = new Set();
       for (const it of list) {
         rank += 1;
-        if (!it || norm(it.name) !== want) continue;
+        if (!it || base(it.name) !== wantBase) continue;
         const artist = String(it.artist || '').trim();
         if (!artist) continue;
         /* 按「第一歌手」去重：不然「周杰伦」和「周杰伦 / 林俊杰」会算成两个版本。 */
@@ -398,10 +449,11 @@ export class NeteasePlayWorld {
         seenHere.add(key);
         const cur = agg.get(key);
         if (!cur) {
-          agg.set(key, { item: { ...it, src: SRC[si] }, hits: 1, best: rank, sum: rank, pri: si });
+          agg.set(key, { item: { ...it, src: SRC[si] }, hits: 1, best: rank, sum: rank, pri: si, ranks: { [SRC[si]]: rank } });
         } else {
           cur.hits += 1;
           cur.sum += rank;
+          cur.ranks[SRC[si]] = Math.min(Number(cur.ranks[SRC[si]]) || 99, rank);
           if (rank < cur.best) { cur.best = rank; cur.item = { ...it, src: SRC[si] }; cur.pri = si; }
         }
       }
@@ -409,7 +461,7 @@ export class NeteasePlayWorld {
     const rows = [...agg.values()]
       .sort((a, b) => b.hits - a.hits || a.sum - b.sum || a.best - b.best || a.pri - b.pri)
       .slice(0, limit)
-      .map((x) => x.item);
+      .map((x) => ({ ...x.item, hits: x.hits, best: x.best, top1: Object.values(x.ranks || {}).filter((r) => r === 1).length }));
     this._aiPick = rows.length
       ? { kw: name, at: Date.now(), items: rows, suggest: rows.slice(0, 3).map((_, i) => i), kind: 'versions' }
       : null;
@@ -448,10 +500,11 @@ export class NeteasePlayWorld {
         seenHere.add(key);
         const cur = agg.get(key);
         if (!cur) {
-          agg.set(key, { item: { ...it, src: SRC[si] }, hits: 1, best: rank, sum: rank, pri: si });
+          agg.set(key, { item: { ...it, src: SRC[si] }, hits: 1, best: rank, sum: rank, pri: si, ranks: { [SRC[si]]: rank } });
         } else {
           cur.hits += 1;
           cur.sum += rank;
+          cur.ranks[SRC[si]] = Math.min(Number(cur.ranks[SRC[si]]) || 99, rank);
           if (rank < cur.best) { cur.best = rank; cur.item = { ...it, src: SRC[si] }; cur.pri = si; }
         }
       }
@@ -611,7 +664,7 @@ export class NeteasePlayWorld {
   async panelInvoke(panel, method, args) {
     const c = (this.ctx && this.ctx.cfg) || {};
     // 4.0.0：顺手把最新 cfg / ctx 递给本机网页接口（网页版调的是同一套方法）
-    noteCfg(c, this.ctx);
+    noteCfg(c, this.ctx, this);
     // 把 ctx 也递下去：卡② 要从 botDir 找 config.json 读她的人设
     return panelInvoke(c, panel, method, args, this.ctx, this);
   }
@@ -640,7 +693,7 @@ export class NeteasePlayWorld {
     const c = (this.ctx && this.ctx.cfg) || {};
     /* 4.0.0（用户口径）：网页版要能「实时读数据 + 控制播放」——
        世界一启动就把本机接口挂起来（只绑 127.0.0.1，端口 cfg.webPort 默认 58123）。 */
-    try { startWebApi(c, this.ctx); } catch (e) { console.error('[webapi] start failed', e); }
+    try { startWebApi(c, this.ctx, this); } catch (e) { console.error('[webapi] start failed', e); }
     // 0.17.36：天气自动查询挂在这里 —— 世界一启动就每 15 分钟查一次并落盘，
     // 面板（模型页那张卡）和卡片5 都只读这一份，谁都不再单独打接口。
     startWeatherAuto(c);
@@ -714,6 +767,16 @@ export class NeteasePlayWorld {
         // 「换另外一首」这条老路径不再从气泡进（0.0.1.6.36 起没有这个选项了），
         // 面板的「换一批」还走 recoRefresh，另行处理。
         if (a.intent === 'another') void this.anotherRound();
+        // 2026-12-09（用户口径）：报歌那次弹框的第二项「全都放」—— 把刚才报的几首一起排上，
+        // 第一首真放，后面几首进队列，接力会自然往下走。
+        if (a.intent === 'all') {
+          const mode = currentAsk() || {};
+          const list = (mode.allList || []).filter((p) => p && p.name);
+          if (list.length) {
+            void this.playAskAll(list).catch(() => {});
+            return;
+          }
+        }
         // 0.17.65（用户口径）：点了「放《X》」= 把**点击这一刻**记进 idle.json。
         // 为什么必须记：他常常过十来分钟才回头点，原来按「她开口 + 30 秒」判，
         // 一超窗口就被当成他自己点歌（user-ask），接力白掐。锚点改成点击时刻，
@@ -762,6 +825,9 @@ export class NeteasePlayWorld {
     setIdleAnchor(() => lastAskAnchor());
     // 接力点歌（一首接一首）：采样器到点问一声，是不是她给的歌、要不要递下一首由这里判断。
     setChainGate((info) => this.chainGate(info));
+    /* 2026-12-09（用户口径）：每小时快照落盘后看一眼这一小时谁冲得最狠，
+       过 `chartRiseMin`（默认 10 位）就主动开口 —— 不看当前有没有在听歌。 */
+    onChartHour(() => this.sayChartRise());
     // 换歌就重算卡①那句：每首听都是新答案，不拿上一遍的旧句糊过去。
     setWarmer(({ title, artist, gen }) => {
       const cc = (this.ctx && this.ctx.cfg) || {};
@@ -1088,11 +1154,28 @@ export class NeteasePlayWorld {
     // 他要是选了「先安静着」「等一会再说」或者直接点叉，客户端就白起一次、还抢焦点。
     // 所以这里只判断「客户端有没有装」，不做任何启动动作；真点了「放」由 playSong 去拉。
     if (!(await cdpAlive(c.cdpPort)) && !findClientExe(c)) return { ok: false, reason: 'player-off' };
-    const r = await buildIdle({
-      cfg: c,
-      persona: readPersonaNote(this.ctx && this.ctx.botDir),
-      idleSec,
-    });
+    /* 2026-12-09（用户口径）：先走「榜上突然往上冲的那首 + 当前天气」这条；
+       挑不到（没快照 / 没有涨得够的 / 开关关了）才退回原来的推荐池口径。 */
+    let r = null;
+    try {
+      r = await buildRiseOffer({
+        cfg: c,
+        persona: readPersonaNote(this.ctx && this.ctx.botDir),
+        idleSec,
+      });
+    } catch (e) {
+      event('idle.rise', { ok: false, error: String((e && e.message) || e).slice(0, 200) });
+      r = null;
+    }
+    if (r && r.ok && r.spoken) {
+      event('idle.rise', { ok: true, rise: r.rise, board: r.board, name: (r.pick && r.pick.name) || '' });
+    } else {
+      r = await buildIdle({
+        cfg: c,
+        persona: readPersonaNote(this.ctx && this.ctx.botDir),
+        idleSec,
+      });
+    }
     if (!r || !r.spoken) return { ok: false, reason: 'empty' };
     // 0.0.1.6.29：saveIdle 会把 answeredAt 重置成 0，所以「他上一次答没答、多久之前答的」
     // 必须在写盘之前先捞出来，等下要塞进事件正文 —— 宿主 AI 就是靠这个判断「这次是不是瞎弹」。
@@ -1117,6 +1200,7 @@ export class NeteasePlayWorld {
       weather: r.weather || '',
       // 0.17.63：给 AI 看的那句「此刻天气」是模型写的 20~60 字，不是数据串
       brief: r.brief || '',
+      riseNote: r.flavorFrom === 'rise' ? String(r.brief || '') : '',
       say: r.spoken,
       prevAnsweredAt,
     });
@@ -1129,13 +1213,146 @@ export class NeteasePlayWorld {
   }
 
   /**
+   * 2026-12-09（用户口径）：每一小时榜单一换版，看这一小时里谁冲得最狠，
+   * 过门槛就主动开口问要不要听 —— **不看有没有在听歌**（和 sayIdle 最大的区别）。
+   *
+   * 仍然守的闸：安静时段、临时停用、客户端有没有装、同一首 6 小时内不重复。
+   * 开关是 `chartRise`（只有置 true 才开），门槛 `chartRiseMin`（默认 10 位）。
+   */
+  async sayChartRise() {
+    const c = (this.ctx && this.ctx.cfg) || {};
+    if (!(c.chartRise === true || c.chartRise === 1 || c.chartRise === '1')) return { ok: false, reason: 'off' };
+    if (inQuietHours(c)) return { ok: false, reason: 'quiet-hours' };
+    if (isQuietForever(c)) return { ok: false, reason: 'quiet-forever' };
+    /* 2026-12-09（用户口径）：开机 10 分钟以内不报榜 —— 算的是**整机开机时长**（os.uptime），
+       不是插件进程：重启几次也不该每次都往后推，更不该一开机就把「取 149 个榜 + 说话」挤在一起。 */
+    const CHART_BOOT_MIN = 10;
+    if (bootedRecently(CHART_BOOT_MIN)) return { ok: false, reason: 'boot-guard', bootMin: CHART_BOOT_MIN };
+    if (!(await cdpAlive(c.cdpPort)) && !findClientExe(c)) return { ok: false, reason: 'player-off' };
+    /* 每小时最多开口 N 次（用户口径）：次数落盘，重启后同一小时不会把刚才报过的再报一遍 */
+    const perHour = Math.min(3, Math.max(1, Number(c.chartRisePerHour) || 1));
+    const hourBucket = Math.floor(Date.now() / 3600000);
+    const beat = readRiseBeat() || {};
+    const beatHour = Number(beat.hour || 0);
+    const beatCount = beatHour === hourBucket ? Number(beat.count || 0) : 0;
+    if (beatHour === hourBucket && beatCount >= perHour) return { ok: false, reason: 'hour-cap' };
+
+    /* 优先级（用户口径）：热歌榜（网易云 / QQ）+ 酷狗 TOP500 最高；它们没动才看其它日更大榜；都没有才看小榜 */
+    const TOP = [
+      { source: 'netease', id: '3778678' },
+      { source: 'kugou', id: '8888' },
+      { source: 'qq', id: '26' },
+    ];
+    const OTHER_DAILY = [
+      { source: 'netease', id: '3779629' },
+      { source: 'kugou', id: '6666' },
+      { source: 'qq', id: '62' },
+    ];
+    const LIVE = [
+      { source: 'netease', id: '18176153161' },
+      { source: 'netease', id: '8246775932' },
+    ];
+    let r = null;
+    /* 6 小时内报过的歌先剔掉（内存 + 落盘一起看），别每小时把同几首重复念一遍 */
+    if (!(this._chartRiseSaid instanceof Map)) this._chartRiseSaid = new Map();
+    const saidDiskEarly = Date.now() - Number(beat.at || 0) < 6 * 60 * 60 * 1000 ? (beat.said || {}) : {};
+    const nowMs = Date.now();
+    const skip = new Set();
+    for (const [k, t] of this._chartRiseSaid) {
+      if (nowMs - Number(t || 0) < 6 * 60 * 60 * 1000) skip.add(String(k));
+    }
+    for (const k of Object.keys(saidDiskEarly)) {
+      if (nowMs - Number(saidDiskEarly[k] || 0) < 6 * 60 * 60 * 1000) skip.add(String(k));
+    }
+    /* 2026-12-09（用户口径）：变动大的「有几首就报几首」—— 过线的全念出来，
+       然后让他报歌名挑一首，或者直接说「全都放」。 */
+    for (const tier of [
+      { boards: TOP, min: 20, enterTop: 20 },
+      { boards: OTHER_DAILY, min: 20, enterTop: 20 },
+      { boards: LIVE, min: 3, enterTop: 10 },
+    ]) {
+      try {
+        r = await buildRiseMultiOffer({
+          cfg: c,
+          persona: readPersonaNote(this.ctx && this.ctx.botDir),
+          idleSec: idleSecs(),
+          boards: tier.boards,
+          min: tier.min,
+          enterTop: tier.enterTop,
+          skip,
+        });
+      } catch (e) {
+        event('chart.rise', { ok: false, error: String((e && e.message) || e).slice(0, 200) });
+        r = null;
+      }
+      if (r && r.ok) break;
+    }
+    if (!r || !r.ok) {
+      const reason = String((r && r.reason) || 'empty');
+      // 没有够格的歌就别写日志了，每小时一条「no-rise」会把 events 刷满
+      if (reason !== 'no-rise' && reason !== 'off') event('chart.rise', { ok: false, reason });
+      return { ok: false, reason };
+    }
+    /* 同一首 6 小时内不重复问 —— 内存 Map + 落盘的 said 一起看，重启也认 */
+    const picks = (Array.isArray(r.picks) && r.picks.length ? r.picks : (r.pick ? [r.pick] : []))
+      .filter((p) => p && p.name);
+    const key = `${(picks[0] && picks[0].name) || ''}|${(picks[0] && picks[0].artist) || ''}`.toLowerCase();
+    for (const p of picks) {
+      this._chartRiseSaid.set(`${String(p.name)}|${String(p.artist || '')}`.toLowerCase(), Date.now());
+    }
+    this._chartRiseSaid.set(key, Date.now());
+    const prev = peekIdle();
+    const prevAnsweredAt = prev ? Number(prev.answeredAt || 0) : 0;
+    saveIdle(r);
+    if (picks.length) {
+      for (const p of picks) {
+        try { addWant({ name: p.name, artist: p.artist || '', why: '榜上往上冲' }); } catch { /* 记不上不影响这句 */ }
+      }
+    }
+    const pushed = await this.pushAskBubble({
+      pick: picks[0] || r.pick || null,
+      allList: picks.length >= 2 ? picks.map((p) => ({ name: p.name, artist: p.artist || '', id: p.id || '', source: p.source || '' })) : [],
+      minutes: 60,
+      flavor: r.flavor || '',
+      flavorFrom: r.flavorFrom || '',
+      weather: r.weather || '',
+      brief: r.brief || '',
+      riseNote: String(r.brief || ''),
+      say: r.spoken,
+      prevAnsweredAt,
+    });
+    event('chart.rise', {
+      ok: true, rise: r.rise, enter: Boolean(r.enter), name: (picks[0] && picks[0].name) || '',
+      names: picks.map((p) => p.name), board: r.board, min: r.min, count: picks.length,
+    });
+    /* 计数与「这小时说过哪几首」落盘：重启不重报；旧歌名超过 6 小时的顺手清掉 */
+    try {
+      const now = Date.now();
+      const said = { ...(beatHour === hourBucket ? (beat.said || {}) : {}) };
+      for (const k of Object.keys(said)) {
+        if (now - Number(said[k] || 0) > 6 * 60 * 60 * 1000) delete said[k];
+      }
+      for (const p of picks) {
+        said[`${String(p.name)}|${String(p.artist || '')}`.toLowerCase()] = now;
+      }
+      said[key] = now;
+      writeRiseBeat({ hour: hourBucket, count: beatCount + 1, at: now, said });
+    } catch { /* 写不进就只靠内存，重启后会重报一次 */ }
+    if (!pushed.ok) {
+      const sr = await speak({ text: r.spoken, url: c.ttsUrl, engine: c.ttsEngine, voice: c.ttsVoice });
+      return { ...sr, viaEvent: false, spoken: r.spoken, pick: picks[0] || null, picks };
+    }
+    return { ok: true, viaEvent: true, asked: true, cursor: pushed.cursor, spoken: r.spoken, pick: picks[0] || null, picks };
+  }
+
+  /**
    * 先说话、再弹「要放歌吗」的选择气泡（0.0.1.6.16 只弹窗，6.17 补上说话）。
    *
    * 宿主那边的原话：正文写成一句人话就行，别塞英文字段 —— 它不当参数读，念出来还会整句变英文。
    * 所以这里只有一句自然语言：说清「谁安静了多久、先说哪一句、弹个什么窗口、选项三个」。
    * 它收到就先 `pet_say` 念引号里那句，再 `pet_ask` 弹框；框一直挂着，不操作就不收。
    */
-  async pushAskBubble({ pick, minutes, flavor, flavorFrom = '', weather = '', brief = '', say, prevAnsweredAt = 0 } = {}) {
+  async pushAskBubble({ pick, minutes, flavor, flavorFrom = '', weather = '', brief = '', riseNote = '', say, prevAnsweredAt = 0, allList = [], kind = '' } = {}) {
     const host = this._host;
     if (!host || typeof host.pushEvent !== 'function') return { ok: false, reason: 'no-host' };
     const name = pick && pick.name ? `《${pick.name}》` : '点什么歌';
@@ -1154,10 +1371,25 @@ export class NeteasePlayWorld {
     // 点叉的时候就是一直保持安静这个选项。」
     // 所以「换另外一首」从气泡里去掉了 —— 面板还有「换一批」按钮，那条功能没丢。
     const twoOnly = !!((this.ctx && this.ctx.cfg) || {}).askTwoOnly;
-    // 问之前先记下「这次几项、点的是哪首」—— 回弹只报「第几项」，要靠这份换算成「放 / 一直安静 / 等一会」。
-    setAskMode({ twoOnly, pick });
+    /* 2026-12-09（用户口径）：报完歌之后弹的那种框，第二项不是「一直安静」，是「全都放」。
+       他原话：「三个选项就是说放我不难过，你就选三选一，随便选一首，然后第二个全部都放，
+       第三个就是等一会再说，就是这次先不放」。 */
+    const alls = (Array.isArray(allList) ? allList : []).filter((p) => p && p.name).slice(0, 5);
+    const allMode = !twoOnly && alls.length >= 2;
+    const askKind = allMode ? 'chart-all' : (kind || '');
+    // 问之前先记下「这次几项、点的是哪首」—— 回弹只报「第几项」，要靠这份换算成「放 / 全都放 / 等一会」。
+    setAskMode({ twoOnly, pick, allList: allMode ? alls : [], kind: askKind });
     const opt1 = pick && pick.name ? `放《${pick.name}》` : '放';
-    const choices = twoOnly
+    const allNames = alls.map((p) => `《${p.name}》`).join('、');
+    const choices = allMode
+      ? '三个选项，顺序是：'
+        + `「${opt1}」「全都放」「等一会再说」。`
+        + `第一个是现在只放这一首；第二个是把他刚看到的这几首一起排上（${allNames}），`
+        + `先放《${alls[0].name}》、后面接着往下走；`
+        + '第三个是他这次先不放、过一会儿再问。'
+        + '不管他选哪一项，这边都会自己执行，**你不用调任何工具、也不用再弹第二个窗口**；'
+        + '如果他把窗口直接关掉（点叉），按第三个算 —— 这次不说话、也不放。'
+      : twoOnly
       ? '两个选项，顺序是：'
         + `「${opt1}」和「先安静着」。`
         + '第一个是现在放这首；第二个是他这会儿不想被问 —— 选它之后不用再说话，'
@@ -1203,6 +1435,7 @@ export class NeteasePlayWorld {
         // 0.17.63（用户口径）：这句事实改成模型按天气写的 20~60 字（`brief`），不再塞「雾，4.4 度…」的数据串。
         ? `（前半句说的是此刻的天气：${brief || weather || '（今天的天气）'}。后半句是她突然想到的那一首。两句要连着一句说完，不要把天气改写成别的。）`
         : '')
+      + (riseNote ? `（这首的来历：${riseNote}）` : '')
       + `她这会儿想说的是：「${line}」`
       + `这边想请她把这句话说出来，然后弹一个选择题窗口：标题「要放歌吗？」，${choices}`
       + '（这句和这个窗口是同一件事，别只做一半；什么情况可以跳过、界面能不能碰，'
@@ -1281,6 +1514,58 @@ export class NeteasePlayWorld {
     const r = await playSong(applyPick(c, PANEL_NOW), pick, 'auto');
     await this.pushHerLine(`那我就先放《${pick.name}》了，唱完我接着挑。`, { kind: 'queue-start', pick });
     return { ok: true, yes: true, played: !!(r && r.ok), message: (r && r.message) || '' };
+  }
+
+
+  /**
+   * 气泡第二项「全都放」（2026-12-09 用户口径）：把刚才报的那几首一起排上。
+   *
+   * 第一首真放，后面几首 enqueue 进队列，接力会接着往下走。
+   * 网易云客户端那条链路排不了队 —— 只放第一首，别假装排上了。
+   */
+  async playAskAll(list) {
+    const c = (this.ctx && this.ctx.cfg) || {};
+    const picks = (Array.isArray(list) ? list : []).filter((p) => p && p.name).slice(0, 5);
+    if (!picks.length) return { ok: false, reason: 'no-picks' };
+    markIdleAnswered();
+    markOrigin('her-offer', picks[0]);
+    const needs = playerNeeds(c);
+    const canQueue = !!(needs && needs.id && needs.id !== 'netease-client');
+    /* 2026-12-09：按**歌所属的源**直放（网易云→MPV·网易云、酷狗→MPV·酷狗、QQ→MPV·QQ），
+       别一律塞当前那一个后端 —— 不然 QQ 榜上的歌会被拿去网易云搜，搜不到就干放不出来。 */
+    const BACKEND_OF = { netease: 'mpv-netease', kugou: 'mpv-kugou', qq: 'mpv-qq' };
+    let played = 0;
+    let queued = 0;
+    for (let i = 0; i < picks.length; i += 1) {
+      const p = picks[i];
+      const backendId = BACKEND_OF[String(p.source || '')] || (needs && needs.id) || 'mpv-netease';
+      const pid = String(p.id || (p.key ? String(p.key).replace(/^#/, '') : '')).trim();
+      const passedId = /^\d{4,}$/.test(pid) || /^[0-9A-Za-z]{10,}$/.test(pid) ? pid : '';
+      let r = null;
+      try {
+        if (canQueue || backendId !== 'mpv-netease') {
+          r = await playOnBackend(c, { title: p.name, artist: p.artist || '', id: passedId, direct: false }, 'auto', backendId, { enqueue: i > 0 });
+        } else {
+          if (i > 0) break;
+          r = await playSong(c, { name: p.name, artist: p.artist || '' }, 'auto');
+        }
+      } catch (e) {
+        r = { ok: false, message: String((e && e.message) || e) };
+      }
+      if (r && r.ok) {
+        if (i === 0) played += 1;
+        else queued += 1;
+      } else if (i === 0) break; // 第一首都放不出来，后面排队没意义
+    }
+    if (!played) {
+      logChainEvent('ask-all-fail', { list: picks.map((p) => p.name) });
+      return { ok: false, reason: 'first-failed' };
+    }
+    const tail = queued > 0
+      ? `后面 ${queued} 首都排进队列了，一首接一首往下走。`
+      : '这次就放这一首。';
+    await this.pushHerLine(`那就先放《${picks[0].name}》，${tail}`, { kind: 'queue-start', pick: picks[0] });
+    return { ok: true, played, queued };
   }
 
 
