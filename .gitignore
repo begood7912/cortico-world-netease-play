@@ -33,3 +33,4 @@ _dbg*.mjs
 _fix*.mjs
 _fixman.mjs
 _backup/
+_bump*.mjs
