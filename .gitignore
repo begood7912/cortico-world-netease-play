@@ -34,3 +34,7 @@ _fix*.mjs
 _fixman.mjs
 _backup/
 _bump*.mjs
+
+# 测试产物与运行时缓存
+*.result.json
+py/.pidcache.json
