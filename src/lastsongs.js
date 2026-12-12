@@ -20,6 +20,16 @@ const norm = (s) => String(s || '').toLowerCase()
   .replace(/[\s·、，,'"“”!！?？:：.。\-—_/|]/g, '')
   .trim();
 
+/* 4.0.27（用户报障《花妖》）：括号里那个「女生版 / 吴语版 / 伴奏」不能一起抹掉 ——
+   《花妖》和《花妖 (女生版)》在 norm 之后长得一模一样，缓存里就会互相顶替。
+   这里单独拎出「版本词」，挑缓存时先按版本对齐。 */
+const VER_WORDS = ['女生版', '女声版', '女版', '男生版', '男声版', '男版', '甜美女声', '吴语版', '粤语版',
+  '闽南语版', '四川话版', '方言版', 'dj', '伴奏', '纯音乐', '翻唱', '重制', 'live', '现场', '女声', '男声', '童声'];
+const verOf = (s) => {
+  const t = String(s || '').toLowerCase();
+  return VER_WORDS.filter((w) => t.includes(w)).join('|');
+};
+
 function load() {
   if (disk) return disk;
   const j = readJson(FILE, null);
@@ -93,6 +103,21 @@ function pick(pool, name, artist) {
     }
   }
   if (!cands.length) return null;
+  /* 4.0.27：报「花妖 + 小秋雅」时，《花妖》(刀郎) 与《花妖 (女生版)》(小秋雅) 歌名同等命中，
+     歌手给了就先按歌手定死（不然会被「版本对齐」那道筛到刀郎那版），再按版本对齐。 */
+  const askA = norm(artist);
+  if (askA) {
+    const byA = cands.filter((x) => norm(x.artist) && norm(x.artist).includes(askA));
+    if (byA.length) cands = byA;
+  }
+  /* 4.0.27：版本对齐 —— 要的是《花妖》就别拿《花妖 (女生版)》顶，反过来也一样。 */
+  const wantVer = verOf(name);
+  const byVer = cands.filter((x) => verOf(x.name) === wantVer);
+  if (byVer.length) cands = byVer;
+  /* 名字连括号写全的（《花妖 (女生版)》）优先拿同一条 */
+  const rawKey = String(name || '').toLowerCase().replace(/[\s　]/g, '');
+  const byRaw = cands.filter((x) => String(x.name || '').toLowerCase().replace(/[\s　]/g, '') === rawKey);
+  if (byRaw.length) cands = byRaw;
   /* 同为命中时，取和原话长度最接近的（避免长名字压过正主），再看时间新旧 */
   const k = n.length;
   return cands.sort((x, y) => {

@@ -32,6 +32,9 @@ const WEEKS_KEEP = 4;
 
 let timer = null;
 let running = null;
+/** 4.0.27：整轮同步完之后要知道「要不要顺带补全部向量」，配置由宿主启动时塞进来。 */
+let cfgGetter = null;
+export function setSnapCfg(fn) { if (typeof fn === 'function') cfgGetter = fn; }
 let lastRun = null;
 
 const srcDir = (source) => {
@@ -419,6 +422,14 @@ export async function snapshotAllCharts({ force = false } = {}) {
       const crossup = await import('./crossup.js');
       stat.digest = crossup.refreshAfterSync();
     } catch { /* 算不出来不影响取榜本身 */ }
+    /* 4.0.27（用户口径 2026-12-12）：播放器卡点了「全部向量化」之后，每轮同步完
+       就按全部快照补一次差分向量（后台跑，不挡这里）。没点就什么都不做。 */
+    try {
+      if (cfgGetter) {
+        const vecwarm = await import('./vecwarm.js');
+        vecwarm.autoWarmAfterSync(cfgGetter());
+      }
+    } catch { /* 补向量失败不影响取榜 */ }
     lastRun = { at: Date.now(), ms: Date.now() - startedAt, ...stat };
     return lastRun;
   })().finally(() => { running = null; });

@@ -15,7 +15,7 @@ import { existsSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { detachOpts } from './detach.js';
 import { launchRecent, noteLaunch } from './launchgate.js';
-import { neteaseUrl, neteaseResolve, neteaseMetaById, kugouUrl, kugouClientUrl, altAcross, tierLadder, strictPair, rankCandidate } from './playlink.js';
+import { neteaseUrl, neteaseResolve, neteaseMetaById, kugouUrl, kugouClientUrl, altAcross, tierLadder, strictPair, rankCandidate, baseTitleOf } from './playlink.js';
 import { qqSearch, qqVkey, qqTierOf } from './qqpanel.js';
 import { rememberAlt, rememberBad, altLabel } from './songalts.js';
 import { resolveIdentity } from './identity.js';
@@ -157,9 +157,16 @@ export async function playOnce(cfg, s, by, backendId, opts = {}) {
   const t0 = Date.now();
   const c = cfg || {};
   const enqueue = opts.enqueue === true;
+  /* 4.0.27（用户口径「插队」）：一起排的一批，第 2 首起要插到当前这首后面，
+     按 2、3、4… 的顺序一首接一首放，而不是排在旧队列尾巴上等全部放完。 */
+  const insertOffset = Number(opts.insertOffset) > 0 ? Number(opts.insertOffset) : 0;
   /* 0.2.84（用户口径）：只有面板「点时长格」传 true —— 降档降到底也不放 60 秒试听片段。
      点歌名、AI 点歌都不传，仍旧「该试听就试听」。 */
   const fullOnly = opts.fullOnly === true || s.fullOnly === true;
+  /* 4.0.27（用户口径 2026-12-11：「取到了 QQ 的试听版，应该直接换源播放」）：
+     `allowPreview` 只在「跨源也没换到整首」时由上层打开 —— 那时才真放这 60 秒。
+     平时一律不放试听，把它当成「这个源没有」。 */
+  const allowPreview = opts.allowPreview === true;
   /* 4.0.0（用户口径 2026-12-05）：「页面上的点歌都是固定记录，有明确的 ID，
      播放控制不该在这里生效，只按当前传入的 ID 确定」—— 前端从搜索页/记忆页/此刻页/
      队列点歌时带 `direct: true`，优先按 ID 放。
@@ -182,6 +189,7 @@ export async function playOnce(cfg, s, by, backendId, opts = {}) {
   const listOpts = {
     listMode: str(c.mpvListMode) || 'clear',
     listLimit: Number(c.mpvListLimit) || 20,
+    ...(insertOffset ? { insertOffset } : {}),
   };
   const title = str(s.title || s.name);
   /* 0.2.73：「开头」统一判断 —— 这一家点成一首歌要哪几个键，只问 playspec，不在这里各写一遍。
@@ -193,8 +201,8 @@ export async function playOnce(cfg, s, by, backendId, opts = {}) {
   // 键缺不缺只影响「要不要多搜一次」，不影响播放；记一笔日志，事后能对账为什么慢。
   // 0.2.79：按**后端**判 —— QQ 音乐只要 songid，别拿 mpv 的 songmid 口径误报。
   const keys = readinessFor(backendId, s);
-  if (!keys.ok) logPlay({ ev: 'keys', backend: backendId, title, missing: keys.missing.join(','), via: 'search' });
   let artist = str(carried.artist);
+  if (!keys.ok) logPlay({ ev: 'keys', backend: backendId, title, artist, missing: keys.missing.join(','), via: 'search' });
   let id = str(carried.id);
   // 酷狗 hash 固定 32 位十六进制；AI 有时会把别家的数字 id 塞进 hash 字段，先挡掉
   let hash = /^[0-9A-Fa-f]{32}$/.test(str(carried.hash)) ? str(carried.hash) : '';
@@ -212,7 +220,10 @@ export async function playOnce(cfg, s, by, backendId, opts = {}) {
      不看音源、不取链、不查 ID（后面的串号核对/时长补查也一律跳过）。
      只对 MPV 三档生效；客户端档（网易云客户端 / 酷狗客户端）原样不动。
      本地文件放不进去（删了 / 坏了）才落回远端链路，不在这里报失败。 */
-  if (/^mpv-/.test(backendId) && opts.localFile !== false) {
+  /* 4.0.27（用户口径 2026-12-12）：页面上点了**具体一版**（搜索页三栏 / 榜单 / 跨平台）
+     时前端带 `localFile:false` —— 这一下要放的就是他选的那一版，本地同名文件
+     （音质、录音室/现场都可能不一样）不能顶上去。只有 AI 按名字点歌才走本地优先。 */
+  if (/^mpv-/.test(backendId) && opts.localFile !== false && s.localFile !== false) {
     const hit = findLocalSong(c, { title, artist });
     if (hit) {
       let lr = null;
@@ -581,10 +592,20 @@ export async function playOnce(cfg, s, by, backendId, opts = {}) {
       /* 2026-12-06（用户口径）：这条记录没有可用的 QQ songid（多半是别家入库的）→
          去 QQ 正常搜，严格对得上才放，对不上报「当前源没有这首歌」。 */
       if (!/^\d{4,}$/.test(sid)) {
-        const hit = await qqSearch(`${title} ${artist}`.trim(), { pagesize: 10, uin: c.qqUin, keyst: c.qqKeyst });
-        const list = (hit && hit.list) || [];
+        /* 4.0.27：同 mpv-qq 那条 —— 歌名带版本括号时，原样搜不到就用底名再搜一次。 */
+        let hit = await qqSearch(`${title} ${artist}`.trim(), { pagesize: 10, uin: c.qqUin, keyst: c.qqKeyst });
+        let list = (hit && hit.list) || [];
+        let pairTitle = title;
+        if (!list.filter((x) => strictPair(x.name, x.singer, title, artist)).length) {
+          const base = baseTitleOf(title);
+          if (base && base !== title) {
+            const hit2 = await qqSearch(`${base} ${artist}`.trim(), { pagesize: 10, uin: c.qqUin, keyst: c.qqKeyst });
+            const list2 = (hit2 && hit2.list) || [];
+            if (list2.length) { list = list2; pairTitle = base; }
+          }
+        }
         // 0.3.0：底名 + 歌手对得上即可选；版本词只影响排序（Live/伴奏不再一票否决）。
-        const cands = list.filter((x) => strictPair(x.name, x.singer, title, artist));
+        const cands = list.filter((x) => strictPair(x.name, x.singer, pairTitle, artist));
         const best = cands.slice().sort((a, b) => rankCandidate(b, title) - rankCandidate(a, title))[0];
         if (!best) {
           const dm0 = wantDur
@@ -633,8 +654,22 @@ export async function playOnce(cfg, s, by, backendId, opts = {}) {
       /* 2026-12-06（用户口径）：这一条没有 QQ 的 songmid（别家入库的）→ 去 QQ 正常搜，
          严格对得上才放；对不上报「当前源没有这首歌」。 */
       if (!mid) {
+        /* 4.0.27（用户报障 2026-12-11 榜单点歌《我好想你 (苏打绿版)》）：榜单这条带版本后缀，
+           QQ 自己的条目没带（只在专辑名里）→ 严格对不上就报「没有这首歌」。
+           先按原样搜一次；一条都对不上、且歌名确实带版本括号时，用剥掉括号的底名再搜一次。 */
         const hit = await qqSearch(`${title} ${artist}`.trim(), { pagesize: 10, uin: c.qqUin, keyst: c.qqKeyst });
-        const list = (hit && hit.list) || [];
+        let list = (hit && hit.list) || [];
+        const cands0 = list.filter((x) => strictPair(x.name, x.singer, title, artist));
+        const base = baseTitleOf(title);
+        let viaBase = false;
+        if (!cands0.length && base && base !== title) {
+          const hit2 = await qqSearch(`${base} ${artist}`.trim(), { pagesize: 10, uin: c.qqUin, keyst: c.qqKeyst });
+          const list2 = (hit2 && hit2.list) || [];
+          if (list2.length) {
+            list = list2;
+            viaBase = true;
+          }
+        }
         if (!list.length) {
           return finish({ ok: false, error: `QQ 音乐搜不到《${title}》`, durationMs: durMs0, durationSource: 'qq' });
         }
@@ -642,7 +677,8 @@ export async function playOnce(cfg, s, by, backendId, opts = {}) {
            实测点《雪霁天光》放成了同一歌手的《重写宇宙》。宁可报候选，也不许换一首歌。 */
         /* 0.3.0（用户口径）：底名相同 + 歌手对得上就算这一首，版本不同只在排序上吃亏；
            有多版时按 rankCandidate（版本吻合 > 字面一致 > 时长）取一条。 */
-        const cands = list.filter((x) => strictPair(x.name, x.singer, title, artist));
+        const pairTitle = viaBase ? base : title;
+        const cands = list.filter((x) => strictPair(x.name, x.singer, pairTitle, artist));
         if (!cands.length) {
           return finish({
             ok: false,
@@ -684,8 +720,11 @@ export async function playOnce(cfg, s, by, backendId, opts = {}) {
          把 needLogin 带上去，让面板出文字提示 + 语音提醒（不再主动弹浏览器）。 */
       const qqNeedLogin = Boolean(got && got.needLogin);
       /* 0.2.83（用户口径）：qqVkey 自己就会「要的档 → 128k → 试听档」往下掉；
-         掉到试听档说明会员/版权只管这 60 秒 —— 那就别真放，只回一句，让上层去跨源或提示。 */
-      if (got.ok && got.preview && fullOnly) {
+         掉到试听档说明会员/版权只管这 60 秒。
+         4.0.27（用户口径「应该直接换源播放」）：不再直接把这 60 秒放出去 ——
+         先当「QQ 放不了」交回上层（playOnBackend）去跨源找整首；跨源也没换到时，
+         上层会带 allowPreview 再回来放这段试听，并说明 QQ 只给了 60 秒。 */
+      if (got.ok && got.preview && !allowPreview) {
         /* 0.3.x：qqVkey 落到试听档时会先核会员 —— vip.ok && expired 才是真到期；
            否则是票据（qm_keyst）没被服务端认，文案要说对，别一律甩「VIP 到期」。 */
         const vip = (got.recheck && got.recheck.vip) || {};
@@ -695,11 +734,15 @@ export async function playOnce(cfg, s, by, backendId, opts = {}) {
            也要按会员数据自己判一次 —— 否则提示会降级成「只拿到试听片段」，把原因说错。 */
         const vipValid = Boolean(vip.ok && !vip.expired);
         const vipEnd = String(vip.endDate || vip.endAt || '');
+        /* 4.0.27（用户口径：「会员有效的情况下要正确返回『会员登录已失效，请重新登录』，
+           而且既要说已用其他源播了、也要带这句重新登录的提示」）：
+           文案不再写「只能试听 60 秒」——这版要么整首换源放，要么才回退试听，
+           「只能试听」这句放在换源成功的结果上就是错的。 */
         const txt = expired
-          ? `《${title}》QQ 音乐 VIP 已到期${vipEnd ? `（${vipEnd}）` : ''}，只能试听 60 秒`
+          ? `《${title}》QQ 音乐 VIP 已到期${vipEnd ? `（${vipEnd}）` : ''}，请续费后重新登录`
           : vipValid
-            ? `《${title}》QQ 音乐登录失效了（会员到 ${vipEnd || '未过期'} 仍有效），只能试听 60 秒 —— 重新登录一次就能整首`
-            : `《${title}》QQ 音乐只给到 60 秒试听（登录票据没被认，重新登录一次再试）`;
+            ? `《${title}》QQ 音乐会员登录已失效，请重新登录（会员本身到 ${vipEnd || '未过期'} 仍有效）`
+            : `《${title}》QQ 音乐登录已失效，请重新登录`;
         return finish({
           ok: false,
           error: txt,
@@ -708,6 +751,8 @@ export async function playOnce(cfg, s, by, backendId, opts = {}) {
           durationMs: durMs0,
           durationSource: 'qq',
           state: 'need-vip',
+          /* 4.0.27：让上层知道「这不是真失败，是只给试听」——跨源失败后可以回来放这 60 秒。 */
+          previewOnly: true,
           vipExpired: expired,
           needLogin: Boolean(qqNeedLogin || vipValid),
           vipEnd: expired ? '' : vipEnd,
@@ -977,6 +1022,22 @@ const ALT_KINDS = {
 };
 
 /**
+ * 4.0.27（用户口径：「QQ 账号失效只给试听，就换成别的源整首放」）：
+ * 跨源一圈也没换到整首时的最后一步 —— 带 allowPreview 回到原源，把这 60 秒放出来。
+ * 只在这条路上才允许放试听，其他入口一律当「这个源没有」。
+ */
+async function previewFallback(cfg, s, by, backendId, opts, out) {
+  try {
+    const r = await playOnce(cfg, s, by, backendId, { ...opts, allowPreview: true, crossSource: false });
+    if (r && r.ok !== false) {
+      const why = String((out && (out.message || out.error)) || '').trim();
+      return { ...r, previewOnly: true, message: `${why}${why ? ' · ' : ''}先放这段试听` };
+    }
+  } catch { /* 试听也放不出来，就按原来的失败回 */ }
+  return out;
+}
+
+/**
  * 0.2.64（用户口径）：AI 点歌**自己跨源**，不用等人点按钮。
  *
  * 用户原话：「AI 点歌那边直接做跨源搜索，首先是当前源，歌曲和歌手对得上直接播；
@@ -1047,7 +1108,11 @@ export async function playOnBackend(cfg, s, by, backendId, opts = {}) {
     releaseMain();
   }
   if (err) throw err;
-  if (!cross) return out;
+  if (!cross) {
+    /* 4.0.27：不跨源（页面上指定了某一档）→ QQ 只给试听时就照旧放这 60 秒。 */
+    if (out && out.ok === false && out.previewOnly) return previewFallback(cfg, s, by, backendId, opts, out);
+    return out;
+  }
   if (!out || out.ok !== false) return out;
   /* 播放器本身出问题（MPV 起不来、后端名不认得、没歌名）不是「这个源没有」，
      跨源也救不了，原样返回。 */
@@ -1059,10 +1124,10 @@ export async function playOnBackend(cfg, s, by, backendId, opts = {}) {
   /* 失败可能发生在**搜索阶段**（歌名+歌手对不上、只搜到别的版本），那时 playOnce 手里没有 alt；
      这里优先用并行搜的结果，它多半已经在路上了。 */
   let alt = out.alt || (altP ? await altP : null);
-  if (!alt) return out;
+  if (!alt) return out.previewOnly === true ? previewFallback(cfg, s, by, backendId, opts, out) : out;
 
   const other = alt.kind === 'kugou' ? 'mpv-kugou' : 'mpv-netease';
-  if (other === backendId) return out;   // 同一档就不要再绕一圈
+  if (other === backendId) return out.previewOnly === true ? previewFallback(cfg, s, by, backendId, opts, out) : out;
 
   let r2 = null;
   try {
@@ -1078,7 +1143,7 @@ export async function playOnBackend(cfg, s, by, backendId, opts = {}) {
   } catch (e) {
     r2 = { ok: false, error: String((e && e.message) || e) };
   }
-  if (!r2 || !r2.ok) return out;
+  if (!r2 || !r2.ok) return out.previewOnly === true ? previewFallback(cfg, s, by, backendId, opts, out) : out;
 
   /* 0.2.81：from 按**后端对应的音源**取，不再只认酷狗/网易云 —— MPV·QQ 档失败时要说「QQ 音乐没有」。 */
   const from = SRC_CN[sourceOfBackend(backendId)] || SRC_CN.netease;
@@ -1096,6 +1161,16 @@ export async function playOnBackend(cfg, s, by, backendId, opts = {}) {
     message: `${head} · 已用${to}放${base ? '' : `（${vip}）`}`,
     switchedFrom: backendId,
     switchedTo: other,
+    /* 4.0.27（用户口径）：换源放成了，也要把「会员登录已失效，请重新登录」一起带上去 ——
+       面板的提示框和播报靠 needLogin / vipExpired / vipEnd 这几样说话，不传就等于说「没事了」。 */
+    ...(out.previewOnly === true
+      ? {
+        previewOnly: true,
+        needLogin: out.needLogin === true,
+        vipExpired: out.vipExpired === true,
+        vipEnd: String(out.vipEnd || ''),
+      }
+      : {}),
   };
 }
 /* 3.0.20（用户口径）：给 MPV 的播放窗口按「队列条目」重取一条可用的直链。

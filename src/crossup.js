@@ -99,6 +99,29 @@ export function computeDigest() {
   const fresh = { h: [], day: [], week: [] };   // 各窗的新进
   let tracks = 0;
 
+  /* 4.0.27（用户报障 2026-12-12）：跨平台页点「整行」和点某一家小图标，要落到**同一版**。
+     榜单快照里每行带 `extra`（酷狗 hash/albumId/mixSongId、QQ songid/songmid/mediaMid），
+     这里原样带着往下传；前端点歌时把它铺成点歌参数，哪一家点哪一条就是榜上那一条，
+     不会退回去按「歌名+歌手」重搜、搜出另一版录音。 */
+  const carryOf = (row, source) => {
+    const ex = (row && row.extra) || {};
+    if (source === 'qq') {
+      return {
+        songid: String(row.id || ''),
+        songmid: String(ex.sm || ''),
+        mediaMid: String(ex.mm || ''),
+      };
+    }
+    if (source === 'kugou') {
+      return {
+        hash: String(ex.h || ''),
+        albumId: String(ex.aid || ''),
+        mixSongId: String(ex.mid || row.id || ''),
+      };
+    }
+    return { id: String((row && row.id) || '') };
+  };
+
   for (const f of files) {
     let r = null;
     try { r = compareSnap(f.source, f.id); } catch { continue; }
@@ -123,6 +146,8 @@ export function computeDigest() {
           bestBoard: '',
           bestOf: 0,
           bestId: '',
+          bestSource: '',
+          bestCarry: {},
         };
         songs.set(k, e);
       }
@@ -133,6 +158,8 @@ export function computeDigest() {
         e.bestBoard = r.name;
         e.bestOf = row.rankOf || boardLen;
         e.bestId = row.id;
+        e.bestSource = f.source;
+        e.bestCarry = carryOf(row, f.source);
       }
 
       for (const w of WINDOWS) {
@@ -148,6 +175,7 @@ export function computeDigest() {
               rank: row.rank,
               of: row.rankOf || boardLen,
               id: row.id,
+              carry: carryOf(row, f.source),
             });
           }
           continue;
@@ -155,18 +183,19 @@ export function computeDigest() {
         /* 同平台多榜：取「这个窗里升幅最大的那一版」作为这个平台代表（crossUp/risers 用） */
         const p = e.plats[w][f.source];
         if (!p) {
-          e.plats[w][f.source] = { d, rank: row.rank, of: row.rankOf || boardLen, board: r.name, id: row.id };
+          e.plats[w][f.source] = { d, rank: row.rank, of: row.rankOf || boardLen, board: r.name, id: row.id, carry: carryOf(row, f.source) };
         } else if (d > p.d) {
           p.d = d;
           p.rank = row.rank;
           p.of = row.rankOf || boardLen;
           p.board = r.name;
           p.id = row.id;
+          p.carry = carryOf(row, f.source);
         }
         /* 另记一份「变化绝对值最大的那一版」，给小时窗的全榜变化用（升跌都算） */
         const b = e.big[w][f.source];
         if (!b || Math.abs(d) > Math.abs(b.d)) {
-          e.big[w][f.source] = { d, rank: row.rank, of: row.rankOf || boardLen, board: r.name, id: row.id };
+          e.big[w][f.source] = { d, rank: row.rank, of: row.rankOf || boardLen, board: r.name, id: row.id, carry: carryOf(row, f.source) };
         }
       }
     }
@@ -194,7 +223,7 @@ export function computeDigest() {
         artist: e.artist,
         up: plats.length,
         score: Math.round(score),
-        plats: Object.fromEntries(plats.map(([s, p]) => [s, { d: p.d, rank: p.rank, of: p.of, board: p.board, id: p.id }])),
+        plats: Object.fromEntries(plats.map(([s, p]) => [s, { d: p.d, rank: p.rank, of: p.of, board: p.board, id: p.id, carry: p.carry || {} }])),
       });
     }
     crossUp.sort((a, b) => b.up - a.up || b.score - a.score);
@@ -218,6 +247,7 @@ export function computeDigest() {
           of: p.of,
           pct: Number(pct.toFixed(1)),
           id: p.id,
+          carry: p.carry || {},
           score: Math.round(pct * WEIGHTS.perPct * 10 + (p.rank <= 10 ? WEIGHTS.top10 : 0)),
         });
       }
@@ -258,6 +288,7 @@ export function computeDigest() {
           abs,
           of: p.of,
           id: p.id,
+          carry: p.carry || {},
         });
       }
     }
@@ -282,12 +313,13 @@ export function computeDigest() {
     steady.push({
       name: e.name,
       artist: e.artist,
-      source: Object.keys(e.plats.day || {})[0] || 'netease',
+      source: e.bestSource || Object.keys(e.plats.day || {})[0] || 'netease',
       boards: e.boards,
       best: e.best,
       bestBoard: e.bestBoard,
       of: e.bestOf,
       id: e.bestId,
+      carry: e.bestCarry || {},
       score: Math.round(Math.min(e.boards, 8) * 12 + Math.max(0, 60 - e.best)),
     });
   }

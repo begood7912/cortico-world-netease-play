@@ -20,7 +20,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { panelInvoke } from './panel.js';
 import { lyricThemeColors } from './lyricwin.js';
-import { startChartSnap } from './chartsnap.js';
+import { startChartSnap, setSnapCfg } from './chartsnap.js';
 import { chartCatalogLive } from './chartcat.js';
 import { ensureCatCover, readCatCover } from './chartcovers.js';
 
@@ -327,6 +327,8 @@ function ensureServer() {
 export function startWebApi(cfg, ctx, world) {
   applyCfg(cfg, ctx, world);
   /* 4.0.23（用户口径）：全部榜每小时取一次，盘上按四段留存（今日 24 时版 / 近 7 日 / 上周 7 日 / 更早每周 4 版） */
+  /* 4.0.27：顺带把「配置怎么读」交给取榜那边 —— 整轮同步完要看 vecAutoAll 决定要不要补全部向量。 */
+  try { setSnapCfg(() => cfg); } catch { /* 没塞进去就退化成不自动补 */ }
   try { startChartSnap(); } catch (e) { console.error('[chartSnap] start failed', e); }
   return ensureServer();
 }

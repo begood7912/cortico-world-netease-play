@@ -26,7 +26,7 @@ import { cdpAlive, ensureClient } from './client.js';
 // 0.1.38（用户口径）：AI 点的歌也必须走**当前选的播放器**，不能一律塞网易云。
 import { playOnBackend } from './playerplay.js';
 import { sourceOfBackend } from './playspec.js';
-import { setListing } from './lastsongs.js';
+import { setListing, findListing } from './lastsongs.js';
 import { playerNeeds, playerMeta, playerSet, playerSnapshot } from './playerpanel.js';
 import { ctlDo } from './playerctl.js';
 import { queueSnapshot } from './mpvio.js';
@@ -177,7 +177,15 @@ export const PLAY_DECL = {
             },
             id: {
               type: 'string',
-              description: '候选里给出的 id（酷狗是 MixSongID）。同名同歌手有多版时，必须用它把选中的那一版带回来；普通点歌可以不填。',
+              description: '候选里给出的 id（酷狗是 MixSongID）。同名同歌手有多版时，必须用它把选中的那一版带回来；'
+                + '普通点歌可以不填。**从搜索结果 / 清单里点中的那一条，id 和 source 两个都要照抄带回来**。',
+            },
+            source: {
+              type: 'string',
+              enum: ['netease', 'kugou', 'qq'],
+              description: '这一条是从哪个源搜到/点中的（网易云 netease、酷狗 kugou、QQ qq）。'
+                + '**必须和 id 一起填**：那个版本只在那个源有，拿别的源按歌名重搜一定搜不到'
+                + '（「QQ 独有的版本用酷狗放」就是上次点不上的原因）。普通报名字点歌不用填。',
             },
             alt: {
               type: 'array',
@@ -849,6 +857,25 @@ export function makeTools(world) {
           if (want) {
             let v = null;
             try { v = await world.searchVersions({ title: want, limit: 5 }); } catch { v = null; }
+            /* 4.0.27（《花妖》现场）：这份「版本候选」也要连源+ID 记下来。
+               他点「女生版」以后，模型只会再报一次歌名+歌手 —— 有了这条登记，
+               就能按候选里那一条的源和 ID 直放（网易云 2079414313），
+               不会再去当前后端（QQ）按名字搜、然后连着失败。 */
+            if (v && v.ok && Array.isArray(v.items) && v.items.length) {
+              try {
+                setListing(v.items.map((it) => ({
+                  name: it.name,
+                  artist: it.artist,
+                  source: String(it.src || ''),
+                  id: String(it.src === 'qq'
+                    ? (it.songmid || it.id || '')
+                    : it.src === 'kugou'
+                      ? (it.mixSongId || it.hash || it.id || '')
+                      : (it.id || '')),
+                  board: 'versions',
+                })));
+              } catch { /* 记不上就退回按名字搜 */ }
+            }
             /* 3.0.0（用户口径）：按版本条数分档 ——
                1 条：不弹窗，直接放这一版（下面继续走正常播放）；
                2 条：两选一（一、二），没有「全部都放」；
@@ -985,6 +1012,37 @@ export function makeTools(world) {
               mixSongId: String(one.mixSongId || ''),
               highHash: String(one.highHash || ''),
             };
+            /* 4.0.27（用户口径）：从搜索结果里点中的那条，**源和 ID 要一起传**。
+               只报名字的话，插件只能拿当前后端重搜，那个版本不在这个源就永远搜不到
+               （《花妖》女生版只在网易云有、当前后端是 QQ，连试 6 次全落空）。
+               规则：本条自带 source + ID → 直接切到那个源的后端按 ID 放，且不再跨源；
+               只报名字没带 ID → 先查「刚才搜过的清单」（lastsongs），命中就把源和 ID 补回来。 */
+            const songSrcOf = (v) => {
+              const s = String(v || '').trim().toLowerCase();
+              return (s === 'netease' || s === 'kugou' || s === 'qq') ? s : '';
+            };
+            let songSource = songSrcOf(one.source);
+            const hasId = Boolean(base.id || base.hash || base.songmid || base.mixSongId);
+            if (!songSource) {
+              /* 模型没给 source：按 id 形状反推（QQ songmid 像 8 位字母数字、酷狗 hash 32 位 hex）。 */
+              if (!hasId && !String(one.songId || '').trim()) {
+                try {
+                  const rec = findListing(nm, String(one.artist || ''));
+                  if (rec && rec.id) {
+                    base.id = String(rec.id);
+                    if (rec.source) songSource = songSrcOf(rec.source);
+                    if (rec.artist && !base.artist) base.artist = String(rec.artist);
+                    if (String(rec.source) === 'qq') base.songmid = String(rec.id);
+                    if (String(rec.source) === 'kugou') base.mixSongId = String(rec.id);
+                  }
+                } catch { /* 缓存查不到就按老路走 */ }
+              } else if (base.songmid || /^[0-9a-zA-Z]{8}$/.test(base.id) && /^[0-9a-zA-Z]+$/.test(base.id) && !/^\d+$/.test(base.id)) {
+                /* 8 位串且不是纯数字 → QQ 的 songmid */
+                songSource = songSource || 'qq';
+              }
+            }
+            const songBackend = (isMpv && songSource && !backendOverride && backend !== 'kugou-client')
+              ? `mpv-${songSource}` : backend;
             /* 2026-12-11（用户口径）：点名要「粤语版 / 日语版」这类版本时，先走酷狗搜索按语种标签筛，
                命中了就把那一版的 id/hash 直接带上，后面的匹配就不再靠猜。
                ——「放《富士山下》就放它的国语版」这种坑，靠的就是这一步。
@@ -1039,13 +1097,20 @@ export function makeTools(world) {
               }
             }
             for (const name of names) {
-              tries.push({ song: { ...base, name }, backend, crossSource: isMpv && !backendOverride });
+              /* 4.0.27：这条自带源+ID 时，就用那个源的后端放，不跨源（跨源就只能拿名字重搜，必错）。 */
+              tries.push({
+                song: { ...base, name, ...(songSource ? { source: songSource } : {}) },
+                backend: songBackend,
+                crossSource: songSource ? false : (isMpv && !backendOverride),
+              });
             }
             let r = null;
             for (const t of tries) {
               r = await playOnBackend(c, t.song, by, t.backend, {
                 // 0.2.18：批量时第一首真起播，其余进 MPV 队列，不再一首顶掉一首。
+                // 4.0.27（用户口径）：进队列的是插队 —— 第 2 首紧跟当前、第 3 首紧跟第 2 首。
                 enqueue: isBatch && okd.length > 0,
+                insertOffset: (isBatch && okd.length > 0) ? okd.length : 0,
                 fullOnly,
                 /* 0.2.64（用户口径）：AI 点歌直接跨源 —— 当前源没有对得上的版本，
                    就去另一个 MPV 源找同一首（歌名+歌手对上）放，并提示用了哪个源。 */
@@ -1307,7 +1372,7 @@ export function makeTools(world) {
         const hhmm = (t) => new Date(Number(t) || Date.now()).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
         /* 语音「全都放」（2026-12-09 用户口径）：不用他去点界面，说一句就这几首一起排上。
            第一首真放，后面进队列，接力接着走。 */
-        const playBatch = async (list, max = 8) => {
+        const playBatch = async (list, max = 20) => {
           const clean = (list || []).filter((x) => x && x.name).slice(0, max);
           if (!clean.length) return '这会儿没有可排的歌。';
           if (!world || typeof world.playAskAll !== 'function') return '这边没法批量排歌。';
@@ -1617,6 +1682,22 @@ export function makeTools(world) {
             : `「${keyword}」三家都没搜到。换个写法（歌名可能记错了 / 用歌手名）再试。`;
         }
         const NAME = { netease: '网易云', kugou: '酷狗', qq: 'QQ' };
+        /* 4.0.27（用户口径）：搜出来的这份清单要连「源 + ID」一起记下来 ——
+           之后他只报歌名（哪怕是点选项卡里的「女生版」），也能按当初那一条的源和 ID 放，
+           不用再拿当前后端按名字重搜（那个版本不在当前源就永远搜不到）。 */
+        try {
+          setListing(r.items.map((it) => ({
+            name: it.name,
+            artist: it.artist,
+            id: String(it.src === 'qq'
+              ? (it.songmid || it.id || '')
+              : it.src === 'kugou'
+                ? (it.mixSongId || it.hash || it.id || '')
+                : (it.id || it.hash || '')),
+            source: String(it.src || ''),
+            board: 'search',
+          })));
+        } catch { /* 记不上不影响这次搜索 */ }
         const lines = r.items.map((it, i) =>
           `${i + 1}. ${NAME[it.src] || it.src}《${it.name}》${it.artist || ''}${it.lang ? `（${it.lang}）` : ''}${it.vip ? '（VIP）' : ''}`.trim());
         /* 0.2.94（用户口径）：先说总数 → 报 5 首歌名 → 只给两首让他挑 → 第三个选项全部放。 */

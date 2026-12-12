@@ -106,8 +106,11 @@ function pickOne(j, withPic = false) {
   const pool = withPic ? all.filter((c) => c.hasPic) : all;
   if (!pool.length) return null;
   const sorted = pool.slice().sort((a, b) => b.likes - a.likes);
-  // 0.1.47（用户口径）：带图筛选不是随机抽 5 条，而是取点赞最高的那一条图评论。
-  const p = withPic ? sorted[0] : sorted.slice(0, 5)[Math.floor(Math.random() * Math.min(5, sorted.length))];
+  /* 4.0.26（用户口径 2026-12-11「酷狗这边是不是每次都会取同一条评论」+「带图不一定」）：
+     原来带图走 `sorted[0]` —— 同一首歌不论播几遍，永远是点赞最高那一条，卡④ 像死住了。
+     现在带图也跟纯文字同一套：按点赞取前 5 条随机抽；有图的评论不足 5 条就有几条抽几条，
+     一条有图的都没有时才返回 null，交给 run() 回退纯文字。 */
+  const p = sorted.slice(0, 5)[Math.floor(Math.random() * Math.min(5, sorted.length))];
   return { ...p, text: p.text.length > MAX_CHARS ? `${p.text.slice(0, MAX_CHARS - 2)}…` : p.text };
 }
 

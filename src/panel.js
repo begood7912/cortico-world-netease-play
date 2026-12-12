@@ -1323,10 +1323,17 @@ function noticeOf(r, a) {
   if (r.needLogin) {
     /* 会员还有效却只给试听 = 票据失效（不是没会员）—— 把会员到期日念出来，别让人以为要续费。 */
     const ve = String(r.vipEnd || '').trim();
+    /* 4.0.27（用户口径）：QQ 只给试听、但已经换到别的源整首放时，提示要两样都说 ——
+       「会员登录已失效，请重新登录」+「已用其他源播放」，不能再说「只能放 60 秒试听」。 */
+    const switched = String(r.switchedTo || '');
+    const toCn = switched === 'mpv-kugou' ? '酷狗' : switched === 'mpv-netease' ? '网易云' : '';
+    const tail = switched && r.ok !== false
+      ? `，这首已用${toCn || '其他源'}整首播放`
+      : `${t0 ? `，《${t0}》` : ''}只能放 60 秒试听 —— 到「模型 → QQ 音乐账号」点「登录并获取」重新登录一次`;
     return {
       key: 'qq-login',
-      text: `QQ 音乐登录失效了${ve ? `（会员到 ${ve} 仍有效）` : ''}${t0 ? `，《${t0}》` : ''}只能放 60 秒试听 —— 到「模型 → QQ 音乐账号」点「登录并获取」重新登录一次`,
-      spoken: `QQ 音乐的登录状态过期了${ve ? `，会员到${ve}还有效` : ''}，现在只能放六十秒试听。你去重新登录一下就好。`,
+      text: `QQ 音乐会员登录已失效，请重新登录${ve ? `（会员本身到 ${ve} 仍有效）` : ''}${tail}`,
+      spoken: `QQ 音乐的登录状态过期了${ve ? `，会员本身到${ve}还有效` : ''}，你去重新登录一下就好。${switched && r.ok !== false ? `这首我先用${toCn || '别的源'}放整首了。` : ''}`,
     };
   }
   if (r.vipExpired || st === 'vipExpired' || st === 'need-vip') {
@@ -1571,6 +1578,8 @@ export async function panelInvoke(cfg, panel, method, args, ctx, worldIn) {
       title: String((a && (a.name || a.title)) || ''),
       source: backend,
       forceBackend: backend,
+      /* 4.0.27：AI 从搜索结果里替你挑的这一条也是具体一版 —— 本地同名文件别顶上来。 */
+      localFile: false,
       /* 同搜索页：只记播放、不进点歌账本（他不是在"点歌"，是在搜索里挑了个版本）。 */
       noCount: true,
     }, 'search');
@@ -1591,6 +1600,7 @@ export async function panelInvoke(cfg, panel, method, args, ctx, worldIn) {
         title: String(it.name || it.title || ''),
         source: backend,
         forceBackend: backend,
+        localFile: false,
         noCount: true,
         enqueue: i > 0,
       }, 'search');
@@ -1961,6 +1971,20 @@ export async function panelInvoke(cfg, panel, method, args, ctx, worldIn) {
         else if (isHistoryActive(c)) void generateRecommend(c).catch(() => { /* 失败落到负缓存 */ });
       }
       return r;
+    }
+    /* 4.0.27（用户口径 2026-12-12）：歌单选择下面那行 ——
+       「全部向量化」= 把盘上所有榜的歌一次补成向量（后台跑、这里立刻返回进度），
+       同时把这个选择记下来：以后每轮取榜完自动补全部差额。
+       `vecAutoAll` 只改开关，不触发任务（用来关掉自动补）。 */
+    if (method === 'vecWarmAll' || method === 'vecAutoAll') {
+      const vecwarm = await import('./vecwarm.js');
+      if (method === 'vecAutoAll') {
+        vecwarm.setAutoAll(ctx, c, a && a.on === true);
+        return { ...playerSnapshot(c), ok: true, saved: true };
+      }
+      vecwarm.setAutoAll(ctx, c, true);
+      vecwarm.startWarmAll(c);
+      return { ...playerSnapshot(c), ok: true, started: true };
     }
     if (method === 'set') return settingsSet(ctx, c, a);
     if (method === 'weatherNow') return weatherNow(c, { force: a.force === true });

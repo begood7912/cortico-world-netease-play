@@ -131,8 +131,60 @@ function artistHit(candArtist, wantArtist) {
  * 起因（2026-12-01 现场）：点《雪霁天光》/世界之外，MPV·QQ 那边按「同名 10 分 / 同歌手 6 分」打分，
  * 列表里根本没有这首歌，结果「歌手命中 +6」过线，把同一歌手的《重写宇宙》放了出来。
  */
+/* 4.0.27（用户报障 2026-12-11《花妖》）：选项里选的是「女生版」，模型交给插件的是
+   歌名=花妖、歌手=小秋雅，而网易云那条的正式标题是「花妖 (女生版)」/小秋雅 ——
+   严格等名把唯一对得上的那条挡在外面，连搜 6 次全报「没有完全对得上的版本」，
+   最后退回去放刀郎原唱。这里放宽一条很窄的口子：**歌手整组完全同名**时，
+   允许候选标题 = 查询标题 + 一个版本后缀（括号可有可无）。 */
+const VERSION_TAIL_RE = /^[（(【\[]?(?:女生版|女声版|女版|男生版|男声版|男版|甜美女声版|女声|男声|吴语版|粤语版|闽南语版|方言版|dj版|dj|伴奏|纯音乐|翻唱|重制版|新版|原唱版|live|现场|演唱会|livehouse|unplugged|remix)[)）】\]]?$/i;
+
+/** 歌手整组同名（不是 0.6 重叠）：小秋雅 vs 小秋雅 → true；小秋雅 vs 小秋雅/某某 → false。 */
+function artistSame(candArtist, wantArtist) {
+  const w = artistNames(wantArtist);
+  const c = artistNames(candArtist);
+  if (!w.length || !c.length) return false;
+  return w.length === c.length && w.every((a) => c.includes(a));
+}
+
+/** 4.0.27（用户报障 2026-12-11 榜单点歌）：版本后缀不止那十来个词。
+    实测《我好想你 (苏打绿版)》/苏打绿 —— QQ 列表里这条叫《我好想你》、专辑叫
+    《秋：故事（苏打绿版）》，后缀「苏打绿版」不在词表里，于是点歌回「没有这首歌」。
+    这里统一认「括号里以『版』结尾、8 字以内」的写法（苏打绿版/演唱会版/重制版…）。 */
+function isVersionTail(tail) {
+  const raw = str(tail).trim();
+  if (!raw) return false;
+  if (VERSION_TAIL_RE.test(raw)) return true;
+  const t = raw.replace(/^[（(【\[]+/, '').replace(/[)）】\]]+$/, '').replace(/\s+/g, '').toLowerCase();
+  return t.length > 0 && t.length <= 8 && t.endsWith('版');
+}
+
+/** 候选名与查询名之一 = 另一个 + 版本后缀（两个方向都认：
+    「花妖 (女生版)」对「花妖」、「我好想你」对「我好想你 (苏打绿版)」）。 */
+function titleWithVersion(candName, wantName) {
+  const c = normTitleText(candName).toLowerCase().replace(/\s+/g, '');
+  const w = normTitleText(wantName).toLowerCase().replace(/\s+/g, '');
+  if (!c || !w || c === w) return false;
+  if (c.startsWith(w)) return isVersionTail(c.slice(w.length));
+  if (w.startsWith(c)) return isVersionTail(w.slice(c.length));
+  return false;
+}
+
+/** 歌名里带括号的版本标记（「苏打绿版」「女生版」「Live」…），用来在候选里挑对应那一版。 */
+export function versionTokens(text) {
+  const out = [];
+  const raw = str(text);
+  const re = /[（(【\[]([^）)】\]]+)[)）】\]]/g;
+  let m = null;
+  while ((m = re.exec(raw))) {
+    const inside = str(m[1]).trim();
+    if (inside && isVersionTail(inside)) out.push(inside.toLowerCase().replace(/\s+/g, ''));
+  }
+  return out;
+}
+
 export function strictPair(candName, candArtist, wantName, wantArtist) {
-  return exactTitle(candName, wantName) && artistHit(candArtist, wantArtist);
+  if (exactTitle(candName, wantName) && artistHit(candArtist, wantArtist)) return true;
+  return titleWithVersion(candName, wantName) && artistSame(candArtist, wantArtist);
 }
 
 /* 0.3.0（用户口径）：版本词不是硬门槛 ——
@@ -156,13 +208,33 @@ export function versionTags(text) {
    歌名去空格后必须完全相等（`消愁` ≠ `消愁 (Live)`），歌手按重叠率 > 60% 判。
    以前那套「剥掉括号和 Live 标记再比」（softPair）已删除。 */
 
+/** 去掉歌名尾部的版本括号：「我好想你 (苏打绿版)」→「我好想你」，「消愁 (Live)」→「消愁」。
+    只在括号内容确实是版本标记时才剥，`蜉蝣志 (DJ版)` 这类剥掉会变成另一首歌的，也不剥。 */
+export function baseTitleOf(name) {
+  const raw = str(name).trim();
+  const m = raw.match(/^(.*?)\s*[（(【\[](.*?)[)）】\]]\s*$/);
+  if (!m) return raw;
+  const base = m[1].trim();
+  if (!base) return raw;
+  if (!isVersionTail(m[2])) return raw;
+  return base;
+}
+
 /** 同一首里挑最优的那条：版本词吻合 > 字面完全一致 > 时长更长。 */
 export function rankCandidate(cand, wantName) {
   const wantTags = versionTags(wantName);
-  const candTags = versionTags(`${str(cand && cand.name)} ${str(cand && cand.album)}`);
-  const hit = [...wantTags].some((t) => candTags.has(t));
+  const toks = versionTokens(wantName);
+  const candText = `${str(cand && cand.name)} ${str(cand && cand.album)}`.toLowerCase();
+  /* 4.0.27：歌名带「苏打绿版」这类后缀时，候选的**专辑名**里带同一个后缀的那条优先
+     （《我好想你》/《秋：故事（苏打绿版）》对《我好想你 (苏打绿版)》）。 */
+  const tokHit = toks.some((t) => candText.replace(/\s+/g, '').includes(t));
+  const candTags = versionTags(candText);
+  const hit = tokHit || [...wantTags].some((t) => candTags.has(t));
   const exact = exactTitle(str(cand && cand.name), str(wantName));
-  return (hit ? 10000 : 0) + (exact ? 1000 : 0) + Math.min(999, (Number(cand && cand.duration) || 0) / 100);
+  /* 4.0.27：点的是普通版（歌名不带任何版本词）时，别再挑到「Live/翻唱」那条 ——
+     以前只按时长，演唱会版比录音室长，会被排到前面（实测《晴天》挑中 2004 演唱会 Live）。 */
+  const offVer = (!wantTags.size && !toks.length && candTags.size) ? 500 : 0;
+  return (hit ? 10000 : 0) + (exact ? 1000 : 0) - offVer + Math.min(999, (Number(cand && cand.duration) || 0) / 100);
 }
 
 function exactTitle(candName, wantName) {

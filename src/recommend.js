@@ -39,8 +39,10 @@ const REC_VER = 3;
 /** 0.1.40：换播放器/音源时强制作废当前缓存，下一次快照必须重新算，不沿用旧一批。 */
 let invalidAt = 0;
 /** 第 148 节（用户口径 11-24）：「没有调整选择的歌单就留 1 小时再刷新，动了选择立即刷新」。
- * 30 分钟 → **60 分钟**。选择有没有动由 sourceSig() 比对，见 peekRecommend()。 */
-export const REC_TTL_MS = 60 * 60 * 1000;
+ * 30 分钟 → **60 分钟**。选择有没有动由 sourceSig() 比对，见 peekRecommend()。
+ * 2026-12-12（用户口径）：向量算得快（实测热算 ~60ms），60 分钟太长，降到 **10 分钟**；
+ * 也不能做成 0 —— 面板每 20 秒刷一次快照，每次重算都会随机换 5 首，卡片会在眼前乱跳。 */
+export const REC_TTL_MS = 10 * 60 * 1000;
 
 /** 第 148 节：把「用户选了什么歌单/榜」压成一个可比的字符串，存进 recommend.json 的 src。
  * 0.1.38：**音源也算在内** —— 选酷狗用酷狗榜，改客户端必须让缓存失效重算。 */
@@ -52,8 +54,8 @@ export function sourceSig(cfg) {
 }
 /** 失败（读不到每日推荐 / 没向量模型）退避 20 分钟，别每次刷新都 spawn 一次子进程。 */
 const FAIL_TTL_MS = 20 * 60 * 1000;
-/** 画像用前 12 首就够，再多权重全摊平了，反而糊。 */
-const HIST_TOP = 12;
+/** 2026-12-12（用户口径）：画像从「前 12 首」放到「前 100 首」。 */
+const HIST_TOP = 100;
 /** 卡片上放 5 首：点歌卡一横排之后，正好够推一轮（接力会一首一首接下去）。 */
 const OUT_TOP = 5;
 /** 刚推过又被「换一批」的，往后排（最多记 15 首，免得候选被排空）。 */
@@ -223,20 +225,19 @@ function pushSkips(keys) {
 }
 
 /**
- * 0.17.9：换满 5 批之后，把候选池（后台选的那几个榜 + 每日推荐，约 300 首）打乱，
- * 重新抽 100 首出来算这一批。
+ * 候选抽样：从当前池里打乱取一批出来算这一轮（2026-12-12 起每次都是新一批 200 首）。
  *
- * 口径（用户原话）：不要额外去歌单里抓歌，就直接从已有的那 300 首里打乱取 100 首。
  * 为什么有用：候选池固定时，分数最高的那几首每次都会浮到最前，翻几轮就只剩偏门货；
  * 打乱抽样让「池子里的第二三梯队」也有机会进场。
  *
  * 计数口径：**每一次算推荐都算一批** —— 点「换一批」算，自动重算（页面打开时缓存过期、
- * 改了设置、接力递歌后刷新）也算，因为它们在池子里消耗的都是同一份候选。
+ * 改了设置、接力递歌后刷新）也算。
  */
 const BATCH_FILE = state('reco-batch.json');
-const BATCH_REFRESH = 5;
-/** 满 5 批后重新抽多少首（不足就全给）。 */
-const SAMPLE_TAKE = 100;
+/** 每次抽多少首候选（不足就全给）。
+ *  2026-12-12（用户口径）：100 → 200 —— 全量向量化之后单批成本降下来了，
+ *  一次比 200 首候选对 100 首画像，抽 5 首出来，基数大一点重复更少。 */
+const SAMPLE_TAKE = 200;
 
 function readBatch() {
   try {
@@ -261,47 +262,14 @@ function shuffleTake(list, take) {
   return a.slice(0, take);
 }
 
-/**
- * 当前这一轮的「100 首抽样」存盘：满 5 批时换一份，接下来的 4 批都从这份里挑，
- * 直到下一次满 5 批再重新打乱重抽 —— 这样「换一批」是在同一份 100 首里往前推，
- * 不会第 5 批抽完、第 6 批又跳回全池最高分。
- */
-const POOL_FILE = state('reco-pool.json');
-// #33：100 首抽样缓存也按音源分文件，切客户端再切回来旧抽样还在
-const poolFileOf = (cfg) => {
-  const src = playerNeeds(cfg).source;
-  return src === 'kugou' ? state('reco-pool-kg.json')
-    : src === 'qq' ? state('reco-pool-qq.json')
-      : POOL_FILE;
-};
-
-function readPool100(cfg) {
-  try {
-    const j = JSON.parse(readFileSync(poolFileOf(cfg), 'utf8'));
-    const songs = Array.isArray(j && j.songs) ? j.songs : [];
-    return songs.filter((s) => s && s.name);
-  } catch {
-    return [];
-  }
-}
-
-function writePool100(songs, cfg) {
-  try {
-    writeFileSync(poolFileOf(cfg), JSON.stringify({ at: Date.now(), songs }), 'utf8');
-  } catch { /* 写不了就每次退回全池 */ }
-}
-
 async function compute(cfg) {
-  /* 0.1.38（用户口径）：候选池换成 songpool 的统一规则 ——
-     每日推荐 30 首全进 + 270 按榜均分；榜单跟**当前选的客户端**走（选酷狗就是酷狗榜）。 */
-  /* 0.2.74（用户口径）：候选池默认就是 300 —— 榜里有 300 取 300，不够就有多少取多少；
-     之后才从这 300 里抽 100 分批推（SAMPLE_TAKE / BATCH_REFRESH）。
-     用 POOL_CAP 而不是写死 300：改池子大小只改 charts.js 那一处，三个音源一起变。 */
-  const poolRes = await buildPool(cfg, { cap: POOL_CAP }).catch((e) => ({ ok: false, songs: [], error: String((e && e.message) || e) }));
+  /* 2026-12-12（用户口径）：候选池**去掉每日推荐 30 必进**那条规矩 —— 现在基本不用了，
+     池子全由勾选的榜按 POOL_CAP 凑。 */
+  const poolRes = await buildPool(cfg, { cap: POOL_CAP, wantDaily: false }).catch((e) => ({ ok: false, songs: [], error: String((e && e.message) || e) }));
   const pool = (poolRes && poolRes.songs) || [];
   const dailySongs = pool.filter((s) => s.from === 'daily');
 
-  // 这一批是第几批（满 5 批时对候选池重新打乱抽样，见下面 base 之后那段）
+  // 这一批是第几批（只用来在快照/排查里看「换了几次」）
   const batchNo = readBatch() + 1;
   writeBatch(batchNo);
 
@@ -334,23 +302,12 @@ async function compute(cfg) {
     if (idk) seen.add(idk);
     base.push(s);
   }
-  let cands = base;
-  if (!cands.length) return { ok: false, reason: 'no-candidate' };
-  // 0.17.9：满 5 批 → 从这 ~300 首里打乱重抽 100 首，接下来 4 批都用这份
-  let sampleInfo = null;
-  const sampled = readPool100(cfg);
-  if (batchNo >= BATCH_REFRESH) {
-    cands = shuffleTake(base, SAMPLE_TAKE);
-    writePool100(cands, cfg);
-    writeBatch(0);
-    sampleInfo = { batch: batchNo, pool: base.length, take: cands.length, fresh: true };
-    console.log(`[推荐] 第 ${batchNo} 批：候选池 ${base.length} 首打乱后重抽 ${cands.length} 首`);
-  } else if (sampled.length >= OUT_TOP) {
-    // 用上一轮抽出来的那 100 首（听过的只降权，不在这里剔掉）
-    cands = sampled;
-    sampleInfo = { batch: batchNo, pool: base.length, take: cands.length, fresh: false };
-    if (cands.length < OUT_TOP) { cands = shuffleTake(base, SAMPLE_TAKE); writePool100(cands, cfg); }
-  }
+  if (!base.length) return { ok: false, reason: 'no-candidate' };
+  /* 2026-12-12（用户口径）：「每次随机 200，对 100 首画像，出随机 5 首」——
+     取消原来「满 5 批才重抽、中间 4 批复用同一份」的节流：每次都从池里重新打乱取 200。
+     全量向量化之后这 200 首基本全命中库，重算只要几十毫秒，没必要再省。 */
+  const cands = shuffleTake(base, SAMPLE_TAKE);
+  const sampleInfo = { batch: batchNo, pool: base.length, take: cands.length, fresh: true };
   /* 刚推过的那批让开 —— 3.0.15 从「硬排除」改成「软降权」。
      硬排除在连点几十次时会把整个池子掏空（台账记 100 首，池 144 首，剩 16-29 首可选），
      名次加权也就无从发挥。改成打分时扣一小笔，池子保持完整，重复只在真的挑不出时才出现。 */
@@ -393,23 +350,10 @@ async function compute(cfg) {
   });
   scored.sort((a, b) => b.score - a.score);
 
-  /* 3.0.15（用户口径 2026-12-04：「1-100 名要占 50%」）
-     不靠调一个加分系数去碰运气 —— 实测那东西在临界点上跳得很凶（W 0.18→51%、0.19→34%），
-     换个池子就漂。这里做成**确定性配额**：偶数批前段 3 首 + 后段 2 首，奇数批 2 + 3，
-     五批一轮正好 48%-52%，长期稳定在一半。
-     前段不够（榜本身短、去重后没几首）就用后段补齐，绝不硬凑。 */
-  const FRONT_RANK = 100;
-  const frontWant = (Number(batchNo) % 5 === 1) ? 3 : 2;
-  const isFront = (x) => Number(x.rank) > 0 && Number(x.rank) <= FRONT_RANK;
-  const front = scored.filter(isFront);
-  const back = scored.filter((x) => !isFront(x));
-  const picks = [];
-  for (const x of front.slice(0, frontWant)) picks.push(x);
-  for (const x of back) { if (picks.length >= OUT_TOP) break; picks.push(x); }
-  if (picks.length < OUT_TOP) {
-    for (const x of front.slice(frontWant)) { if (picks.length >= OUT_TOP) break; picks.push(x); }
-  }
-  picks.sort((a, b) => b.score - a.score);
+  /* 2026-12-12（用户口径）：不再按分数取前 5、也不再走「1-100 名 3/2 配额」——
+     直接从这一轮的**全部候选里随机抽 5 首**（换一批就是换一批）。
+     打分层保留：`basis`（像《X》）还要用，只是不再决定谁上卡片。 */
+  const picks = shuffleTake(scored, OUT_TOP);
 
   const rec = {
     at: Date.now(),

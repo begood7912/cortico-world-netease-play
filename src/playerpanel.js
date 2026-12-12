@@ -28,6 +28,8 @@ import { NETEASE_TIERS, neteaseTierOf } from './neteasepanel.js';
 import { clearKugouQueue } from './kgqueue.js';
 import { dlDirOf, normDir, DL_DIR_DEFAULT } from './download.js';
 import { setKeepAlive as setMpvKeepAlive } from './mpvio.js';
+/* 4.0.27（用户口径 2026-12-12）：歌单选择下面那个「全部向量化」的状态与触发。 */
+import { vecWarmStatus } from './vecwarm.js';
 
 /** #38：MPV 三档音质 —— 酷狗/网易云共用同一套档位；选中即写即生效，下一次取链按档走。 */
 export const TIERS = NETEASE_TIERS;
@@ -329,6 +331,9 @@ export function playerSnapshot(cfg) {
          免得切过去点歌才发现。这里只查 exe 在不在，不管有没有在跑/登录（那两样点歌时才验）。 */
       qqClient: Boolean(qqExe(c)),
     },
+    /* 4.0.27（用户口径 2026-12-12）：歌单选择下面那一行「全部向量化」的状态。
+       轻量读：只看向量库文件大小 + 上次任务汇总，不解析 44MB 的 jsonl。 */
+    vec: vecWarmStatus(c),
   };
 }
 

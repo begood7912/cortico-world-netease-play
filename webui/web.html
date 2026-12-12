@@ -119,8 +119,11 @@
   flex-wrap: wrap;
   margin: 4px 0 2px;
 }
-/* 没在放的时候整行压暗，但**位置留着**，免得版面跳上跳下（用户待定项，先按灰记） */
-.np-ctl.np-ctl-idle { opacity: 0.5; }
+/* 没在放的时候整行压暗，但**位置留着**，免得版面跳上跳下（用户待定项，先按灰记）
+   4.0.27（用户口径）：播放列表那枚**不跟着压暗** —— MPV 没起来也要常亮、能点开队列。
+   所以别在容器上整体给 opacity（那样子元素没法单独提亮），改成逐枚按钮压暗。 */
+.np-ctl.np-ctl-idle .np-ctl-btn { opacity: 0.5; }
+.np-ctl.np-ctl-idle .np-ctl-btn.np-ctl-list { opacity: 1; }
 .np-ctl-src {
   font-size: 11px;
   line-height: 1;
@@ -2749,6 +2752,42 @@ function savePrefs(p) {
  * 注意：`title` 必须 `title || name` —— 卡①/卡片5 的条目只有 `name`，以前只传 `title`
  * 等于没给歌名（后端直接回「没给歌名」）。
  */
+/**
+ * 4.0.27（用户口径 2026-12-12）：「点击时先看当前音源有没有 ID，有就直接用，没有才走搜索。」
+ * 传入一条歌（可能带顶层键、也可能只带 plats/ carry），返回**这一家自己的** id + carry：
+ *   · QQ   → songmid + mediaMid（榜单里的 id 是十进制 songid，不能当 songmid 用）
+ *   · 酷狗 → hash + albumId + mixSongId
+ *   · 网易云 → id
+ * 三个都取不到就返回空，调用方自然落到「按歌名歌手搜索」。
+ */
+function idsForSource(it, s) {
+  const o = it || {};
+  const c = (o.carry && typeof o.carry === 'object') ? o.carry : {};
+  const pick = (...vals) => {
+    for (const v of vals) {
+      const t = String(v == null ? '' : v).trim();
+      if (t) return t;
+    }
+    return '';
+  };
+  if (s === 'qq') {
+    const songmid = pick(o.songmid, c.songmid);
+    const mediaMid = pick(o.mediaMid, c.mediaMid);
+    const m = /^\d+$/.test(pick(o.id)) ? '' : pick(o.id);
+    const mid = songmid || m;
+    return mid ? { id: mid, carry: { songmid: mid, mediaMid } } : { id: '', carry: {} };
+  }
+  if (s === 'kugou') {
+    const hash = pick(o.hash, c.hash);
+    const albumId = pick(o.albumId, c.albumId);
+    const mixSongId = pick(o.mixSongId, c.mixSongId, o.id);
+    if (!hash && !mixSongId) return { id: '', carry: {} };
+    return { id: mixSongId || hash, carry: { hash, albumId, mixSongId } };
+  }
+  const id = pick(o.id, c.id);
+  return id ? { id, carry: { id } } : { id: '', carry: {} };
+}
+
 const PLAY_ID_KEYS = ['id', 'hash', 'albumId', 'mixSongId', 'highHash', 'sqHash', 'songmid', 'mediaMid'];
 
 function playArgsOf(item, extra = {}) {
@@ -4408,6 +4447,8 @@ globalThis.__NPR_PANELS__ = {
               /* 4.0.0（用户口径 2026-12-05）：页面上的点歌都是固定记录、有明确 ID ——
                  标成 direct，后端就只按这个 ID 放，不再拿歌名去搜一版、更不会回「请按候选定准歌名」。 */
               direct: canDirect,
+              /* 4.0.27：搜索页点的是**这一栏这一条**的具体版本 —— 别让本地同名文件顶掉。 */
+              localFile: false,
               /* 2026-12-06（用户口径）：陪听记忆页 = 我们自己库里攒的记录 → db（放之前要核对）。 */
               origin: 'db',
               ...(item.qmid ? { songmid: item.qmid } : {}),
@@ -6302,11 +6343,13 @@ globalThis.__NPR_PANELS__ = {
           if (!title) return;
           const back = BACKEND[s] || BACKEND[src];
           try {
-            const payload = playArgsOf({ ...it, title }, {
+            const payload = playArgsOf({ ...it, title, ...idsForSource(it, s) }, {
               source: back,
               forceBackend: back,
               direct: true,
               origin: 'live',
+              /* 4.0.27：榜单/跨平台点的是**这一版**，本地同名文件不许顶上来。 */
+              localFile: false,
             });
             const r = await ctx.invoke('play', [payload]);
             showPlayResult(r, (m, args) => ctx.invoke(m, args), zh, r && r.ok ? `MPV · ${NAME[s] || NAME[src]}` : '', s || src);
@@ -6535,20 +6578,36 @@ globalThis.__NPR_PANELS__ = {
           }
           b.addEventListener('click', (e) => {
             e.stopPropagation();
-            void playFrom({ name: song.name, artist: song.artist, id: (p && p.id) || song.id || '' }, s);
+            void playFrom({
+              name: song.name,
+              artist: song.artist,
+              id: (p && p.id) || song.id || '',
+              carry: (p && p.carry) || song.carry || {},
+            }, s);
           });
           return b;
         };
 
-        /* 一行：点左边整块歌名 → 用当前选定的音源放；点右边小图标 → 用那一家放 */
+        /* 一行：点左边整块歌名 → 用当前选定的音源放；点右边小图标 → 用那一家放。
+           4.0.27（用户报障 2026-12-12）：左边整块以前只传歌名+歌手，走「按名字再搜一次」，
+           搜到的和那一家榜上那条**未必是同一版**（三家榜名一样、版本/录音不同）。
+           这里按当前音源从行数据里取出它自己的 id（`plats[源].id`，没有就用行本身的 id），
+           点左边和点右边那枚小图标落到同一条。 */
         const crossRow = (it, chips) => {
+          const pickOfSource = (s) => {
+            const p = it && it.plats && it.plats[s];
+            if (p) return idsForSource({ ...it, ...p, carry: p.carry || it.carry }, s);
+            return idsForSource(it, s);
+          };
           const row = el('div', 'npr-crow');
           const left = el('button', 'npr-crmain');
           left.type = 'button';
           left.title = zh ? `用当前音源（${NAME[src] || src}）播放` : '';
           left.append(el('b', 'npr-crt', it.name || ''));
           left.append(el('span', 'npr-cra', it.artist || ''));
-          left.addEventListener('click', () => void playFrom({ name: it.name, artist: it.artist }, src));
+          left.addEventListener('click', () => void playFrom(
+            { name: it.name, artist: it.artist, ...pickOfSource(src) }, src,
+          ));
           const meta = el('span', 'npr-crmeta');
           chips.forEach((c, i) => {
             if (i) meta.append(el('span', 'npr-cmsep', ''));
@@ -6950,7 +7009,7 @@ globalThis.__NPR_PANELS__ = {
         btnNext.append(ico(ICO_NEXT, 18));
         /* 0.2.19：播放列表 + 单枚播放模式按钮，放在「下一首」和「音量」中间。
            模式按钮只显示当前状态，点一下按 关闭→循环→随机→单曲→关闭 轮转。 */
-        const btnList = el('button', 'np-ctl-btn np-ctl-ico');
+        const btnList = el('button', 'np-ctl-btn np-ctl-ico np-ctl-list');
         btnList.append(ico(ICO_LIST, 18));
         /* 4.0.33（用户口径）：模式按钮也从文字改成图标，样式照「记忆/榜单」页播放条那一套；
 状态用图标区分：关闭（斜杠圆）/ 循环 / 随机（交叉箭头）/ 单曲（循环里带 1）。
@@ -9492,6 +9551,17 @@ ctl.append(srcRow, btnRow, altRow, volWrap, progWrap);
               saved: '已保存，立刻生效',
               max: (n) => `最多勾 ${n} 个榜，再多算推荐就慢得没法用了。`,
               keep: '至少要留一个榜 —— 全不勾就按默认两个榜算。',
+              chartNote: '',
+              /* 4.0.27（用户口径 2026-12-12）：歌单选择下面加「全部向量化」。 */
+              vecTitle: '歌单向量',
+              vecBtn: '全部向量化',
+              vecAuto: '以后每轮拉榜完自动补全部',
+              vecRunning: (done, total) => `正在补向量 ${done}/${total}…`,
+              vecDone: (n, mb, ms) => `已向量 ${n} 条 · 库 ${mb} MB · 上次用时 ${Math.round(ms / 1000)} 秒`,
+              vecErr: (e) => `上次没跑完：${e}`,
+              vecNote: '默认只给勾选的那几个榜新增的歌补向量（几秒钟）。点「全部向量化」会把盘上三源所有榜（约 8000 首）一次补齐，在本机后台跑（约 1–2 分钟），这期间页面不会卡；补完以后每轮拉榜自动补差额。',
+              vecAutoOnMsg: '以后每轮拉榜完自动补全部向量',
+              vecAutoOffMsg: '已关掉自动补，回到默认（只补勾选榜新增）',
               dimKugou: '当前选的不是酷狗，下面那张「酷狗账号」用不到，已变灰。',
               dimNetease: '当前选的不是网易云，下面那张「网易云账号」用不到，已变灰。',
               listTitle: 'MPV 播放列表',
@@ -9532,6 +9602,15 @@ ctl.append(srcRow, btnRow, altRow, volWrap, progWrap);
               saved: 'Saved, takes effect now',
               max: (n) => `Up to ${n} charts.`,
               keep: 'Keep at least one chart.',
+              vecTitle: 'Song vectors',
+              vecBtn: 'Vectorize all',
+              vecAuto: 'Auto-fill all after every chart sync',
+              vecAutoOnMsg: 'Auto-fill all after each chart sync',
+              vecAutoOffMsg: 'Auto-fill off — back to only the ticked charts',
+              vecRunning: (done, total) => `Embedding ${done}/${total}…`,
+              vecDone: (n, mb, ms) => `${n} songs · ${mb} MB · last run ${Math.round(ms / 1000)}s`,
+              vecErr: (e) => `Last run failed: ${e}`,
+              vecNote: 'By default only the new songs of the ticked charts are embedded. "Vectorize all" embeds every song on disk (about 8000), in the background on this machine (1–2 min), without freezing the page; afterwards each chart sync tops up the rest.',
               dimKugou: 'Not using Kugou, so the Kugou card below is dimmed.',
               dimNetease: 'Not using NetEase, so the NetEase card below is dimmed.',
               listTitle: 'MPV playlist',
@@ -9644,9 +9723,18 @@ ctl.append(srcRow, btnRow, altRow, volWrap, progWrap);
           chartBtn.textContent = p.none;
           const chartPanel = el('div', 'np-multi-panel');
           chartPanel.hidden = true;
+          /* 4.0.27（用户口径 2026-12-12）：歌单选择下面那一行 —— 全部向量化按钮 + 自动补开关 + 状态。 */
+          const vecLabel = el('div', 'np-kg-label', p.vecTitle);
+          const vecBtn = el('button', 'np-btn np-btn-sm', p.vecBtn);
+          vecBtn.type = 'button';
+          const vecBox = ui.checkbox(p.vecAuto, { checked: false, onChange: (v) => void saveVecAuto(v) });
+          const vecStat = el('span', 'np-muted np-vec-stat', '');
+          const vecRow = el('div', 'np-list-row');
+          vecRow.append(vecBtn, vecBox.el, vecStat);
+          const vecNote = el('p', 'np-muted np-kg-note', p.vecNote);
           const plNote = el('p', 'np-model-status');
           chartWrap.append(chartBtn);
-          c.body.append(selLabel, selHost, descLine, mpvTitle, mpvRow, barWrap, mpvNote, dlLabel, dlRow, dlNote, listLabel, listRow, listNote, keepLabel, keepRow, keepNote, tierLabel, tierHost, tierNote, chartLabel, chartWrap, chartPanel, chartNote, plNote);
+          c.body.append(selLabel, selHost, descLine, mpvTitle, mpvRow, barWrap, mpvNote, dlLabel, dlRow, dlNote, listLabel, listRow, listNote, keepLabel, keepRow, keepNote, tierLabel, tierHost, tierNote, chartLabel, chartWrap, chartPanel, chartNote, vecLabel, vecRow, vecNote, plNote);
 
           let pData = null;
           let chartGroups = [];
@@ -9969,6 +10057,7 @@ ctl.append(srcRow, btnRow, altRow, volWrap, progWrap);
             const ids = readIds();
             setChartBtn(ids);
             syncBoxes(ids);
+            paintVec();
 
             /* 变灰规则：已经在 paintPlayer 开头统一处理（0.2.51 挪上去的） */
             paintPlNote();
@@ -9978,6 +10067,76 @@ ctl.append(srcRow, btnRow, altRow, volWrap, progWrap);
             if (e && e.preventDefault) e.preventDefault();
             chartPanel.hidden = !chartPanel.hidden;
             chartWrap.classList.toggle('open', !chartPanel.hidden);
+          });
+
+          /* ---------- 4.0.27（用户口径 2026-12-12）：全部向量化 ----------
+             跑一次约 1–2 分钟，后端按 500 首一批在后台跑；这里只负责
+             「点一下、把开关记上、每 3 秒读一次进度」，页面上别的都照用。 */
+          let vecPoll = null;
+
+          function paintVec() {
+            if (!pData) return;
+            const v = pData.vec || {};
+            vecBox.setChecked(v.auto === true);
+            vecBtn.disabled = v.running === true;
+            vecBtn.classList.toggle('busy', v.running === true);
+            if (v.running) vecStat.textContent = p.vecRunning(Number(v.done) || 0, Number(v.total) || 0);
+            else if (v.error) vecStat.textContent = p.vecErr(v.error);
+            else if (Number(v.items) || Number(v.mb)) vecStat.textContent = Number(v.items)
+              ? p.vecDone(Number(v.items), Number(v.mb) || 0, Number(v.ms) || 0)
+              : `库 ${Number(v.mb) || 0} MB`;
+            else vecStat.textContent = '';
+          }
+
+          function stopVecPoll() {
+            if (vecPoll) { clearInterval(vecPoll); vecPoll = null; }
+          }
+
+          function startVecPoll() {
+            stopVecPoll();
+            vecPoll = ctx.interval(() => {
+              void (async () => {
+                try {
+                  const r = await call('playerSet', {});
+                  pData = toPlayer(r);
+                  paintPlayer();
+                  if (!(pData && pData.vec && pData.vec.running)) stopVecPoll();
+                } catch { /* 读不到就下一轮再读 */ }
+              })();
+            }, 3000);
+          }
+
+          async function saveVecAuto(on) {
+            try {
+              pData = toPlayer(await call('vecAutoAll', { on: on === true }));
+              paintPlayer();
+              toast(on ? p.vecAutoOnMsg : p.vecAutoOffMsg, 'ok');
+            } catch (e) {
+              setNote(e instanceof Error ? e.message : String(e), true);
+            }
+          }
+
+          async function vecAll() {
+            if (plBusy) return;
+            plBusy = true;
+            vecBtn.disabled = true;
+            try {
+              const r = await call('vecWarmAll', {});
+              if (r && r.ok === false) { setNote(String(r.error || p.vecBtn), true); return; }
+              pData = toPlayer(r);
+              paintPlayer();
+              startVecPoll();
+            } catch (e) {
+              setNote(e instanceof Error ? e.message : String(e), true);
+            } finally {
+              plBusy = false;
+              paintVec();
+            }
+          }
+
+          vecBtn.addEventListener('click', (e) => {
+            if (e && e.preventDefault) e.preventDefault();
+            void vecAll();
           });
 
           /* ---------- 3.0.3：MPV 状态 / 下载 ----------
@@ -10075,6 +10234,8 @@ ctl.append(srcRow, btnRow, altRow, volWrap, progWrap);
             /* 3.0.9：下载目录漏在这儿了 —— 后端 playerSnapshot 明明返回了 dl，
                这里没透传，前端拿到 undefined，输入框就空、说明行变成「默认 。…」 */
             dl: r.dl || {},
+            /* 4.0.27：全部向量化的进度/开关 */
+            vec: r.vec || {},
           };
         }
 

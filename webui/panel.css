@@ -113,8 +113,11 @@
   flex-wrap: wrap;
   margin: 4px 0 2px;
 }
-/* 没在放的时候整行压暗，但**位置留着**，免得版面跳上跳下（用户待定项，先按灰记） */
-.np-ctl.np-ctl-idle { opacity: 0.5; }
+/* 没在放的时候整行压暗，但**位置留着**，免得版面跳上跳下（用户待定项，先按灰记）
+   4.0.27（用户口径）：播放列表那枚**不跟着压暗** —— MPV 没起来也要常亮、能点开队列。
+   所以别在容器上整体给 opacity（那样子元素没法单独提亮），改成逐枚按钮压暗。 */
+.np-ctl.np-ctl-idle .np-ctl-btn { opacity: 0.5; }
+.np-ctl.np-ctl-idle .np-ctl-btn.np-ctl-list { opacity: 1; }
 .np-ctl-src {
   font-size: 11px;
   line-height: 1;

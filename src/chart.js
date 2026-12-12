@@ -18,6 +18,7 @@ import { parseChartIds, FETCH_TAKE, POOL_CAP, perChartTake, fetchTakeOf } from '
 import { kugouParseIds, kugouChartById } from './kugoucharts.js';
 import { qqParseIds, qqChartById } from './qqcharts.js';
 import { playerNeeds } from './playerpanel.js';
+import { carryIds } from './playspec.js';
 import { carrySong } from './playspec.js';
 import { ensureSnap } from './chartsnap.js';
 import { chartCatalogLive } from './chartcat.js';
@@ -516,6 +517,10 @@ export async function chartSongsFromSnap(cfg, cap = POOL_CAP) {
         } else {
           s.id = String(x.i || '');
         }
+        /* 4.0.27（用户口径 2026-12-12「点击时先看当前音源有没有 ID，有就直接用，没有才搜索」）：
+           榜单项把这一家自己的点歌键一并带上，榜单页点一行就是榜上那一条，
+           不再退回去按「歌名+歌手」重搜、搜出另一版（实测《演员》搜成 128k 的别版）。 */
+        s.carry = carryIds(s);
         return s;
       });
       charts.push({ id: bid, name: info.name || '', songs });

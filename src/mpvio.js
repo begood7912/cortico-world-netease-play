@@ -625,6 +625,20 @@ export async function status() {
   /* 3.0.20：窗口只有 2~3 项，按 MPV 的 current 标记认「当前」是哪一首，
      再用它把我们队列里的 index 对齐。不再按整条 playlist 反查队列（那套随窗口退役）。 */
   if (Array.isArray(playlist) && playlist.length) applyPlaylist(playlist);
+  /* 4.0.27（用户报障 2026-12-12「后台点了《晴天》，此刻页名字还是前一首」）：
+     窗口模式里 MPV 的 entry_id 与队列下标会错位（本地文件插进来 / 窗口重建之后尤其明显），
+     applyPlaylist 按 eid 对出来的当前项就不一定是**真在放的那一个**：
+     实测 MPV 放的是本地《晴天》（时长 269.7s），界面却挂着上一条《我还想她》。
+     这里再拿「MPV 当前项实际加载的 filename」按 URL/hash/id 反查队列，
+     认出来就以它为准 —— 显示、上下首、进度全都跟着真在放的那一首。 */
+  if (idle !== true && Array.isArray(playlist) && playlist.length) {
+    const curE = playlist.find((e) => e && e.current === true);
+    const loadedUrl = curE ? String(curE.filename || '') : '';
+    if (loadedUrl) {
+      const qByUrl = findQByUrl(loadedUrl, null, '');
+      if (qByUrl >= 0) state.index = qByUrl;
+    }
+  }
   const mode = on(loopFile) ? 'single' : readMode();
   /* 0.2.45：MPV 对 outer/url 报的是 obj%2F...mp3；先清洗，再用队列里对齐后的当前条目兜底。 */
   const curTitle = String((current(-1) || {}).title || '').trim();
@@ -955,23 +969,49 @@ export async function playUrl(url, meta = {}) {
   return { ok: true, index: state.index };
 }
 
-/** 往队列尾巴上加一首（不打断当前）。 */
+/** 往队列尾巴上加一首（不打断当前）。
+ *  `meta.insertOffset`（4.0.27 用户口径）：给了就**插队** —— 放到「当前这首 + insertOffset」的位置，
+ *  也就是第 2 首插到正在播的后面、第 3 首插到第 2 首后面，按这个次序一首接一首往下走，
+ *  不等前面那些老队列放完。随机模式也一样：把这几个下标按插入顺序接在当前之后。 */
 export async function enqueueUrl(url, meta = {}) {
   if (!url) return { ok: false, error: '没有可播地址' };
   const mode = normListMode(meta.listMode);
   const limit = normListLimit(meta.listLimit);
+  const wantInsert = Number.isInteger(Number(meta.insertOffset)) && Number(meta.insertOffset) > 0
+    && state.queue.length > 0 && state.index >= 0;
   const up = await ensureRunning(state.volume, mode !== 'clear');
   if (!up) return { ok: false, reason: 'no-mpv', error: 'mpv 起不来' };
   const r = await ipc(['loadfile', String(url), 'append'], 5000);
   if (!r || (r.error && r.error !== 'success')) return { ok: false, error: 'mpv 不收这个地址' };
-  state.queue.push(listEntry({
+  const item = listEntry({
     title: meta.title || '', artist: meta.artist || '', url, hash: meta.hash || '',
     albumId: meta.albumId || '', id: meta.id || '', mixSongId: meta.mixSongId || '',
     /* 0.2.71：同 playUrl，QQ 队列也要留住 songmid / media_mid。 */
     songmid: meta.songmid || '', mediaMid: meta.mediaMid || '',
     source: meta.source || '',
     urlAt: Date.now(),
-  }));
+  });
+  let insertedAt = -1;
+  if (wantInsert) {
+    const cur = state.index;
+    const p = Math.min(state.queue.length, Math.max(0, cur + Number(meta.insertOffset)));
+    if (p > cur) {
+      state.queue.splice(p, 0, item);
+      /* 队列下标整体后移：窗口映射与随机顺序表要一起挪，不然窗口会认错「下一首」。 */
+      state.win = state.win.map((w) => (w.q >= p ? { ...w, q: w.q + 1 } : w));
+      if (orderCache && orderCache.length === state.queue.length - 1) {
+        const shifted = orderCache.map((i) => (i >= p ? i + 1 : i));
+        /* 插在「上一首刚插进来的那首」后面；还没有就接在当前之后。 */
+        const anchorNew = (p - 1 > cur && shifted.includes(p - 1)) ? p - 1 : cur;
+        const at = shifted.indexOf(anchorNew);
+        shifted.splice(at >= 0 ? at + 1 : shifted.length, 0, p);
+        orderCache = shifted;
+        writeOrder(orderCache);
+      }
+      insertedAt = p;
+    }
+  }
+  if (insertedAt < 0) state.queue.push(item);
   if (state.index < 0) {
     state.index = 0;
     saveNow(state.queue[0]);
@@ -979,7 +1019,7 @@ export async function enqueueUrl(url, meta = {}) {
   if (mode === 'limit') await trimTo(limit);
   await rebuildWin();
   saveList();
-  return { ok: true, queued: state.queue.length };
+  return { ok: true, queued: state.queue.length, insertAt: insertedAt };
 }
 
 export async function toggle() {
@@ -1301,6 +1341,22 @@ function ensureOrder(force = false) {
   if (!force && orderCache && orderCache.length === n) return orderCache;
   const disk = readOrder();
   if (!force && disk && disk.length === n) { orderCache = disk; return orderCache; }
+  /* 4.0.27（用户实测「把热歌榜前十名都放」）：随机模式下只要队列长度变了，
+     这里就整队重洗 —— 新排进来的 10 首全被打乱，「后面一首接一首」就变成了乱序。
+     口径：随机只对**原来那一批**生效一次；后来追加的歌按排进来的先后接在后面。 */
+  if (!force) {
+    const base = (orderCache && orderCache.length) ? orderCache : (disk || null);
+    if (base && base.length && base.length < n) {
+      const seen = new Set(base);
+      const tail = [];
+      for (let i = 0; i < n; i += 1) if (!seen.has(i)) tail.push(i);
+      if (base.every((i) => Number.isInteger(i) && i >= 0 && i < n) && tail.length === n - base.length) {
+        orderCache = base.concat(tail);
+        writeOrder(orderCache);
+        return orderCache;
+      }
+    }
+  }
   const idx = Array.from({ length: n }, (_, i) => i);
   for (let i = idx.length - 1; i > 0; i -= 1) {
     const j = Math.floor(Math.random() * (i + 1));

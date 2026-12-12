@@ -1525,7 +1525,10 @@ export class NeteasePlayWorld {
    */
   async playAskAll(list) {
     const c = (this.ctx && this.ctx.cfg) || {};
-    const picks = (Array.isArray(list) ? list : []).filter((p) => p && p.name).slice(0, 5);
+    /* 4.0.27（用户实测「把热歌榜前十名都放」只排进了第一首）：这里原来写死 slice(0,5)，
+       前十首进到这儿被砍成 5 条，5 条里再失败一两条，队列里就只剩三四个。
+       一起排的这批不再设 5 首上限，跟 playBatch 的上限（20）对齐。 */
+    const picks = (Array.isArray(list) ? list : []).filter((p) => p && p.name).slice(0, 20);
     if (!picks.length) return { ok: false, reason: 'no-picks' };
     markIdleAnswered();
     markOrigin('her-offer', picks[0]);
@@ -1544,7 +1547,12 @@ export class NeteasePlayWorld {
       let r = null;
       try {
         if (canQueue || backendId !== 'mpv-netease') {
-          r = await playOnBackend(c, { title: p.name, artist: p.artist || '', id: passedId, direct: false }, 'auto', backendId, { enqueue: i > 0 });
+          r = await playOnBackend(c, { title: p.name, artist: p.artist || '', id: passedId, direct: false }, 'auto', backendId, {
+            enqueue: i > 0,
+            /* 4.0.27（用户口径）：第 2 首起插队 —— 插在「当前这首 + i」的位置，
+               2 → 紧跟当前、3 → 紧跟第 2 首… 老队列往后挪，不等它们放完。 */
+            insertOffset: i,
+          });
         } else {
           if (i > 0) break;
           r = await playSong(c, { name: p.name, artist: p.artist || '' }, 'auto');
@@ -1561,8 +1569,11 @@ export class NeteasePlayWorld {
       logChainEvent('ask-all-fail', { list: picks.map((p) => p.name) });
       return { ok: false, reason: 'first-failed' };
     }
+    /* 4.0.27（用户口径）：一起排的这批要**一首不漏按顺序进队列**。
+       某一条取链失败不该把后面全丢掉，逐条继续试；条数如实报。 */
+    const missed = picks.length - played - queued;
     const tail = queued > 0
-      ? `后面 ${queued} 首都排进队列了，一首接一首往下走。`
+      ? `后面 ${queued} 首都排进队列了，一首接一首往下走${missed > 0 ? `（另有 ${missed} 首没取到播放地址，没排上）` : ''}。`
       : '这次就放这一首。';
     await this.pushHerLine(`那就先放《${picks[0].name}》，${tail}`, { kind: 'queue-start', pick: picks[0] });
     return { ok: true, played, queued };

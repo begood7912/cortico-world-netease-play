@@ -970,7 +970,14 @@ export async function routeText(text, cfg, allTools) {
     const items = (LAST_LIST.items || []).slice(0, 6);
     if (items.length >= 1) {
       const srcs = [...new Set(items.map((x) => x.source).filter(Boolean))];
-      const args = { songs: items.map((x) => (x.artist ? { name: x.name, artist: x.artist } : { name: x.name })) };
+      const args = {
+        songs: items.map((x) => ({
+          name: x.name,
+          ...(x.artist ? { artist: x.artist } : {}),
+          ...(x.id ? { id: String(x.id) } : {}),
+          ...(x.source ? { source: String(x.source) } : {}),
+        })),
+      };
       if (srcs.length === 1) args.preferSource = srcs[0];
       LAST_LIST = { at: 0, items: [] };
       return {
@@ -995,7 +1002,15 @@ export async function routeText(text, cfg, allTools) {
       const chosen = pick.all ? items.slice(0, 6) : [items[pick.index - 1]].filter(Boolean);
       if (chosen.length) {
         const srcs = [...new Set(chosen.map((x) => x.source).filter(Boolean))];
-        const args = { songs: chosen.map((x) => (x.artist ? { name: x.name, artist: x.artist } : { name: x.name })) };
+        /* 4.0.27：他点的是清单里的「第几条」——那一条的源和 ID 一起带过去，别只带歌名。 */
+        const args = {
+          songs: chosen.map((x) => ({
+            name: x.name,
+            ...(x.artist ? { artist: x.artist } : {}),
+            ...(x.id ? { id: String(x.id) } : {}),
+            ...(x.source ? { source: String(x.source) } : {}),
+          })),
+        };
         if (srcs.length === 1) args.preferSource = srcs[0]; // 榜单的源已经定了，别再跨源搜
         LAST_LIST = { at: 0, items: [] };
         return {
@@ -1162,7 +1177,14 @@ export function makeIntentTools(world, allTools) {
           const hit = findListing(s.name, s.artist);
           if (!hit || !hit.id) return s;
           if (hit.source) srcs.push(hit.source);
-          return { ...s, name: hit.name, artist: s.artist || hit.artist, id: hit.id };
+          /* 4.0.27：缓存里记的是「哪一条、哪个源」，源要跟着 id 一起往下传，别只剩 preferSource。 */
+          return {
+            ...s,
+            name: hit.name,
+            artist: s.artist || hit.artist,
+            id: hit.id,
+            ...(hit.source ? { source: hit.source } : {}),
+          };
         });
         const one = [...new Set(srcs)];
         const extra = {};
@@ -1179,7 +1201,14 @@ export function makeIntentTools(world, allTools) {
         const want = (r.args && Array.isArray(r.args.songs) && r.args.songs[0]) || {};
         const pick = cands[0];
         if (pick && pick.name && (pick.name !== String(want.name || '') || pick.artist !== String(want.artist || ''))) {
-          const retry = await call('netease_play', { songs: [{ name: pick.name, artist: pick.artist }] });
+          /* 4.0.27：候选如果登记过，就按那条的源+ID 重试一次；没登记才只带歌名歌手。 */
+          const reg = findListing(pick.name, pick.artist);
+          const line = { name: pick.name, artist: pick.artist };
+          if (reg && reg.id) {
+            line.id = String(reg.id);
+            if (reg.source) line.source = String(reg.source);
+          }
+          const retry = await call('netease_play', { songs: [line] });
           txt = `${String(retry)}\n（只给了歌名，按候选第一条「${pick.name} / ${pick.artist}」试的。）`;
         }
       }
