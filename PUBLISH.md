@@ -91,16 +91,18 @@ D:\Dev\node\node.exe --check src\proc.js
 D:\Dev\node\node.exe --check py\fastplay.js
 D:\Dev\node\node.exe --check webui\panel.js
 & 'C:\Users\begoo\AppData\Local\Programs\Python\Python312\python.exe' -m py_compile py\addplay.py
-D:\Dev\node\node.exe _t_all.mjs        # 全量回归：一次跑完所有 _t_*.mjs，末尾看「全部通过」
-D:\Dev\node\npm.cmd pack --dry-run     # 末尾看 total files / package size
+D:\Dev\node\node.exe local\_scratch\_t_all.mjs   # 全量回归：一次跑完所有 _t_*.mjs，末尾看「全部通过」
+D:\Dev\node\npm.cmd pack --dry-run              # 末尾看 total files / package size
 ```
 
-`_t_all.mjs` 是全量入口（等价 `npm test`）：**只在这一步跑**，平时改一行只跑相关的那一个，
-别每次改动都全跑一遍（100 多个文件，一次 4~6 分钟）。
+**测试脚本只在开发机上，不进仓库、也不进 npm 包**（`.gitignore` 里 `_t_*`、`_probe_*`、
+`local/` 全挡着；发布包 `files` 白名单里也没有它们）。全部脚本放在 `local\_scratch\`，
+在开发目录下用 `local\_scratch\` 前缀调用。`_t_all.mjs` 是全量入口：**只在这一步跑**，
+平时改一行只跑相关的那一个，别每次改动都全跑一遍（200 多个文件，一次好几分钟）。
 
-网页探针 / 一次性实验脚本统一用 `_probe_*` 前缀：`_t_all` 只扫 `_t_*.mjs`，`_probe_*` 既不会被跑、也不会进仓库（`.gitignore` 里挡着）。
+网页探针 / 一次性实验脚本统一用 `_probe_*` 前缀：`_t_all` 只扫 `_t_*.mjs`，`_probe_*` 不会被它跑。
 
-平时改动按这张表挑（拿不准就 `node _t_all.mjs 关键字`）：
+平时改动按这张表挑（下表文件名都在 `local\_scratch\` 下；拿不准就 `node local\_scratch\_t_all.mjs 关键字`）：
 
 | 改了什么 | 跑哪个 |
 |---|---|
@@ -123,8 +125,8 @@ D:\Dev\node\npm.cmd pack --dry-run     # 末尾看 total files / package size
 （需要宿主在跑、客户端开着）配合手动点一首验证；发版前的全量仍然会覆盖到 `_t_proc` 等间接路径。
 
 ```powershell
-D:\Dev\node\node.exe _t_all.mjs kugou   # 只跑文件名含 kugou 的
-D:\Dev\node\node.exe _t_kugou_state.mjs # 直接跑单个
+D:\Dev\node\node.exe local\_scratch\_t_all.mjs kugou   # 只跑文件名含 kugou 的
+D:\Dev\node\node.exe local\_scratch\_t_kugou_state.mjs # 直接跑单个
 ```
 
 `_t_fast.mjs` 是快路径负例（搜不存在的歌 → `ok:false` 属正常）；`_t_all.mjs` 只看退出码，不用逐个人眼判。

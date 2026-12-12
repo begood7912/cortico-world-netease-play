@@ -60,7 +60,7 @@ Coopanion 的一个 World 插件（`kind: world`，`api: 6`）：让大肥鱼帮
 node tools/warm-vec.mjs        # 预热/补齐能力例句向量（163 条，热机约 2s）
 node tools/upgrade-check.mjs   # 六项自检：声明是不是两入口、提示词是否同步、缓存、模型维度
 node _gen_describe.mjs         # 改完声明/提示词后重生成 describe.json（发版前必跑）
-node _t_describe.mjs           # 核对 describe.json 与代码、ENV_PROMPT.md 是否一致
+node local\_scratch\_t_describe.mjs  # 核对 describe.json 与代码、ENV_PROMPT.md 是否一致（脚本在本地，不进仓库）
 Get-Content data\intent.log -Tail 10   # 每句判成什么：cap / how(hard|vec|selection) / 耗时
 ```
 
@@ -152,18 +152,24 @@ webui/            客户端面板（panel.js + panel.css）
 
 ## 自测
 
-```
-node _t_all.mjs           # 全量：MPV 链路 + 网页版 + 纯逻辑（默认跳过客户端那一组）
-node _t_all.mjs --list    # 只列清单：跑哪些、跳过哪些
-node _t_all.mjs --with-client   # 连客户端组（网易云/酷狗/QQ 客户端）一起跑
+测试脚本**不在仓库里、也不在 npm 包里**（发布包只含 `src/`、`py/`、`bin/`、`webui/`、`describe.json` 与几份 md）。
+它们是开发机上的一次性脚本，放在 `local\_scratch\`，通过 `.gitignore` 挡在仓库外；克隆本仓库的人没有这些东西，
+也不需要——它们只用于改代码时自查。
 
-node _t_manifest.mjs     # manifest 分层/归属/对端声明
-node _t_source.mjs       # 来源开关：翻译、门控、天气只读缓存
-node _t_schema.mjs       # 设置项 schema
+```
+node local\_scratch\_t_all.mjs              # 全量：MPV 链路 + 网页版 + 纯逻辑（默认跳过客户端那一组）
+node local\_scratch\_t_all.mjs --list        # 只列清单：跑哪些、跳过哪些
+node local\_scratch\_t_all.mjs --with-client # 连客户端组（网易云/酷狗/QQ 客户端）一起跑
+
+node local\_scratch\_t_manifest.mjs          # manifest 分层/归属/对端声明
+node local\_scratch\_t_source.mjs            # 来源开关：翻译、门控、天气只读缓存
+node local\_scratch\_t_schema.mjs            # 设置项 schema
 ```
 
 客户端那一组（`_t_addplay` / `_t_fast` / `_t_smoke` / `_t_kugou_vip*` / `_t_qq_client*` / `_t_qq_sign*` 等 15 个）
 需要音乐客户端本身开着才能跑，那块代码长期稳定、平时不动，所以全量默认不跑。
 
 `_t_source.mjs` 默认不碰 `data/`；要在本包目录里跑「设置页切换」那一段，设 `NCM_TEST_LIVE=1`。
+
+发布流程（含这些命令的完整顺序）见 `PUBLISH.md`。
 
