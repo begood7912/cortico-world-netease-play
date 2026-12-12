@@ -39,3 +39,6 @@ _bump*.mjs
 *.result.json
 py/.pidcache.json
 _make_release.mjs
+
+TODO.md
+local/
