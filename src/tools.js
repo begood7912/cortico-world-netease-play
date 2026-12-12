@@ -447,6 +447,24 @@ export const QUIET_DECL = {
   tags: ['read'],
 };
 
+export const CHAIN_DECL = {
+  name: 'netease_chain',
+  description:
+    '开关「自动点歌 / 自动推荐（接力点歌）」。对方说「打开自动点歌 / 把自动推荐开起来 / 开启接力点歌」→ on=true；'
+    + '说「关掉自动点歌 / 别自动接了」→ on=false；只说「自动点歌还开着吗 / 接力在跑吗」就不填 on，只报当前状态。'
+    + '这条命令**只改本次运行、不动设置页的勾也不写盘**，重启后回到设置页原样。打开时她会**马上按卡片现在口径（来源/榜/歌单）挑一首放出来**，'
+    + '之后这首快放完时先报一句「即将播放……」，剩约 10 秒直接接下一首；'
+    + '关掉就只放他点的歌，不再自己挑下一首。'
+    + '**别用它去点歌**，点歌仍用 netease_play。',
+  parameters: {
+    type: 'object',
+    properties: {
+      on: { type: 'boolean', description: 'true = 打开自动点歌；false = 关掉；不填只报当前开关状态' },
+    },
+  },
+  tags: ['write'],
+};
+
 export const RECO_DECL = {
   name: 'netease_reco',
   description:
@@ -473,6 +491,9 @@ export const PLAYER_CTL_DECL = {
   description:
     '控制当前播放器。对方说「停止播放 / 别放了 / 先停一下」时用 action=stop；'
     + 'stop 只暂停出声，不退出客户端、也不关 MPV。也支持 pause / play / toggle / next / prev / volume。'
+    /* 4.0.28（用户口径 2026-12-12）：自动推荐开着时，「下一首 / 换一首」是**让推荐给下一首**，不是队列切歌。 */
+    + '对方说「下一首 / 换一首」时一律用 action=next：打开自动推荐（接力点歌）时它会直接按推荐挑下一首放上，'
+    + '关着时才把播放队列往前切一首 —— 别自己另外去点歌，也别改口说成「切歌」。'
     + '队列（只有 MPV 那三档有）：action=list 报队列和播到第几首；jump 跳到第 N 首（index 从 1 数）；'
     + 'remove 删掉第 N 首；mode 切播放模式（off 顺序 / loop 列表循环 / shuffle 随机 / single 单曲循环）。'
     + '当前是 QQ 音乐档时，这五个动作都走它自己的命令行（约 0.2 秒）；'
@@ -484,7 +505,7 @@ export const PLAYER_CTL_DECL = {
       action: {
         type: 'string',
         enum: ['stop', 'pause', 'play', 'toggle', 'next', 'prev', 'volume', 'list', 'jump', 'remove', 'mode'],
-        description: 'stop 和 pause 都是暂停；play 继续；toggle 切换；next/prev 上下首；volume 需要同时给 volume；'
+        description: 'stop 和 pause 都是暂停；play 继续；toggle 切换；next 下一首（自动推荐开着时＝推荐下一首并放）、prev 上一首；volume 需要同时给 volume；'
           + 'list 读队列；jump/remove 需要同时给 index（第几首，从 1 数）；mode 需要同时给 mode',
       },
       volume: { type: 'number', description: 'action=volume 时的目标音量 0-100' },
@@ -1890,6 +1911,17 @@ export function makeTools(world) {
           const r = await ctlDo(c, 'volume', { volume: Math.max(0, Math.min(100, Math.round(v))) });
           return r && r.ok === false ? `没调成：${r.error || '播放器没响应'}` : `音量已调到 ${Math.round(v)}。`;
         }
+        /* 4.0.28（用户口径 2026-12-12）：自动推荐（接力点歌 chainPick）开着时，
+           「下一首 / 换一首」= **直接推荐下一首**并放上，不是把播放器队列往前切一首。
+           推荐挑不出来（池子空 / 模型不在）才退回原来的切歌。 */
+        if (action === 'next' && c.chainPick !== false && world && typeof world.playNextRecommend === 'function') {
+          const cur = playerSnapshot(c) || {};
+          const curTitle = String(cur.title || '').trim();
+          const nr = await world.playNextRecommend({ exclude: curTitle ? [curTitle] : [] });
+          if (nr && nr.ok) {
+            return `下一首给你挑了《${nr.name}》${nr.artist ? ` / ${nr.artist}` : ''}，已经放上了。`;
+          }
+        }
         const r = await ctlDo(c, action, args || {});
         if (r && r.ok === false) return `没控制成：${r.error || r.message || '播放器没响应'}`;
         const label = {
@@ -1900,6 +1932,44 @@ export function makeTools(world) {
           prev: '已切到上一首。',
         }[action] || '已执行。';
         return label;
+      },
+    },
+    {
+      ...CHAIN_DECL,
+      handler: async (args) => {
+        const c = cfg();
+        const hasOn = Boolean(args && typeof args.on === 'boolean');
+        /* 4.0.28（用户口径 2026-12-12）：他问「自动点歌还开着吗」→ 只报状态，不动设置。 */
+        if (!hasOn) return `自动点歌（自动推荐 / 接力点歌）现在是${c.chainPick === false ? '关着' : '开着'}的。`;
+        const on = args.on === true;
+        /* 4.0.28（用户口径 2026-12-12 第三版）：**不碰设置**（不写盘、不动设置页里的勾），
+           只在这一轮的运行态里把接力闸打开/关上；重启后回到设置页原样。打开就顺手挑一首放出来。 */
+        c.chainPick = on;
+        if (on) {
+          /* 4.0.28（用户口径 2026-12-12 最终版）：打开自动点歌＝立刻放开闸并按卡片挑一首放出去。
+             挑歌这一手走 her-offer 线（markOrigin），她的歌不判成「你切走了」，接力照样往下接。
+             「没挑出来」不作为最终结局 —— 池子还没暖好 / 模型刚起，就等一会儿再挑，
+             挑到真放上了才回话（首挑和最坏情况的总预算都是几十秒级）。 */
+          const waitMs = Math.max(300, Number((world && world.ctx && world.ctx.chainRetryMs) || 2500));
+          const budget = Math.max(1, Number((world && world.ctx && world.ctx.chainTries) || 12));
+          const cur = (typeof playerSnapshot === 'function' ? playerSnapshot(c) : null) || {};
+          const curTitle = String(cur.title || '').trim();
+          const exclude = curTitle ? [curTitle] : [];
+          let nr = null;
+          for (let i = 0; i < budget && !nr; i += 1) {
+            if (i) await new Promise((res) => setTimeout(res, waitMs));
+            if (!world || typeof world.playNextRecommend !== 'function') break;
+            try { nr = await world.playNextRecommend({ exclude }); } catch { nr = null; }
+            if (nr && !nr.ok) nr = null;
+          }
+          if (nr) {
+            return `自动点歌已经打开，先按现在卡片的口径给你挑了一首《${nr.name}》${nr.artist ? ` / ${nr.artist}` : ''}，放上了；`
+              + `这首之后她接着按卡片往下接。`;
+          }
+          /* 兜底（等满预算仍未挑到）：闸已打开，说清还在挑，别假装放上了。 */
+          return '自动点歌已经打开了，歌还在挑（池子还没暖好或模型没在），你点一首，她马上从这首往后接。';
+        }
+        return `已经关掉自动点歌：以后只放你点的歌，她不再自己接着挑下一首。`;
       },
     },
     {

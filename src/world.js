@@ -1764,6 +1764,54 @@ export class NeteasePlayWorld {
     return q ? { ...q, src: 'reco' } : null;
   }
 
+  /**
+   * 4.0.28（用户口径 2026-12-12）：开着「自动推荐」（接力点歌 `chainPick`）的时候，
+   * 说「下一首 / 换一首」不再是播放器队列里往前切一首，而是**由推荐引擎直接给出下一首并放上**。
+   * 挑不出来（池子空 / 模型不在）返回 null，调用方退回原来的切歌。
+   */
+  async playNextRecommend({ exclude = [] } = {}) {
+    const c = (this.ctx && this.ctx.cfg) || {};
+    let p = null;
+    try { p = await this.pickNext(c, { exclude }); } catch { p = null; }
+    if (!p || !p.name) return null;
+    /* 4.0.28（用户口径 2026-12-12「说下一首 不打断自动推荐」）：
+       这一手要**接着接力往下走**，不是把他点的歌那样把接力掐掉 ——
+       所以走 her-offer 这条线（markOrigin 会清掉上一轮的 closed / next / verify，
+       pending 到这首落地，闸看到的是「她的歌」，不会判成「你切走了」把接力停掉）。 */
+    const prev = peekChain();
+    markIdleAnswered();
+    markOrigin('her-offer', p);
+    const needs = playerNeeds(c);
+    const BACKEND_OF = { netease: 'mpv-netease', kugou: 'mpv-kugou', qq: 'mpv-qq' };
+    const backendId = BACKEND_OF[String(p.source || '')] || (needs && needs.id) || 'mpv-netease';
+    const pid = String(p.id || (p.key ? String(p.key).replace(/^#/, '') : '')).trim();
+    const passedId = /^\d{4,}$/.test(pid) || /^[0-9A-Za-z]{10,}$/.test(pid) ? pid : '';
+    let r = null;
+    try {
+      if (needs && needs.backend === 'mpv') {
+        r = await playOnBackend(c, {
+          title: p.name, artist: p.artist || '', id: passedId, source: String(p.source || ''), direct: false,
+        }, 'auto', backendId, {});
+      } else {
+        /* 客户端档（网易云 / 酷狗 / QQ 客户端）没有插件队列，走和点歌同一条路。 */
+        r = await playSong(c, { name: p.name, artist: p.artist || '' }, 'auto');
+      }
+    } catch (e) { r = { ok: false, message: String((e && e.message) || e) }; }
+    if (!r || r.ok === false) {
+      /* 没放成：把接力状态还回原样，别留下一个「等这首落地」的 pending
+         （60 秒等不到会按装填超时收场，那就真把自动推荐弄断了）。 */
+      if (prev) saveChain({ ...prev });
+      return null;
+    }
+    return {
+      ok: true,
+      name: p.name,
+      artist: p.artist || '',
+      backend: backendId,
+      message: String(r.message || ''),
+    };
+  }
+
   async chainGate({ title, artist, id: playingId = '' } = {}) {
     const c = (this.ctx && this.ctx.cfg) || {};
     const name = String(title || '').trim();

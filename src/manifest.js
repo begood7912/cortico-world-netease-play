@@ -78,7 +78,7 @@ export const MANIFEST = [
   /* 4.0.19（桌面歌词那一摊）：投递（feed）、磁盘缓存（store）、歌词窗（win，起 PowerShell 进程）。
      三块一起只服务「歌词窗」这一件事，不碰播放链路。 */
   { id: 'lyricwin', layer: 'L3', status: 'current', kind: 'mixed', endpoints: ['proc'], entry: ['lyricfeed.js', 'lyricstore.js', 'lyricwin.js'], affects: ['panel'], note: '桌面歌词窗：按当前曲目/进度投递歌词（feed）、按歌名+歌手落盘缓存（store）、窗的起停与文字/主题（win，PowerShell 进程）' },
-  { id: 'store', layer: 'L3', status: 'current', kind: 'internal', entry: ['store.js', 'vecstore.js'], affects: ['panel', 'chain', 'cards', 'reco'], note: 'data 路径唯一出处：state / cache / log 三类，文件名不变，只收口路径；vecstore.js 是 3.0.15 的向量持久库与控制台（songvec.jsonl + 榜单快照/历史 + 只算差额的预热），也走 cachePath' },
+  { id: 'store', layer: 'L3', status: 'current', kind: 'internal', entry: ['store.js', 'vecstore.js', 'vecwarm.js'], affects: ['panel', 'chain', 'cards', 'reco'], note: 'data 路径唯一出处：state / cache / log 三类，文件名不变，只收口路径；vecstore.js 是 3.0.15 的向量持久库与控制台（songvec.jsonl + 榜单快照/历史 + 只算差额的预热），也走 cachePath；vecwarm.js（4.0.27）是「全部向量化」——扫三源全部榜快照分块补齐、进度写 vecwarm.json，并在每轮拉榜后按开关自动补差额' },
   { id: 'prune', layer: 'L3', status: 'current', kind: 'internal', entry: ['prune.js'], affects: ['panel', 'account'], note: '垃圾流水清理：某条听歌记录解析不到 id 累计 20 次 → 从 listening.jsonl 删掉那条，派生缓存一并清掉，不拉黑（记录没了自然不再查）' },
 
   // L4 基础层
