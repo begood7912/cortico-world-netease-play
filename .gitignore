@@ -38,3 +38,4 @@ _bump*.mjs
 # 测试产物与运行时缓存
 *.result.json
 py/.pidcache.json
+_make_release.mjs

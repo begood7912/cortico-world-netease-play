@@ -9,9 +9,6 @@
     "node": ">=22"
   },
   "main": "./src/index.js",
-  "scripts": {
-    "test": "node _t_all.mjs"
-  },
   "repository": {
     "type": "git",
     "url": "git+https://github.com/begood7912/cortico-world-netease-play.git"
