@@ -80,20 +80,36 @@ async function neteasePic(name) {
 }
 
 async function qqPic(name) {
-  const r = await fetch(`https://c.y.qq.com/soso/fcgi-bin/search_for_qq_cp?p=1&n=3&w=${encodeURIComponent(name)}&format=json&cr=1`, {
-    headers: { 'User-Agent': UA, Referer: 'https://y.qq.com/' },
-    signal: AbortSignal.timeout(9000),
-  });
-  if (!r.ok) return null;
-  const j = await r.json();
-  const songs = (j && j.data && j.data.song && j.data.song.list) || [];
-  for (const s of songs) {
-    const singers = (s && s.singer) || [];
-    const hit = pickByName(name, singers, (x) => x && x.name);
-    const mid = String((hit && hit.mid) || '');
-    if (/^[0-9A-Za-z]{8,}$/.test(mid)) {
-      return { url: `https://y.gtimg.cn/music/photo_new/T001R300x300M000${mid}.jpg`, via: 'qq' };
-    }
+  /* 2026-12-14：老的美女身口 `c.y.qq.com/soso/search_for_qq_cp` 整条 500，改走 musicu 的
+     SearchCgiService 匿名 GET（search_type=1 搜歌手），拿 singerMid 拼头像直链。 */
+  const payload = {
+    comm: { ct: 11, cv: '1003006', v: '1003006', format: 'json' },
+    req_1: {
+      module: 'music.search.SearchCgiService',
+      method: 'DoSearchForQQMusicDesktop',
+      param: { query: name, num_per_page: 5, page_num: 1, search_type: 1 },
+    },
+  };
+  const singersOf = (j) => (j && j.req_1 && j.req_1.data && j.req_1.data.body && j.req_1.data.body.singer && j.req_1.data.body.singer.list) || [];
+  let list = [];
+  for (let attempt = 1; attempt <= 2; attempt += 1) {
+    try {
+      const r = await fetch(`https://u.y.qq.com/cgi-bin/musicu.fcg?format=json&data=${encodeURIComponent(JSON.stringify(payload))}`, {
+        headers: { 'User-Agent': UA, Referer: 'https://y.qq.com/' },
+        signal: AbortSignal.timeout(9000),
+      });
+      if (!r.ok) return null;
+      list = singersOf(await r.json());
+    } catch { list = []; }
+    if (list.length) break;
+    await sleep(300 * attempt);
+  }
+  const hit = pickByName(name, list, (x) => x && (x.singerName || x.name));
+  const pic = String((hit && hit.singerPic) || '').replace(/^http:/, 'https:');
+  if (/^https:\/\//i.test(pic)) return { url: pic, via: 'qq' };
+  const mid = String((hit && (hit.singerMID || hit.mid || hit.singerMid)) || '');
+  if (/^[0-9A-Za-z]{8,}$/.test(mid)) {
+    return { url: `https://y.gtimg.cn/music/photo_new/T001R300x300M000${mid}.jpg`, via: 'qq' };
   }
   return null;
 }

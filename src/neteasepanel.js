@@ -27,6 +27,7 @@ import { POWERSHELL } from './proc.js';
 import { detachOpts, childEnv } from './detach.js';
 import { DATA_DIR, ensureDir } from './store.js';
 import { launchRecent, noteLaunch } from './launchgate.js';
+import { markAuthLost, markAuthOk, authLostOf, authOkAt } from './authlost.js';
 
 const str = (v) => String(v == null ? '' : v).trim();
 
@@ -466,9 +467,15 @@ function snapshotBase(cfg) {
       : null,
     tier: neteaseTierOf(cfg),
     tiers: NETEASE_TIERS.map((t) => ({ ...t })),
+    /* 4.0.29（用户口径）：会员到期只给缓存，卡片打开时不再自己去问（登录成功时才刷新） */
+    vip: neteaseVipCached(),
     localAvailable: neteaseProfiles().length > 0,
     clientFound: Boolean(neteaseClientPath(cfg)),
     error: r && !r.ok ? r.error : '',
+    /* 4.0.29（用户口径）：放歌时被判登录失效 —— 账号卡那一行要在会员日期后面说出来 */
+    loginLost: Boolean(authLostOf('netease')),
+    /* 最近一次验活/登录成功的时间；没有就退回「这份 session 读进来的时间」 */
+    loginOkAt: authOkAt('netease') || (ready ? (Number(r && r.at) || 0) : 0),
   };
 }
 
@@ -507,13 +514,20 @@ export async function neteaseFetch(ctx, cfg) {
   if (acct.ok) {
     rememberSession(r, acct);
     lastAccount = acct;
+    /* 4.0.29：验活通过 = 登录又通了，把「登录已失效」标记撤掉 */
+    try { markAuthOk('netease'); } catch { /* 不影响登录 */ }
+    /* 4.0.29（用户口径）：读/保存登录态成功时自动刷新一次会员到期日（平时打开卡不动缓存）。 */
+    try { await neteaseVip(cfg, { force: true }); } catch { /* 查不到就沿用旧缓存 */ }
     return {
       ...snapshotBase(cfg), ok: true, saved: true, needLogin: false, error: '',
     };
   }
 
   lastAccount = acct;
-  if (isAuthError(acct)) markInvalid(acct.error);
+  if (isAuthError(acct)) {
+    markInvalid(acct.error);
+    try { markAuthLost('netease', acct.error); } catch { /* 不影响验活结果 */ }
+  }
   return {
     ...snapshotBase(cfg), ok: false, saved: Boolean(r.saved),
     needLogin: isAuthError(acct), error: acct.error,
@@ -535,13 +549,20 @@ export async function neteaseProbe(cfg) {
   if (acct.ok) {
     rememberSession(r, acct);
     lastAccount = acct;
+    /* 4.0.29：验活通过 = 登录又通了，把「登录已失效」标记撤掉 */
+    try { markAuthOk('netease'); } catch { /* 不影响登录 */ }
+    /* 4.0.29（用户口径）：读/保存登录态成功时自动刷新一次会员到期日（平时打开卡不动缓存）。 */
+    try { await neteaseVip(cfg, { force: true }); } catch { /* 查不到就沿用旧缓存 */ }
     return {
       ...snapshotBase(cfg), ok: true, saved: true, needLogin: false, error: '',
     };
   }
 
   lastAccount = acct;
-  if (isAuthError(acct)) markInvalid(acct.error);
+  if (isAuthError(acct)) {
+    markInvalid(acct.error);
+    try { markAuthLost('netease', acct.error); } catch { /* 不影响验活结果 */ }
+  }
   return {
     ...snapshotBase(cfg), ok: false, saved: Boolean(r.saved),
     needLogin: isAuthError(acct), error: acct.error,
@@ -747,6 +768,8 @@ export async function neteaseWebFetch(ctx, cfg) {
     at: Date.now(),
   }, acct);
   lastAccount = acct;
+  /* 4.0.29（用户口径）：网页登录/取到 cookie 成功时也自动刷新一次会员到期日。 */
+  try { await neteaseVip(cfg, { force: true }); } catch { /* 查不到就沿用旧缓存 */ }
   return {
     ...snapshotBase(cfg), ok: true, saved, needLogin: false, error: '',
     account: { nickname: acct.nickname, vipType: acct.vipType, userId: acct.userId },

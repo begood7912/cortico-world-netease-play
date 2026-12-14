@@ -19,7 +19,7 @@ import { embedTexts, cosine } from './embed.js';
 /* 3.0.15：语料向量改成持久库（只算新歌），天气句这种查询向量仍然只算不存。 */
 import { embedSongs } from './vecstore.js';
 import { weatherNow, peekWeather, wxProbe, fetchWeather } from './qweather.js';
-import { chatAny } from './ollama.js';
+import { chatAny, hasModel } from './ollama.js';
 import { sameKey } from './chain.js';
 import { buildPool, POOL_CAP } from './songpool.js';
 // 0.2.2：天气池缓存要认「选的是哪几个榜」，不能只认音源。
@@ -158,6 +158,9 @@ function placeText(place) {
 
 /** 让模型一次写 5 句；失败返回 []（调用方退回探针句，不会空白）。 */
 async function makeLines(cfg, probe, place) {
+  /* 4.0.29（用户口径）：没模型就别发这一步 —— 以前这里没有门，每轮都要挂在
+     25 秒超时上白等，最后照样退回探针句。探测句本身不需要模型。 */
+  if (!hasModel(cfg)) return [];
   const user = `${probe}。现在是${timeOfDay()}，你在${placeText(place) || '屏幕底边'}。`;
   // 第 1 句"看见谁"每批随机指定：换掉高频道具，也让每批开头不一样
   const who = LINES_WHO[Math.floor(Math.random() * LINES_WHO.length)] || LINES_WHO[0];

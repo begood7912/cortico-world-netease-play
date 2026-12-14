@@ -24,16 +24,16 @@ import { getCached, putCached, migrateLegacy } from './lyricstore.js';
 /* 老的单文件缓存（data\lyric-cache.json）在第一次用到歌词时搬到 data\lyrics\，
    之后就不再读它了。搬完改名 .bak-migrated，想回退还有一遍。 */
 let migrated = false;
-function ensureMigrated() {
+function ensureMigrated(cfg) {
   if (migrated) return;
   migrated = true;
-  try { migrateLegacy(); } catch { /* 搬家失败就当没缓存，重新取就是 */ }
+  try { migrateLegacy(cfg); } catch { /* 搬家失败就当没缓存，重新取就是 */ }
 }
 
 /** 同步读缓存（面板渲染要的是同步值）。没缓存返回 null。 */
-export function peekLyric(title, artist, source = 'netease') {
-  ensureMigrated();
-  return getCached(source, title, artist);
+export function peekLyric(title, artist, source = 'netease', cfg = null) {
+  ensureMigrated(cfg);
+  return getCached(source, title, artist, cfg);
 }
 
 /* 4.0.21（用户报障「网易云这边不显示歌词」）：根因是网易云取词链第一步就去 CDP 抠 MUSIC_U，
@@ -93,7 +93,7 @@ export async function readLyric({ title, artist, cdpPort, wantTimed = false, sou
     if (same && sameArtist) neId = String(cur.id || '').trim();
   }
 
-  const hit = peekLyric(title, artist, src);
+  const hit = peekLyric(title, artist, src, cfg);
   if (hit && (!wantTimed || (Array.isArray(hit.timed) && hit.timed.length > 0))) {
     return hit;
   }
@@ -101,7 +101,7 @@ export async function readLyric({ title, artist, cdpPort, wantTimed = false, sou
   // 0.1.48（用户口径）：酷狗音源只走酷狗歌词；搜不到就空着，不拿网易云兜底。
   if (src === 'kugou') {
     const kg = await readKgLyric({ title, artist, hash: kgHash });
-    if (kg && kg.ok && kg.text) putCached(src, title, artist, kg);
+    if (kg && kg.ok && kg.text) putCached(src, title, artist, kg, cfg);
     return kg || { ok: false, error: '酷狗歌词没返回' };
   }
 
@@ -109,7 +109,7 @@ export async function readLyric({ title, artist, cdpPort, wantTimed = false, sou
      （同名另一首的歌词贴过来比没有更糟）。 */
   if (src === 'qq') {
     const qq = await readQQLyric({ title, artist, songmid: qqMid });
-    if (qq && qq.ok && qq.text) putCached(src, title, artist, qq);
+    if (qq && qq.ok && qq.text) putCached(src, title, artist, qq, cfg);
     return qq || { ok: false, error: 'QQ 音乐歌词没返回' };
   }
 
@@ -137,7 +137,7 @@ export async function readLyric({ title, artist, cdpPort, wantTimed = false, sou
 
   if (data && data.ok && data.text) {
     data.source = 'netease';
-    putCached('netease', title, artist, data);
+    putCached('netease', title, artist, data, cfg);
   }
   return data || { ok: false, error: '没返回' };
 }

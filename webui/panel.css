@@ -1796,6 +1796,10 @@
   font-weight: 500;
 }
 .npr-nt { flex: 1 1 auto; min-width: 0; }
+/* 4.0.29：歌名 + VIP 角标同一条行内，角标跟在名字后面，不再单独占行压住歌手名 */
+.npr-nttl { display: flex; align-items: center; min-width: 0; }
+.npr-nttl b { flex: 0 1 auto; min-width: 0; }
+.npr-nttl .npr-vip { flex: 0 0 auto; }
 .npr-nt b {
   display: block;
   font-size: 12px;

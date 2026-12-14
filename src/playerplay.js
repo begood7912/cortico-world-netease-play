@@ -16,7 +16,7 @@ import { dirname } from 'node:path';
 import { detachOpts } from './detach.js';
 import { launchRecent, noteLaunch } from './launchgate.js';
 import { neteaseUrl, neteaseResolve, neteaseMetaById, kugouUrl, kugouClientUrl, altAcross, tierLadder, strictPair, rankCandidate, baseTitleOf } from './playlink.js';
-import { qqSearch, qqVkey, qqTierOf } from './qqpanel.js';
+import { qqSearch, qqVkey, qqTierOf, qqLoggedIn } from './qqpanel.js';
 import { rememberAlt, rememberBad, altLabel } from './songalts.js';
 import { resolveIdentity } from './identity.js';
 import { fillTrackDuration, getTrack, listTracks, purgeCrossSourceId, needsVerify, putTrack } from './trackdb.js';
@@ -30,6 +30,7 @@ import { sourceOfBackend, deriveSong, readinessOf, readinessFor, stripPreviewTit
 import { qqPlaySongid, qqExe } from './qqclient.js';
 import { songidOf, rememberMid } from './qqid.js';
 import { findLocalSong } from './localplay.js';
+import { accountOf, accountNote, freeTier } from './acctgate.js';
 
 const str = (v) => String(v == null ? '' : v).trim();
 
@@ -197,6 +198,13 @@ export async function playOnce(cfg, s, by, backendId, opts = {}) {
      合并时空串不会冲掉真值，所以 `{...carry, songId}` 这种混着传也对。
      它顺手补的全是「推得出来的」：32 位 hex 的 id 当酷狗 hash、QQ 的 media_mid 缺了先用 songmid 顶。 */
   const backendSource = sourceOfBackend(backendId);
+  /* 4.0.29（用户口径「放歌前加一个总的判断」）：一次播放只判一次账号态 ——
+     登录没登录、会员在不在，两件事分开看；后面这一家的取链都按它挑档，
+     没会员就先走免费档，不白打 VIP 档。只读本地缓存，不发请求。 */
+  const acct = accountOf(backendSource, c);
+  if (acct.login !== null || acct.vip !== null) {
+    logPlay({ ev: 'acct', backend: backendId, note: accountNote(acct), login: acct.login, vip: acct.vip, endDate: acct.endDate || '' });
+  }
   const carried = deriveSong(s, backendSource);
   // 键缺不缺只影响「要不要多搜一次」，不影响播放；记一笔日志，事后能对账为什么慢。
   // 0.2.79：按**后端**判 —— QQ 音乐只要 songid，别拿 mpv 的 songmid 口径误报。
@@ -471,7 +479,10 @@ export async function playOnce(cfg, s, by, backendId, opts = {}) {
     if (backendId === 'mpv-kugou') {
       /* 0.2.83（用户口径）：能显示出时长 = 以前在这家放整首过；现在放不了就一级一级往下试，
          试到最后（含只给试听片段）都放不成整首，才认失败并说明「VIP 到期只能试听」。 */
-      const kgTiers = tierLadder(['sq', '320', '128'], str(c.kugouTier) || '320');
+      /* 4.0.29：明确没会员就只从 128k 起 —— sq/320 只回 30010 或 30 秒试听，白等两趟 */
+      const kgTiers = freeTier(acct)
+        ? ['128']
+        : tierLadder(['sq', '320', '128'], str(c.kugouTier) || '320');
       /* 2026-12-06（用户口径）：三档 hash 全没有（这条记录是别家入库的）→ 去酷狗正常搜，
          严格对得上才放；kugouUrl 在 hash 为空时自己会走 kugouLookup。 */
       let meta = null;
@@ -1050,7 +1061,10 @@ async function previewFallback(cfg, s, by, backendId, opts, out) {
  * 客户端档（netease-client / kugou-client）调用方不会传 crossSource，行为一字不改。
  */
 export async function playOnBackend(cfg, s, by, backendId, opts = {}) {
-  const cross = opts.crossSource === true;
+  /* 4.0.29（用户口径「QQ 没登录时免费歌也要能放」）：QQ 没登录时它一个直链都换不出来，
+     这时不管调用方要不要跨源，都直接把其它源拉起来并排搜 —— 免费歌照样有整首可放。 */
+  const qqDead = backendId === 'mpv-qq' && !qqLoggedIn(cfg);
+  const cross = opts.crossSource === true || qqDead;
   const nm0 = String((s && (s.title || s.name)) || '');
   const ar0 = String((s && s.artist) || '');
   const others = cross ? (ALT_KINDS[backendId] || []) : [];
@@ -1155,7 +1169,12 @@ export async function playOnBackend(cfg, s, by, backendId, opts = {}) {
      搜索阶段那种「请按候选定准歌名/歌手」是给 AI 看的，不能念给用户听，落回通用句。 */
   const raw = String(out.message || '').trim().replace(/\s*·\s*(酷狗|网易云)有这一版\s*$/, '');
   const base = /^《/.test(raw) ? raw : '';
-  const head = base || `《${out.title || (s && (s.title || s.name)) || ''}》${from}没有这首歌`;
+  /* 4.0.29：QQ 没登录不是「没有这首歌」，说清原因是没登录，再报换成了哪家。 */
+  const noLogin = out.state === 'no-login' || out.noLogin === true;
+  const qqHead = noLogin
+    ? `《${out.title || (s && (s.title || s.name)) || ''}》QQ 音乐没登录`
+    : `《${out.title || (s && (s.title || s.name)) || ''}》${from}没有这首歌`;
+  const head = base || qqHead;
   return {
     ...r2,
     message: `${head} · 已用${to}放${base ? '' : `（${vip}）`}`,
@@ -1171,6 +1190,8 @@ export async function playOnBackend(cfg, s, by, backendId, opts = {}) {
         vipEnd: String(out.vipEnd || ''),
       }
       : {}),
+    /* 4.0.29：QQ 没登录但已经换源放成了，也要带上 needLogin，面板才会提示去登录。 */
+    ...(noLogin ? { needLogin: true } : {}),
   };
 }
 /* 3.0.20（用户口径）：给 MPV 的播放窗口按「队列条目」重取一条可用的直链。

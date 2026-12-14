@@ -265,6 +265,7 @@ export async function speak({ text, url = DEFAULT_URL, voice, speed, timeoutMs =
   let buf;
   let mp3 = null;
   let segs = 1;
+  let edgeFallback = '';
   try {
     if (useWin) {
       // SAPI 自己会按标点断句，不用我们切段重试（它也不会「少念一段」）
@@ -274,12 +275,21 @@ export async function speak({ text, url = DEFAULT_URL, voice, speed, timeoutMs =
          它同样自己断句，不切段；超时给足（联网合成一句一般 1~2 秒）。 */
       const r = await edgevoice.synth(say, { voice: voice || edgevoice.DEFAULT_EDGE_VOICE, timeoutMs });
       if (!r.ok) {
-        if (r.reason === 'timeout') return { ok: false, reason: 'edge-timeout', error: r.error };
-        if (r.reason === 'no-module') return { ok: false, reason: 'edge-no-module', error: r.error };
-        if (r.reason === 'empty-audio') return { ok: false, reason: 'empty-audio' };
-        return { ok: false, reason: 'edge-fail', error: r.error };
+        /* 4.0.29：微软这条链断掉（没 python / 没装 edge-tts / 联网失败）以前就是「一声不出」。
+           现在退回系统自带 TTS —— 音色不对，但至少能出声，日志里记着原因。 */
+        external('voice', 'edge-fallback', { voice: voice || '', why: r.reason || '', error: r.error || '' });
+        try {
+          buf = await winvoice.synth(say, { timeoutMs });
+          edgeFallback = r.reason || 'edge-fail';
+        } catch (e2) {
+          if (r.reason === 'timeout') return { ok: false, reason: 'edge-timeout', error: r.error };
+          if (r.reason === 'no-module') return { ok: false, reason: 'edge-no-module', error: r.error };
+          if (r.reason === 'empty-audio') return { ok: false, reason: 'empty-audio' };
+          return { ok: false, reason: 'edge-fail', error: r.error };
+        }
+      } else {
+        mp3 = r.path;
       }
-      mp3 = r.path;
     } else {
       // 长句切段各自合成、各自校验，拼成一条再播 —— 一句太长时整段被截的风险最高
       const parts = splitText(say);
@@ -356,7 +366,7 @@ export async function speak({ text, url = DEFAULT_URL, voice, speed, timeoutMs =
   const secs = mp3 ? Math.round(((mp3Bytes(mp3) / 6000) + 0) * 10) / 10 : Math.round(wavSec(buf) * 10) / 10;
   /* 歌词窗第一行 = 她刚说的这句；念完再留 3 秒，念多久就留多久 */
   try { lyricAi(say, Math.max(4000, Math.round((Number(secs) || 0) * 1000) + 3000), Math.round((Number(secs) || 0) * 1000)); } catch { /* 窗口没开就算了 */ }
-  return { ok: true, bytes: mp3 ? mp3Bytes(mp3) : buf.length, msSynth, secs, segs, padMs: mp3 ? 0 : PAD_HEAD_MS, engine: mp3 ? 'edge' : (useWin ? 'windows' : 'gpt') };
+  return { ok: true, bytes: mp3 ? mp3Bytes(mp3) : buf.length, msSynth, secs, segs, padMs: mp3 ? 0 : PAD_HEAD_MS, engine: mp3 ? 'edge' : (useWin ? 'windows' : 'gpt'), fallback: edgeFallback || undefined };
 }
 
 function mp3Bytes(p) {

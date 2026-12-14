@@ -217,6 +217,18 @@ D:\Git\cmd\git.exe push origin main
 
 - 提交信息首段写版本号 + 一句话摘要，和 PUBLISH 表里那行对应。
 
+**顺手打个 tag（版本号在 GitHub 上一眼可见）**
+
+```powershell
+D:\Git\cmd\git.exe tag -a v<版本号> -m "<版本号> — 一句话摘要"    # 例：v4.0.28
+D:\Git\cmd\git.exe push origin v<版本号>
+```
+
+- tag 名固定 `v` + `package.json` 里的版本号，和 CHANGELOG 的标题对得上。
+- 想再让 Releases 里也有条目：GitHub 页 → Releases → Draft a new release → 选这个 tag，
+  正文贴 CHANGELOG 对应那段即可（不贴不影响商店，商店的版本号与说明都取自 npm / 索引仓）。
+- tag 推送和源码一样会被 443 挡，报 `Failed to connect` 就 `push ssh v<版本号>`。
+
 **443 不通就补推 22（不要删提交、不要重做提交）**
 
 本机到 `github.com:443` 经常被挡（或撞上 GitHub 对同一 IP 的每小时访问次数上限，

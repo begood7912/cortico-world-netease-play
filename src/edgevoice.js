@@ -15,7 +15,7 @@
  */
 import { spawn } from 'node:child_process';
 import https from 'node:https';
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync, unlinkSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { DATA_DIR } from './store.js';
 import { external } from './log.js';
@@ -138,20 +138,74 @@ export function pickVoice(value) {
   return value;
 }
 
-/** 本机 python 有没有 edge-tts（结果缓存，别每次都 spawn）。 */
-let pyOk = null;
-export function pythonReady() {
-  if (pyOk !== null) return Promise.resolve(pyOk);
+/* 4.0.29（用户报障「微软在线语音不出声」）：以前直接 spawn('python')，
+   但宿主是从终端/env 继承 PATH 起来的，PATH 里排在前面的可能是个没装 edge-tts 的
+   python（沙箱运行时、商店 stub 都会抢这个名）。于是合成直接 no-module、一声不出。
+   现在先把候选挨个探一遍（谁真能跑 edge_tts 用谁），探到的路径缓存起来。
+   顺序：NP_PYTHON 指定 → 本机装的 Python3x 绝对路径 → PATH 里的 python/py。 */
+function pyCandidates() {
+  const list = [];
+  const add = (v) => { if (v && !list.includes(v)) list.push(v); };
+  if (process.env.NP_PYTHON) add({ exe: process.env.NP_PYTHON, pre: [] });
+  const scan = (root) => {
+    try {
+      for (const name of readdirSync(root)) {
+        if (!/^Python3\d+$/i.test(name)) continue;
+        add({ exe: join(root, name, 'python.exe'), pre: [] });
+      }
+    } catch { /* 没有就算了 */ }
+  };
+  if (process.env.LOCALAPPDATA) scan(join(process.env.LOCALAPPDATA, 'Programs', 'Python'));
+  if (process.env.ProgramFiles) scan(process.env.ProgramFiles);
+  for (const p of ['D:\\Py310', 'D:\\Py311', 'D:\\Py312']) {
+    add({ exe: join(p, 'python.exe'), pre: [] });
+  }
+  add({ exe: 'python', pre: [] });
+  add({ exe: 'python3', pre: [] });
+  add({ exe: 'py', pre: ['-3'] });
+  return list;
+}
+
+function probePy(cand, timeoutMs = 6000) {
   return new Promise((resolve) => {
     let done = false;
-    const ch = spawn(PY, ['-m', 'edge_tts', '--version'], { windowsHide: true, cwd: DATA_DIR });
-    const fin = (ok) => { if (!done) { done = true; pyOk = ok; resolve(ok); } };
+    const fin = (ok) => { if (!done) { done = true; resolve(ok); } };
+    let ch;
+    try {
+      ch = spawn(cand.exe, [...cand.pre, '-m', 'edge_tts', '--version'], { windowsHide: true, cwd: DATA_DIR });
+    } catch { fin(false); return; }
     ch.on('error', () => fin(false));
     ch.on('close', (code) => fin(code === 0));
     ch.stdout.on('data', () => {});
     ch.stderr.on('data', () => {});
-    setTimeout(() => { try { ch.kill(); } catch { /* 已退 */ } fin(false); }, 8000);
+    setTimeout(() => { try { ch.kill(); } catch { /* 已退 */ } fin(false); }, timeoutMs);
   });
+}
+
+/** 本机哪个 python 能跑 edge-tts：探到就缓存，返回可执行路径；都不行返回 ''。 */
+let pyOk = null;
+let probing = null;
+export function pythonReady() {
+  if (pyOk !== null) return Promise.resolve(pyOk);
+  if (probing) return probing;
+  probing = (async () => {
+    for (const cand of pyCandidates()) {
+      if (await probePy(cand)) {
+        pyOk = { exe: cand.exe, pre: cand.pre };
+        return pyOk;
+      }
+    }
+    pyOk = false;
+    return pyOk;
+  })().finally(() => { probing = null; });
+  return probing;
+}
+
+/** 面板/日志要看的：现在用的哪个 python。 */
+export function pythonInfo() {
+  if (pyOk === null) return { ready: null, exe: '' };
+  if (!pyOk) return { ready: false, exe: '' };
+  return { ready: true, exe: String(pyOk.exe) };
 }
 
 /**
@@ -171,13 +225,19 @@ export async function synth(text, { voice, rate, timeoutMs = 30000 } = {}) {
     return { ok: false, reason: 'write', error: String((e && e.message) || e) };
   }
 
+  const py = await pythonReady();
+  if (!py) {
+    try { unlinkSync(txt); } catch { /* 没生成 */ }
+    external('voice', 'edge', { why: 'no-python-edge-tts' });
+    return { ok: false, reason: 'no-module', error: '本机没有能跑 edge-tts 的 python（pip install edge-tts）' };
+  }
   const args = ['-m', 'edge_tts', '-f', txt, '-v', String(voice || DEFAULT_VOICE), '--no-progress', '--write-media', out];
   if (rate) args.push('--rate', String(rate));
 
   const t0 = Date.now();
   const res = await new Promise((resolve) => {
     let done = false;
-    const ch = spawn(PY, args, { windowsHide: true, cwd: DATA_DIR });
+    const ch = spawn(py.exe, [...py.pre, ...args], { windowsHide: true, cwd: DATA_DIR });
     let err = '';
     ch.stderr.on('data', (d) => { err += String(d); });
     ch.on('error', (e) => { if (!done) { done = true; resolve({ ok: false, kind: 'spawn', error: String(e.message || e) }); } });

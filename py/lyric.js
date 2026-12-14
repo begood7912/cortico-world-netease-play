@@ -56,6 +56,8 @@ function clean(raw) {
     const t = line.replace(/\[[^\]]*\]/g, '').trim();
     if (!t) continue;
     if (/^[\d:.\-\s]+$/.test(t)) continue;
+    // 平台没词时给的是占位行（"[00:00.00]暂无歌词"），不能当正文
+    if (/^(暂无歌词|无歌词|纯音乐|请欣赏)$/.test(t)) continue;
     if (seen.has(t)) continue;
     seen.add(t);
     lines.push(t);
@@ -127,10 +129,63 @@ async function search(cj, keyword) {
   return [];
 }
 
+/* 4.0.29（用户报障「网易云没会员时歌词取不出来」）：
+   单条接口的空结果分不清「票过期挡了」「接口抽风」还是「真没词」，所以多端点轮着取，
+   再把空结果按账号态归因：匿名取不到 → 提示「登录后能取」；带票也取不到 → 才是真没词。 */
+
+/** v1 接口的歌词是逐行 JSON（{t,c:[{tx}]}），转成 LRC 明文，后面的 clean/parseTimed 才认 */
+function v1ToLrc(s) {
+  const t = String(s || '').trim();
+  if (!t) return '';
+  if (t[0] !== '{' && t[0] !== '[') return t; // 本来就是 LRC
+  const rows = [];
+  for (const line of t.split(/\r?\n/)) {
+    try {
+      const o = JSON.parse(line);
+      const text = (o.c || []).map((x) => x.tx || '').join('').trim();
+      if (!text) continue;
+      const sec = Number(o.t) || 0;
+      rows.push({ sec, text });
+    } catch { /* 跳过坏行 */ }
+  }
+  if (!rows.length) return '';
+  return rows.map((r) => {
+    const m = Math.floor(r.sec / 60);
+    const s2 = (r.sec % 60).toFixed(3).padStart(6, '0');
+    return `[${String(m).padStart(2, '0')}:${s2}]${r.text}`;
+  }).join('\n');
+}
+
+/** 一次取词：老接口 → os=pc → v1；返回 {raw, flags} */
 async function lyric(cj, songId) {
-  const r = await fetch(`https://music.163.com/api/song/lyric?id=${songId}&lv=-1&kv=-1&tv=-1`, { headers: headers(cj) });
-  const j = await r.json();
-  return (j && j.lrc && j.lrc.lyric) || '';
+  const flags = { nolyric: false, uncollected: false, code: 0, blocked: false };
+  const urls = [
+    `https://music.163.com/api/song/lyric?id=${songId}&lv=-1&kv=-1&tv=-1`,
+    `https://music.163.com/api/song/lyric?os=pc&id=${songId}&lv=-1&kv=-1&tv=-1`,
+  ];
+  for (const url of urls) {
+    try {
+      const r = await fetch(url, { headers: headers(cj) });
+      if (r.status === 403 || r.status === 460) flags.blocked = true;
+      const j = await r.json();
+      if (j && j.nolyric) flags.nolyric = true;
+      if (j && typeof j.uncollected === 'boolean') flags.uncollected = j.uncollected;
+      if (j && j.code && ![200, 0].includes(Number(j.code))) flags.code = Number(j.code);
+      const lrc = (j && j.lrc && j.lrc.lyric) || '';
+      if (lrc) return { raw: lrc, flags };
+    } catch { /* 换下一个端点 */ }
+  }
+  // v1：老接口空但逐字接口有词的歌，也在这条兜住
+  try {
+    const r = await fetch(`https://music.163.com/api/song/lyric/v1?id=${songId}&cp=false&lv=0&kv=0&tv=0&rv=0&yv=0&ytv=0&yrv=0`, { headers: headers(cj) });
+    const j = await r.json();
+    const lyr = j && j.lrc && j.lrc.lyric;
+    if (lyr) {
+      const raw = v1ToLrc(lyr);
+      if (raw) return { raw, flags };
+    }
+  } catch { /* 就这样了 */ }
+  return { raw: '', flags };
 }
 
 async function main() {
@@ -168,15 +223,37 @@ async function main() {
   }
 
   let raw = '';
+  let flags = { nolyric: false, uncollected: false, code: 0, blocked: false };
   try {
-    raw = await lyric(cj, songId);
+    let got = await lyric(cj, songId);
+    // 票可能是过期的：带票取不到就再匿名取一遍（公开歌词接口匿名本来就能取）
+    if (!got.raw && MUSIC_U) {
+      const anon = await lyric({}, songId);
+      if (anon.raw) got = anon;
+      else flags = { ...anon.flags };
+    }
+    raw = got.raw;
+    if (got.raw) flags = got.flags;
   } catch (e) {
     return out({ ok: false, songId, error: `取歌词失败：${e.message}` });
   }
 
   const { text, lines } = clean(raw);
   if (!lines) {
-    return out({ ok: false, songId, name: hitName, error: '这首歌没有歌词（纯音乐或版权受限）' });
+    /* 空结果按账号态分因：分得清「需登录」和「真没歌词」 */
+    if (flags.nolyric) {
+      return out({ ok: false, songId, name: hitName, nolyric: true, needLogin: false, error: '这首歌没有歌词（纯音乐或平台没提供）' });
+    }
+    if (flags.uncollected) {
+      return out({ ok: false, songId, name: hitName, nolyric: true, needLogin: false, error: '这首歌网易云没提供歌词（可能限会员或无版权）' });
+    }
+    if (!MUSIC_U) {
+      return out({ ok: false, songId, name: hitName, needLogin: true, nolyric: false, error: '这首的歌词要登录网易云后才能取到（登录后会自动重试）' });
+    }
+    if (flags.blocked || flags.code) {
+      return out({ ok: false, songId, name: hitName, needLogin: true, nolyric: false, error: '网易云这次没放歌词（可能要登录或稍后重试）' });
+    }
+    return out({ ok: false, songId, name: hitName, needLogin: false, nolyric: true, error: '这首歌没有歌词（版权受限或纯音乐）' });
   }
 
   return out({

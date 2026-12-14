@@ -13,6 +13,7 @@ import { readdirSync, readFileSync, statSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { DATA_DIR, readJson, writeJson } from './store.js';
 import { warmVectors, vecStats, VEC_FILE } from './vecstore.js';
+import { hasEmbed } from './ollama.js';
 
 const SNAP_DIR = join(DATA_DIR, 'chartsnap');
 const STATE_FILE = join(DATA_DIR, 'vecwarm.json');
@@ -87,6 +88,8 @@ export function vecWarmStatus(cfg) {
 /** 起一轮全量向量化（已经在跑就返回当前进度，不重复起）。 */
 export function startWarmAll(cfg) {
   if (job && job.running) return vecWarmStatus(cfg);
+  /* 4.0.29：没向量模型就别起任务 —— 点了按钮也只会跑一圈全 404。 */
+  if (!hasEmbed(cfg)) return { ...vecWarmStatus(cfg), error: 'no-embed' };
   const songs = collectSnapSongs();
   job = {
     at: Date.now(), running: true, total: songs.length, done: 0,
@@ -123,6 +126,8 @@ export function startWarmAll(cfg) {
  */
 export function autoWarmAfterSync(cfg) {
   if (!cfg || cfg.vecAutoAll !== true) return null;
+  /* 4.0.29：没向量模型就一次都不跑 —— 开关开着也只是白空转（每首都会 404/报错）。 */
+  if (!hasEmbed(cfg)) return null;
   return startWarmAll(cfg);
 }
 

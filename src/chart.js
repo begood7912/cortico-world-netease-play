@@ -25,6 +25,7 @@ import { chartCatalogLive } from './chartcat.js';
 import { runProc, payloadOf, parseLastJson, logParseFail, msgOf } from './proc.js';
 /* 3.0.15（用户口径）：每次取到的榜要留两份 —— 「现在取的」快照 + 「历史见过的」只增账。 */
 import { recordChart, warmVectors } from './vecstore.js';
+import { hasEmbed } from './ollama.js';
 
 const CHART_FILE = cachePath('chart.json');
 /** 0.1.37：酷狗那套榜单独一份缓存 —— 两套榜 id 不同，混在一个文件里必然有一边老是「对不上」 */
@@ -415,9 +416,9 @@ export async function ensureChart(cfg, { force = false } = {}) {
   /* 3.0.15：同一份榜（at 相同）只记一次，面板反复刷新不会重复写盘。 */
   try {
     const r = recordChart(rec);
-    /* 3.0.15（用户口径）：新榜和旧榜比出来的差额才做向量 ——
-       后台补算、不挡面板，算完落盘，下次直接命中。兜底那份（prev）不预热。 */
-    if (r && Array.isArray(r.addedSongs) && r.addedSongs.length && !rec.stale && !rec.fallback) {
+    /* 4.0.29（用户口径）：没向量模型就一次都不补 —— 否则每拉一次榜都白跑一遍 404。
+       3.0.15：新榜和旧榜比出来的差额才做向量，后台补算、不挡面板。兜底那份（prev）不预热。 */
+    if (r && Array.isArray(r.addedSongs) && r.addedSongs.length && !rec.stale && !rec.fallback && hasEmbed(cfg)) {
       void warmVectors(cfg, r.addedSongs).catch(() => { /* 端点不可用就算了，下次再补 */ });
     }
   } catch { /* 记账失败不影响本次取榜 */ }

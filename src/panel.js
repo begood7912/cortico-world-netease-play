@@ -32,10 +32,10 @@ import { peekComment, peekCommentFail, generateComment, peekCommentTotal, commen
 import { carryIds } from './playspec.js';
 import { peekReply, peekReplyFailError, generateReply } from './her-reply.js';
 import { peekRecommend, peekRecommendStale, peekRecommendFail, generateRecommend, invalidateRecommend } from './recommend.js';
-import { hasModel } from './ollama.js';
+import { hasModel, hasEmbed, refresh as refreshOllama } from './ollama.js';
 import { cloudPanelSnapshot, cloudPanelSetSource, cloudPanelSave, cloudPanelList } from './cloudpanel.js';
 // 0.1.32：酷狗页签 —— 从本机浏览器登录态里取 userid / token
-import { kugouSnapshot, kugouFetchToken, kugouOpenBrowser, kugouOpenLogin, kugouProbeToken, kugouClear, kugouMpvStatus, kugouMpvDownload, kugouVipInfo } from './kugoupanel.js';
+import { kugouSnapshot, kugouFetchToken, kugouOpenBrowser, kugouOpenLogin, kugouProbeToken, kugouClear, kugouMpvStatus, kugouMpvDownload, kugouMpvProbe, kugouVipInfo } from './kugoupanel.js';
 /* 0.2.68：QQ 音乐卡 —— 登录一次拿 qm_keyst，之后 songmid 换 vkey 直链交给 mpv。 */
 import { qqSnapshot, qqSearch, qqPlay, qqControl, qqNowPlaying, qqOpenLogin, qqFetchLogin, qqProbe, qqClear, qqVkey, qqVipInfo } from './qqpanel.js';
 /* 0.2.48/0.2.49：网易云账号卡 —— 从本机客户端 Cookies 里解 MUSIC_U；明文 session + 失效自动重读。 */
@@ -59,6 +59,8 @@ import { coverBatch, coverDataUrl, coverLookupTracks, coversDirOf, rememberCover
 /* 4.0.2（用户口径 2026-12-06）：歌手头像 —— 一次取终身，记录在 data/artist-covers.json。
    哪端的歌先记录这个歌手，就先问哪端；拿到就永久用本地那张，取不到记 miss 不再重试。 */
 import { artistCoverRec, artistCoverLookup } from './artistcover.js';
+/* 2026-12-14：此刻页补封面节流表（歌名|歌手 → 上次补的时间），同曲 5 分钟内只补一次。 */
+const nowCoverKick = new Map();
 import { settingsSnapshot, settingsSet, settingsSetMany, aboutInfo, weatherSnapshot } from './settingspanel.js';
 // 0.1.36：播放器卡 —— 歌从哪来（网易云 / 酷狗）× 谁来放（客户端 / MPV）
 import { playerSnapshot, playerSet, playerSetCharts, playerNeeds } from './playerpanel.js';
@@ -946,6 +948,10 @@ async function nowSnapshot(cfg, ctx, fresh = true) {
        原文已经在上面整段引着，这里只出她自己的看法，不再替她复述一遍。 */
     if (!cardComment) {
       replyState = 'off';
+    } else if (!modelOk) {
+      /* 4.0.29：没模型就不评价。评论照取照显（卡④ 本来不依赖模型），
+         但「她看完这条评论说几句」是模型生成，没模型时一次都不发。 */
+      replyState = 'no-model';
     } else if (comment && comment.text) {
       const hitReply = peekReply(title, artist, c, comment.text);
       if (hitReply) {
@@ -978,17 +984,30 @@ async function nowSnapshot(cfg, ctx, fresh = true) {
   let recommendState = 'pending';
   let recommendError = '';
   if (!wxOn) {
-    const hit = peekRecommend(c);
-    if (hit) {
-      recommend = hit;
-      recommendState = 'ready';
-    } else {
-      const failed = peekRecommendFail(c);
-      if (failed) {
-        recommendState = failed.reason;
-        recommendError = failed.error;
+    /* 4.0.29（用户口径）：没向量模型，这一路一次都不算 —— 推荐本来就是「历史向量 vs 候选池
+       余弦相似度」，没向量模型必失败。以前没有模型也要每轮 spawn 一次子进程去试，
+       在新机器上等于空转。旧结果照显，只是不再发起新的计算。 */
+    if (!hasEmbed(c)) {
+      const hit = peekRecommend(c);
+      if (hit) {
+        recommend = hit;
+        recommendState = 'ready';
       } else {
-        generateRecommend(c).catch(() => { /* 失败会落到负缓存 */ });
+        recommendState = 'no-embed';
+      }
+    } else {
+      const hit = peekRecommend(c);
+      if (hit) {
+        recommend = hit;
+        recommendState = 'ready';
+      } else {
+        const failed = peekRecommendFail(c);
+        if (failed) {
+          recommendState = failed.reason;
+          recommendError = failed.error;
+        } else {
+          generateRecommend(c).catch(() => { /* 失败会落到负缓存 */ });
+        }
       }
     }
   } else {
@@ -1077,6 +1096,20 @@ async function nowSnapshot(cfg, ctx, fresh = true) {
      地址来自 data/covers.json（点过的、补过的都有）；磁盘上已有的顺手标出来，
      前端就能直接读盘画上，不用等联网。 */
   const coverNow = title ? cachedCover(title, artist) : '';
+  /* 2026-12-14（用户口径）：自动连播到的新歌常常「没封面要切页才出来」——
+     因为补图只挂在「点歌」那条路上，MPV 自己往下放时没人去取。
+     这里在快照里顺手补一次（异步、不阻塞、同曲 5 分钟内只补一次），
+     下一轮 6 秒轮询就能从 covers.json 读到，不用用户切页。 */
+  if (!coverNow && title) {
+    const k = `${title}|${artist}`.toLowerCase();
+    const at = nowCoverKick.get(k) || 0;
+    if (Date.now() - at > 5 * 60 * 1000) {
+      nowCoverKick.set(k, Date.now());
+      if (nowCoverKick.size > 300) nowCoverKick.clear();
+      const srcNow = String((playerCtl && playerCtl.trackSource) || '');
+      void coverLookupTracks(cfg || {}, [{ title, artist, source: srcNow }], { limit: 1 }).catch(() => {});
+    }
+  }
 
   return {
     ok: now.ok !== false,
@@ -2010,6 +2043,8 @@ export async function panelInvoke(cfg, panel, method, args, ctx, worldIn) {
     /* 0.1.35：酷狗卡下面这两块 —— 下载 mpv（后台跑、能看进度）、后台搜歌。 */
     if (method === 'kugouMpvStatus') return kugouMpvStatus();
     if (method === 'kugouMpvDownload') return kugouMpvDownload(a);
+    /* 4.0.29：下载前判三个源通不通，按响应毫秒挑最快（前端按钮先调这个，再带 url 下载） */
+    if (method === 'kugouMpvProbe') return kugouMpvProbe(a);
     /* 0.2.87：酷狗卡里那个旧搜歌框（连 kugouPlay 一起）已删 —— 搜歌统一走「音乐搜索」页。 */
     /* 0.2.68（用户口径）：酷狗下面加一张 QQ 音乐卡。字段从网页接口取，播放交给客户端命令行。
        这几条不经过 playTrack —— QQ 这边没有 mpv 直链，也没有客户端歌单，点歌就是发一条命令。 */
@@ -2046,6 +2081,14 @@ export async function panelInvoke(cfg, panel, method, args, ctx, worldIn) {
     if (method === 'snapshot') return settingsSnapshot(c, ctx && ctx.language, ctx);
     if (method === 'set') return settingsSet(ctx, c, a);
     if (method === 'setMany') return settingsSetMany(ctx, c, a.items);
+    /* 4.0.29（用户口径）：设置页「重新检测本机模型」按钮。
+       以前换机器 / 刚装完模型都得重启宿主才认得上新清单（缓存只在启动时预热一次）。
+       这里现场重跑一遍 /api/tags + /api/show，写完缓存后直接回一份新快照，
+       下拉里的 chat / embed 选项立刻跟着变，不用重启。 */
+    if (method === 'refreshModels') {
+      const r = await refreshOllama(c.ollamaUrl);
+      return { ...settingsSnapshot(c, ctx && ctx.language, ctx), ok: r && r.ok !== false, modelRefresh: r || {} };
+    }
     return { error: `settings 没有 ${method} 这个方法` };
   }
 

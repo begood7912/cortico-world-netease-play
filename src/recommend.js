@@ -21,6 +21,7 @@ import { readLedger } from './python.js';
 import { cosine } from './embed.js';
 /* 3.0.15：语料向量走持久库 —— 歌名+歌手不变的只算一次，重启不再全量重算。 */
 import { embedSongs } from './vecstore.js';
+import { hasEmbed } from './ollama.js';
 import { chartIdsOf } from './chart.js';
 // 0.1.38：候选池连同「每日推荐 30 必进 / 270 按榜均分 / 榜单跟客户端」一起搬到 songpool，
 // 天气卡复用同一份，两处规则不许再各写一遍。
@@ -401,6 +402,10 @@ export function generateRecommend(cfg) {
    * 直接返回而不是抛错：调用点全是 `.catch(()=>{})` 的后台调用，不需要异常。
    */
   if (!isHistoryActive(cfg)) return Promise.resolve({ ok: false, reason: 'inactive' });
+  /* 4.0.29（用户口径）：没向量模型就一次都不算。以前只有面板那一路挡住了，
+     world.js 里递歌后刷新、换榜、启动预热等 7 个调用点照样会拉榜 + spawn 子进程，
+     新机器上全都白跑。这里放在唯一入口，所有调用点一起停。 */
+  if (!hasEmbed(cfg)) return Promise.resolve({ ok: false, reason: 'no-embed' });
   const sig = sourceSig(cfg);
   const running = inflightBySrc.get(sig);
   if (running) return running;

@@ -1,5 +1,117 @@
 # Changelog
 
+## 4.0.29 — 2026-12-13 · 没有模型 / 没有向量模型，一律不算
+
+换一台没装模型的机器，插件以前会照旧按配置里的模型名每轮去发请求、拉榜、起子进程，全是注定失败的「空算」。这一版把判断统一到一处，所有依赖都先看设置、再看本机清单，缺一个就直接停，不浪费 CPU。
+
+- **模型判定改成「双核对」**（`src/ollama.js`）：新增 `chatModelPresent(cfg)` —— `modelSource=none` 直接 false；`cloud` 且配齐了直接 true；本机则要求 `chatModel` 有值 **且** 这名字真出现在启动预热的那份模型清单（`data/ollama-cache.json`）里。缓存还没建时一律放行，避免误杀正常机器。`hasModel` 统一走它。新增 `hasEmbed(cfg)`：`embedModel` 有值且清单里确有这个向量模型才算有。
+- **卡④「别人怎么说」没模型就不再解析**（`src/panel.js`）：评论本身照取照显（`commentState` 不受影响），只在「她看完说几句」这一步判断 `hasModel`，缺模型直接置 `no-model`，不再每轮发注定失败的生成、也不再失败即重试。
+- **设置页两个模型下拉都有「不使用」空项**（`src/settingspanel.js`）：`embedModel` / `chatModel` 首项固定 `{value:'', label:'不使用'}`（英文 `Not used`），新机器上也看得出「当前没用」；`settings.schema.js` 两项默认本来就是空串，默认配置即「不选任何模型」。
+- **推荐卡：所有入口一起停**（`src/recommend.js`）：`generateRecommend` 入口加 `hasEmbed` 门，没向量模型直接返回 `{ok:false, reason:'no-embed'}` —— 面板、递歌后刷新、换榜、启动预热等 7 个调用点全部覆盖，不再拉榜、不再 spawn 子进程；`src/panel.js` 推荐卡同时改标 `no-embed`（前端已有「向量模型没接上」文案），盘上旧结果照显。
+- **向量侧的其余分支同样停算**：拉榜后的差额补向量（`src/chart.js` 跳过 `warmVectors`）、自动全量向量化与手动「全部向量化」（`src/vecwarm.js` 的 `autoWarmAfterSync` 直接返回、`startWarmAll` 回 `no-embed`）、语义路由（`src/intent.js` 的 `modelOf` 不再兜底成 `bge-m3:latest`，空即不打接口，`warmVecs` / `ensureVecs` 先短路）。
+- **天气点歌**（`src/wxreco.js`）：没 chat 模型就不发那 5 句生成（以前每轮白挂 25 秒超时，最后还是退回探针句）；没向量模型照旧返回 `no-embed`。
+- **文案**（`src/strings.js`）：向量模型那一项说明补一句「没有向量模型时，AI 功能基本无法使用——推荐、相似度、AI 点歌这些全部停算，请先装好向量模型再在这里选」。
+- **设置页新增「检测模型」按钮**（`webui/panel.js` + `src/panel.js`）：「模型与语音」卡末尾加一行「本机模型清单 / 检测模型」：点一下现场重跑 `/api/tags` + `/api/show`、重写 `ollama-cache.json`，回一份新快照并就地换掉 chatModel / embedModel 两个下拉的选项（不重建整页，提示词那边没存的改动不会被冲掉）。装完新模型、或从别的机器搬过来不用再重启宿主；连不上 Ollama 时保持上次的清单并提示地址/进程问题。扫完还会顺手说一句「可对话 N 个、可出向量 N 个」，没有向量模型时直接提醒 AI 那几张卡会停算。
+
+### 三张账号卡：验活按钮改成「查会员时间」（用户口径 2026-12-14）
+
+- 用户口径：QQ / 酷狗的「验证账号」不再做验活，改成手动查会员时间；网易云同样。会员时间都是从网页接口取（酷狗 `vip.kugou.com/recharge/roleinfo`、QQ `musicu.fcg` 的 `SRFVipQuery_V2`、网易云 weapi `music/vip-membership/...`），查询时若被判登录失效，就提示「登录已失效，请先登录」。
+- 改法（`webui/panel.js`）：
+  - 酷狗 `kgVerify()` → 只调 `kugouVip {force:true}`，成功写 `kgVip` 并提示「会员时间已更新」；错误里带 登录/token/凭据/30020/重新扫码 的，前面加「登录已失效，请先登录 —— 」。
+  - QQ `doProbe()` → 只调 `qqVip {force:true}`，同上；文案补「查会员时间 / Checking membership」。
+  - 网易云 `verify()` → 只调 `neteaseVip {force:true}`，同上；文案补「查会员时间 / Check membership」。
+- 自动刷新仍按上一条：只在登录成功时刷缓存；打开卡、轮询、放歌都不刷新。
+- 实测：`kugouVip{force}` 返回 `ok=true, endDate=2027-01-04`，宿主 01:36:06 重启，`58123` HTTP 200。
+
+### 网易云卡：打开不再自动验活（用户口径 2026-12-14）
+
+- 去掉 0.2.49 遗留的「reload 里 snapshot 之后自动 `neteaseProbe`」逻辑，`webui/panel.js`、`web.html`、`web-search.html` 三处对齐。
+- 现在打开卡只读现有登录态 + 会员到期缓存；要真验仍走卡片上的「验证」按钮。
+- 效果：状态行那个「登录有效（… 验过）」的时间不再被每次开卡改写成当前，停在上一次真正验活的时间。
+
+### 酷狗 token 24 小时先判失效（用户口径 2026-12-14）
+
+- 背景：用户实测酷狗 token 基本 24 小时整就失效、每天要重新登录一次；QQ 像是 48 小时还没验证。
+- `src/kugoupanel.js`：新增 `KUGOU_TOKEN_TTL_MS = 24h`；`kugouSnapshot` 多两个字段 `loginStale`（票龄 ≥ 24h）与 `tokenAgeMs`。
+- `src/playlink.js` 的 `kugouUrl`：真去取链之前先判一次 —— 票龄满 24 小时 + 这首是付费/会员歌 → 直接回 `needLogin + preJudge`，错误句写「酷狗登录已满 24 小时自动失效（会员本身到 X 仍有效）：这首是会员歌，请重新扫码登录后再放」，不再白等一轮 30020。免费歌、明确没会员、`opts.free` 那几趟都不拦。
+- `webui/panel.js`：酷狗状态行到点先显示 `· 登录已失效（已满 24 小时）`，压过「登录有效」。
+- 自测：假票龄 25 小时 → `loginStale=true`、会员歌 `preJudge=true` 并给出提示；新票 → `false`；免费档不被拦。
+
+### 账号卡：登录状态 + 验活时间一起写在会员日期后面
+
+- 用户口径（2026-12-14）：播放歌曲时检测到登录已失效，状态栏那行会员日期后面要写出来；有效的时侯写「登录有效」，并带上验过的时间。
+- 新增 `src/authlost.js`，落盘 `data/auth-lost.json`：每家记一条 `{ state:'ok'|'lost', at, why }`。
+  - `markAuthLost(kind, why)`：放歌/验活被判失效时写（`playlink.js` 网易云 `neteaseLoginHint`、酷狗 30020 与匿名 128k 两处；`qqpanel.js` 的 `qqLoginExpiredHint`）。
+  - `markAuthOk(kind)`：验活通过 / 重新登录成功时写（酷狗 `kugouProbeToken`、`kugouFetchToken`；QQ `qqFetchLogin`；网易云 `neteaseFetch` / `neteaseProbe`；三家 `*Clear` 也撤掉）。
+  - 老结构 `{at, why}` 兼容：带 why 的算失效，没 why 的算有效。
+- 快照多两个字段：`loginLost`（布尔）和 `loginOkAt`（时间戳；没验过就退回「取 token / 保存登录态 / session 读入」的那个时间）。
+- `webui/panel.js` 三处 `kgVipShort / vipShort / qqVipShort` 在会员日期后面补一句：
+  `· 登录有效（12-13 20:xx 验过）` / `· 登录已失效` / `· 登录待验证`（没有登录时间也没验过时）。
+
+### 酷狗登录窗口：开出来不再自动放歌
+
+- 用户口径「酷狗登录页面可不可以不用歌曲，每次登录都放歌」——登录走的是酷狗首页，首页自带播放器一开就出声。
+- 新起的调试浏览器加 `--mute-audio`（整个进程静音）；复用旧窗口那种情况不再处理（用户口径：旧窗口不会一直开着，用完就关）。
+- 只影响这个登录窗口，正常播放走的是 MPV，不受影响。
+
+### MPV 下载：先判三个源通不通，按响应毫秒挑最快的那个下
+
+- **下载源从一条变成三条**（`src/kugoupanel.js`）：① SourceForge 官方 RSS 最新包 ② GitHub 上 shinchiro 的官方 Windows 构建（`mpv-x86_64-*.7z`）③ SourceForge 直连 `downloads.sourceforge.net`。以前只认 RSS 那一条，那条一挂整条下载就废。
+- **新增 `kugouMpvProbe`**（面板 `kugouMpvProbe` 方法）：三个源各要 16 KB 判「通不通」，按来的毫秒数排序 —— 用户口径「不用测速，连通就用返回的秒数判谁快」。实测本机：GitHub 1889ms ✓、SourceForge 直连 5913ms ✓、SourceForge 官方 10.7s 超时 ✗。
+- **下载前必须过这道闸**（`kugouMpvDownload` 收 `url/file`）：按钮还是那个「下载 MPV」，点下去自己先探一遍三个源（各 16 KB 判连通，按返回毫秒排序），挑最快那条直接下，界面上只留「正在检测下载源…」→ 进度，不额外给用户看一堆源；一个都不通就一句「三个下载源都连不上，稍后再试」。后端自动下载（还没装 MPV 时）也自己先探一遍。
+- 三个页面（`webui/panel.js`、`webui/web-search.html`、`webui/web.html`）的 `dlMpv` 同步改了，进度条那一套没动。
+
+### 放歌前的账号总闸：登录、会员分两条判，没会员先走免费档
+
+- **新增 `src/acctgate.js`**：`accountOf(src, cfg, opts)` 一次给出 `{ login, vip, endDate }` —— 登录态和会员态分开看（用户口径：有些免费歌没会员也能放，不能一刀切）。三家各读各的本地缓存、不发请求：网易云 `netease-vip.json`、酷狗 `kugou-vip.json`（按 userid 对上才算）、QQ 会员缓存；读不到一律 `null`（未知），不许当成「没会员」误杀。另有 `freeTier / loggedOut / accountNote` 三个小工具。
+- **取链按总闸挑档**（`src/playlink.js`）：
+  - 网易云 `neteaseUrl`：已登录 + 明确没会员 → 只试 128k 这一档。免费歌 128k 就是整首（实测《晴天》免费版 416ms 拿到 128k）；VIP 歌本来也只会回空链，以前要先白等 320/无损两档。
+  - 酷狗 `kugouUrl`：明确没会员 → 直接要 128k 的 hash，不去要 sq/320（那两档只会回 30010 或 30 秒试听）。
+  - 网易云「code=200 空链」的归因也修了：没会员时只试免费档，这种情况要说「这首要会员」，不能再报「限流」（实测 VIP 歌 186016 现在正确回 VIP + 305ms）。
+- **播放入口只判一次**（`src/playerplay.js`）：`playOnce` 开头判一次账号态并记 `acct` 事件（`note` = 未登录 / 没会员（到期日）/ 会员（到某日）），MPV·酷狗的降档链在没会员时直接从 128k 起，不再 sq→320 空跑两轮。
+
+### 全网搜索：VIP 歌终于也亮角标
+
+- **搜索栏每一行补 VIP 角标**（`webui/panel.js`、`webui/web-search.html`、`webui/web.html` 的 `netRowOf`）：后端 `searchOne/searchAll` 其实一直按各家字段判过（网易云 fee 1/4、酷狗 PayType 3、QQ pay_play），但搜索结果行只画封面/歌名/歌手/时长，这个 `vip` 字段被丢了，看着像「全网搜索不标 VIP」。现在照榜单那一套同一枚 `npr-vip` 角标（`1` 显示 VIP、`2` 显示「付费」），只加标识、不改排序也不动点击行为。
+- 实测「夜曲」三栏：网易云 15/58、酷狗 21/44、QQ 19/46 条判为 VIP，周杰伦那条在三家都亮；以前是这三栏一条都没标。
+
+### 微软在线语音：先找准 python，再补音量与起播核对
+
+- **python 不再只认 PATH 里的 `python`**（`src/edgevoice.js`）：宿主从终端继承 PATH 时，排在前面的可能是沙箱运行时 / 商店 stub 那种没装 edge-tts 的 python，合成直接 `no-module`、一声不出。新增 `pythonReady()`：依次探 `NP_PYTHON` → 本机 `Python3x` 绝对路径（`%LOCALAPPDATA%\Programs\Python`、`%ProgramFiles%`、`D:\Py31x`）→ PATH 里的 `python` / `python3` / `py -3`，谁 `-m edge_tts --version` 真能跑就用谁，并缓存路径。`synth()` 用解析出来的可执行路径启动，不再碰运气。
+- **播放脚本补两处静音隐患**（`py/playmp3.ps1`）：显式 `Volume = 1.0`（MediaPlayer 默认不是满音量，个别机器记成 0 时脚本「放完退出」却没声）；`Play()` 后 1 秒核一次 `Position`，还在 0 就重开再放一次（设备没醒/句柄失效的兜底）。
+- **断了也不再一声不出**（`src/speak.js`）：微软链路失败（没 python / 没装 edge-tts / 联网失败）退回系统自带 TTS，结果里带 `fallback`，日志记 `edge-fallback`；音色不对，但至少能出声。
+
+### 网易云歌词：没会员也能取，空结果分清「需登录」和「真没词」
+
+- **多端点降级取词**（`py/lyric.js`）：新 `lyric()` 依次试 `api/song/lyric`、`api/song/lyric?os=pc`、`api/song/lyric/v1`（v1 的逐行 JSON 用 `v1ToLrc` 转成 LRC 明文，后面的 `clean` / `parseTimed` 才认得），任一有词就收工。带票取不到时再**匿名重取一遍**——票过期挡住的这种情况就绕过去了。
+- **「暂无歌词」不再当正文**：平台对没词 / 没版权 / 限会员的歌会给一行 `[00:00.00]暂无歌词` 当占位，以前会被原样当歌词显示；现在 `clean()` 直接丢掉这类占位行。
+- **空结果按账号态归因**：带 `nolyric` / `uncollected` → 「这首歌网易云没提供歌词（可能限会员或无版权）」；匿名且没票 → 「这首的歌词要登录网易云后才能取到」；带票且接口被挡（403/460/非 200 code）→ 「网易云这次没放歌词（可能要登录或稍后重试）」；其余才是「真没词（版权受限或纯音乐）」。
+- **明确没词的歌不再每 15 秒重打接口**（`src/lyricfeed.js`）：`lyricDead` 记住这首，换歌才清；「要登录」这类可恢复的仍按原退避重试。
+- **歌词缓存改放「下载目录\歌词」**（`src/lyricstore.js` + `src/lyric.js`）：落点跟着设置里的下载目录（默认 `D:\陪听MP3`）走，改成 `<下载目录>\歌词\`；改设置就跟着新目录，整个 MP3 目录删掉歌词一起没，别人清理不用再记第二个位置。老版本 `data\lyrics\` 那批文件（本机 478 个）第一次用到时自动搬过去，搬不动的留在原地不影响读写。
+- **实测**：「晴天」带票 / 匿名都是 30 行正文 + 50 条时间轴；不存在的 id 以前会显示「暂无歌词」，现在正确回 `nolyric:true` 并带上面那句提示。
+
+### 发版收尾：三处自检暴露的问题（2026-12-14 夜）
+
+- **QQ 匿名搜索换到 musicu（老公共口已整条 500）**（`src/qqpanel.js`）：`c.y.qq.com/soso/*`（`search_for_qq_cp` / `client_search_cp`）今天三条路径全回 HTTP 500、空 body，没登录时 QQ 搜索、评论一起挂。实测 musicu 的 `SearchCgiService` **不带凭据也能搜**：ct:11 + cv:1003006 走 GET，10 条 / 45507 总量（同一份 body 用 POST 会回 code 2001，所以匿名单走 GET）；登录态仍走 POST。`qqSearch` 改成「先 musicu（有凭据用凭据，没凭据匿名）→ 搜不到才退回老公共口」。实测：匿名 10 条（七里香 mid 004Z8Ihr0JIu5s / albumMid 003DFRzD192KKD）、登录 45507 条、评论总量 125602 条恢复。
+- **QQ 搜索只留 musicu 一条链路，老 soso 口整条删除**（`src/qqpanel.js`）：`c.y.qq.com/soso/*`（`search_for_qq_cp` / `client_search_cp`）今天三条路径全回 HTTP 500、空 body，已不保留兜底（`searchPublic` / `SEARCH_API` 一并删掉）。搜索固定走 musicu 的 `SearchCgiService`：有凭据 POST 登录态、没凭据 GET 匿名（ct:11 + cv:1003006，空 uin/authst 不能塞进 comm，塞了会回 2001）。QQ 对匿名请求有随机风控（同一份请求间或回 code 2001），所以空结果自动重试两次（400ms / 1.2s）。实测：匿名 10 条（七里香 mid 004Z8Ihr0JIu5s）、登录 45507 条、评论总量 125602 条。
+- **歌手头像的 QQ 一路也换到 musicu**（`src/artistcover.js`）：老的 `c.y.qq.com/soso/search_for_qq_cp` 已死，改成 `search_type=1` 搜歌手，优先取 `singerPic` 直链（http→https），取不到再用 `singerMID` 拼 `T001R300x300`；风控空结果同样重试一次。实测「陈奕迅」拿到 mid 003Nz2So3XXYek、头像 HTTP 200。
+- **此刻页封面不再要切页才出来**（`src/panel.js`）：自动连播到的新歌常是「先显示首字，切一下页才出图」—— 因为补图只挂在「点歌」那条路，MPV 自己往下放时没人去取。现在快照发现当前这首没有封面记录就异步补一次（`coverLookupTracks(limit:1)`，同曲 5 分钟内只补一次，不阻塞快照），补到的写进 `data/covers.json`，下一轮 6 秒轮询就直接读出来画上。
+- **全量回归能跑完了**（`local\_scratch\_t_all.mjs`，不进仓）：单例加 100 秒上限（`T_ALL_TIMEOUT_MS` 可调），超时就杀、记 TIMEOUT，不再被 `_t_dbcheck3` 那种十几分钟不出声的用例整停；新增「环境组」（要桌面诊断报告 / CDP 截图端口 / 图片服务 / 本机 ollama 的那些一次性探针）默认跳过，点名才跑。顺带修了两个自己过期的用例：`_t_envprompt` 里把版本号写死成 4.0.25（升版后必挂），`_t_launchgate` 子进程用相对路径 import 指到了仓库外。
+- **「验过」时间只由真验活/登录写**（`src/authlost.js` + `src/playlink.js` + `src/qqpanel.js`）：放歌顺手确认成功，只撤「登录已失效」这条，不再拿放歌时刻冒充验活时间（`markAuthOk(kind,{touch:false})`）。卡片上的时间回落到真实凭据时刻：酷狗存 token 那一刻、QQ 存登录态那一刻、网易云 session 读进来那一刻；等下次点「查会员时间」或重新登录才刷新成新的验活时间。
+- **自测不再改写真实账号状态**（`_t_kugou_state` / `_t_authlost` / `_t_viphint` / `_t_kgttl`，不进仓）：这几个用例会调 `markAuthOk` / `markAuthLost`，之前直接落在真实 `data\auth-lost.json` 上 —— 假 token 跑一遍就把酷狗写成「有效」、提示用例跑一遍把 QQ/网易云写成「失效」，账号卡跟着判断错。现在各自开临时 `NETEASE_DATA_DIR`，会员缓存照抄一份进去，跑完不留痕（实测跑前后真实文件一字不变）。
+- **「登录已失效」不再一挂到底**（`src/playlink.js` + `src/qqpanel.js` + `src/authlost.js`）：这条之前只在「被判失效」时写、从不清，一次取链失败（会员歌没给链、节点 403）就一直挂着，明明账号还能用也显示失效。现在网易云、QQ 取到直链（含试听档）就算「此刻登录有效」并撤标记；同一家已经是 ok 且十分钟内刚记过的不重复落盘，不跟着每首歌写文件。实测两家的取链今晚都正常（QQ 回 320k 直链、网易云回整首），卡片上的失效记录已按实测清掉。
+- **酷狗会员判定取错字段（真 bug）**（`src/acctgate.js`）：总闸读的是 `v.vipEndTime`，而缓存 `data/kugou-vip.json` 里到期日叫 `endDate` → 永远取到空串，会员被当成「没会员」，会员歌全被压到 128k。改成按 `endDate`（兼容 `musicEndDate`）读，并认 `expired` 标记。
+- **降档说明补到匿名兜底那条路**（`src/playlink.js`）：用户选的音质（如 320）在酷狗没资源（30010）时，以前只有「换 hash 再取」那条路会说「自动降到 128k」，落到匿名 128k 兜底就悄悄降了。现在兜底也带 `dowgraded` 和同一句提示，不静默降质。
+- **QQ 登录失效提示补 `live:false`**（`src/qqpanel.js`）：没有会员记录那一路返回对象缺这个字段，调用方判断「会员仍有效」会拿到 `undefined`，补上明确布尔值。
+- **新模块登记进块清单**（`src/manifest.js`）：新增 `auth` 块收 `acctgate.js` + `authlost.js`（登录/会员总闸 + 登录状态记录），结构自检「每个 src 模块都有归属」恢复通过。
+- **测试口径**（`local\_scratch\_t_all.mjs`，不进仓）：字幕窗那一组（`_t_lyric*` / `_t_c` / `_t_case` / `_t_drag` / `_t_k` 共 18 个）默认不再进全量 —— 它们会真的拉起歌词窗并写本机字幕窗设置；要碰那块代码时点名跑单个。
+
+### QQ 音乐：按会员状态决定取链，没登录不再一站到底
+
+- **没会员直接走免费链**（`src/qqpanel.js`）：`qqVkey` 开头新增会员判断 `qqVipLive`（只读本地 `data/qq-vip.json`，不发请求；还没查过时补查一次 `qqVipInfo`，它自身带 30 分钟缓存）。会员明确到期 → 尝试顺序直接变成「128k → 试听 60 秒」，一个 320/无损/APE 都不打：免费歌 128k 本来就是整首，会员歌反正只回 RS02。落到试听也不再核会员、不再尝试续票，直接按「会员到期」回。
+- **没登录时不再死等**（`src/qqpanel.js` + `src/playerplay.js`）：`qqVkey` 没 uin/qm_keyst 时照旧回 `no-login`，但多带 `crossAny`；`playOnBackend` 发现「MPV·QQ + 没登录」就无视调用方的 crossSource 参数，直接把网易云/酷狗并行搜起来，免费歌照样整首放。换源成功的提示改成「《歌》QQ 音乐没登录 · 已用网易云放（那边免费）」，并把 `needLogin` 一路带回面板，提示去登录。
+- **实测记录**：QQ 已封掉匿名取链 —— `musicu.fcg` 的 vkey（uin=0 / loginflag=0 / 无 Cookie 等 8 种组合）一律回 `invalidq`，老接口 `fcg_music_express_mobile3.fcg` 回 `104003 merror`。所以「没登录放免费歌」只有两条路：换源，或本机 QQ 音乐客户端还保持着登录。
+
 ## 4.0.28 — 2026-12-13 · 下一首走推荐 + 语音开关自动点歌
 
 - **「下一首 / 换一首」＝直接推荐下一首，且不打断自动推荐**：`src/world.js` 新增 `playNextRecommend({exclude})` —— `pickNext` 取推荐（排除正在放的那首）→ 走 `her-offer` 这条来源线（`markOrigin` 清掉上一轮的 closed / next / verify）→ MPV 按 `p.source` 选后端、客户端档走 `playSong`；放失败用 `peekChain()` 的快照还原，避免留下等不到落地的 pending 把接力弄断。`src/tools.js` 的 `netease_ctl` 在 `action=next` 且接力开着时先走它，挑不出来才退回原来的队列切歌。

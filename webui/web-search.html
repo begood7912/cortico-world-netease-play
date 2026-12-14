@@ -1802,6 +1802,10 @@
   font-weight: 500;
 }
 .npr-nt { flex: 1 1 auto; min-width: 0; }
+/* 4.0.29：歌名 + VIP 角标同一条行内，角标跟在名字后面，不再单独占行压住歌手名 */
+.npr-nttl { display: flex; align-items: center; min-width: 0; }
+.npr-nttl b { flex: 0 1 auto; min-width: 0; }
+.npr-nttl .npr-vip { flex: 0 0 auto; }
 .npr-nt b {
   display: block;
   font-size: 12px;
@@ -4680,7 +4684,13 @@ globalThis.__NPR_PANELS__ = {
           const row = el('div', 'npr-nrow2');
           const cv = coverBox('npr-ncv', item.title, item.cover, item.artist, false, k);
           const tt = el('span', 'npr-nt');
-          tt.append(el('b', '', item.title || '—'), el('em', '', item.artist || ''));
+          /* 4.0.29（用户口径）：VIP 角标以前是 <b> 的兄弟节点，而 <b> 是 block，
+             角标就被挤到下一行、压在歌手名上。现在把歌名和角标裹进一条 flex 行，
+             角标紧跟在名字后面，名字长了先省略号，角标不被切。 */
+          const ttl = el('span', 'npr-nttl');
+          ttl.append(el('b', '', item.title || '—'));
+          if (Number(x.vip) >= 1) ttl.append(el('span', 'npr-vip', x.vip === 2 ? (zh ? '付费' : 'PAY') : 'VIP'));
+          tt.append(ttl, el('em', '', item.artist || ''));
           const secs = Number(x.duration) || Number(x.durSec) || Number(x.sec) || 0;
           row.append(cv, tt, el('span', 'npr-nd', secs ? fmtClock(secs) : ''));
           row.title = zh ? `点这一条用 ${SRC_NAME[k]} 播` : `Play on ${SRC_NAME[k]}`;
@@ -9385,15 +9395,9 @@ ctl.append(srcRow, btnRow, altRow, volWrap, progWrap);
             try {
               snap = await call('neteaseSnapshot');
               paint();
-              /* 0.2.49：有保存的 MUSIC_U 就自动验一次；失效会自动重读本地，
-                 读不到就把登录框露出来。 */
-              if (snap && snap.ready) {
-                const r = await call('neteaseProbe');
-                snap = r || snap;
-                if (r && !r.ok) guide.hidden = false;
-                paint();
-                if (snap && snap.ready) void vipQuery(false);
-              }
+              /* 4.0.29（用户口径）：打开卡不再自动去服务端验一次（原来 0.2.49 那个自动 probe 去掉），
+                 只用现有登录态；要真验走卡片上的「验证」按钮，会员到期照常读缓存。 */
+              if (snap && snap.ready) void vipQuery(false);
             } catch (e) {
               setNote(e instanceof Error ? e.message : String(e), true);
             }
@@ -10180,7 +10184,16 @@ ctl.append(srcRow, btnRow, altRow, volWrap, progWrap);
           async function dlMpv() {
             mpvBtn.disabled = true;
             try {
-              const r = await call('kugouMpvDownload');
+              /* 4.0.29（用户口径）：点「下载 MPV」后自己先探三个源，谁回得最快就从谁下；其他的不用管。 */
+              mpvNote.textContent = zh ? '正在检测下载源…' : 'Checking mirrors…';
+              let pr = null;
+              try { pr = await call('kugouMpvProbe', {}); } catch { pr = null; }
+              if (!pr || !pr.ok || !pr.best) {
+                mpvNote.textContent = zh ? '三个下载源都连不上，稍后再试' : 'All mirrors unreachable, try later';
+                mpvBtn.disabled = false;
+                return;
+              }
+              const r = await call('kugouMpvDownload', { url: pr.best.url, file: pr.best.file });
               if (r && r.job) { mpvSt = { ...mpvSt, ...r }; paintMpv(); }
               if (r && r.note) mpvNote.textContent = r.note;
             } catch (e) {

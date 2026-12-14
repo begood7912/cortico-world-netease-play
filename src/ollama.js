@@ -111,9 +111,39 @@ export function modelLabel(cfg) {
   return '';
 }
 
-/** 有没有可用的模型（云端或本机任一，按开关判定）。 */
+/**
+ * 配好的那个本机模型，是不是真的装在这台机器上。
+ *
+ * 存在理由（4.0.29）：设置里 `chatModel` 有值不代表模型装了 —— 换一台机器、
+ * 或者在没模型的新机器上沿用了旧配置，`modelMode` 会判成 local，三张卡于是每轮
+ * 都去发起一次注定失败的生成。缓存（data/ollama-cache.json）是启动时预热的那份
+ * 模型清单，用它做一次名字核对就够了，不额外打请求。
+ *
+ * 缓存还没建（models 为空）时一律放行，宁可让它试一次，也不要误杀正常机器。
+ */
+export function chatModelPresent(cfg) {
+  const m = modelMode(cfg);
+  if (m === 'none') return false;
+  if (m === 'cloud') return true;
+  const want = String((cfg && cfg.chatModel) || '').trim();
+  if (!want) return false;
+  const c = readCache();
+  if (!c.models.length) return true;
+  return c.models.some((x) => x.kind === 'chat' && x.name === want);
+}
+
+/** 有没有可用的向量模型（`embedModel` 有值 + 这台机器上真的装了）。 */
+export function hasEmbed(cfg) {
+  const want = String((cfg && cfg.embedModel) || '').trim();
+  if (!want) return false;
+  const c = readCache();
+  if (!c.models.length) return true; // 缓存没建好，别误杀
+  return c.models.some((x) => x.kind === 'embed' && x.name === want);
+}
+
+/** 有没有可用的模型（云端或本机任一，按开关判定 + 本机核对模型是否真装了）。 */
 export function hasModel(cfg) {
-  return modelMode(cfg) !== 'none';
+  return chatModelPresent(cfg);
 }
 
 /**

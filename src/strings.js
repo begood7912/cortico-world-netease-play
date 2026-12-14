@@ -83,7 +83,7 @@ export const TEXT = {
   'set.ollamaUrl.title': {"zh": "本机 · Ollama 地址", "en": "Local · Ollama endpoint"},
   'set.ollamaUrl.desc': {"zh": "选模型用的就是这台机器上的 Ollama，默认 http://127.0.0.1:11434。", "en": "Where the local Ollama listens."},
   'set.embedModel.title': {"zh": "本机 · 向量模型（算相似度用）", "en": "Local · Embedding model"},
-  'set.embedModel.desc': {"zh": "从本机 Ollama 已装的模型里选一个能出向量的（bge 那类）。留空 = 不使用。", "en": "An embedding model installed in Ollama. Empty means unused."},
+  'set.embedModel.desc': {"zh": "从本机 Ollama 已装的模型里选一个能出向量的（bge 那类）。留空 = 不使用。注意：没有向量模型时，AI 功能基本无法使用——「今天听点什么」推荐、相似度、AI 点歌这些全部停算，请先装好向量模型再在这里选。", "en": "An embedding model installed in Ollama. Empty means unused. Note: without an embedding model most AI features (recommendations, similarity, AI song picking) stop working — install one first."},
   'set.vramMode.title': {"zh": "本机 · 显存模式", "en": "Local · VRAM mode"},
   'set.vramMode.desc': {"zh": "「省显存」只把部分层塞进 GPU，显存约 1.1 GB，代价是一句话变慢；「纯 CPU」显存归零，更慢。句子质量实测没差别。", "en": "Trim VRAM by offloading fewer layers. Same sentences, just slower."},
   'set.chatModel.title': {"zh": "本机 · 小模型（三张卡都用它）", "en": "Local · Chat model"},

@@ -31,6 +31,7 @@ let track = '';         // 当前曲目键（源|歌名|歌手|id）
 let lines = [];         // timed: [{t, text}]
 let lyricAt = 0;        // 上次取词时间（失败退避用）
 let lyricTried = '';    // 上次试过的曲目键
+let lyricDead = '';     // 平台明确「这首没词」的曲目键：不再每 15 秒白跑一次接口
 let aiText = '';      // 整句（逐字投递时这里不动）
 let aiMs = 0;         // 这句话念多久（毫秒），窗口按它铺打字进度
 let aiUntil = 0;
@@ -212,12 +213,13 @@ async function tick() {
     if (key !== track) {
       track = key;
       lines = [];
+      lyricDead = '';
       lastWrite = '';
       lyricAiClear();  // 换歌就把上一首的 AI 话清掉
     }
 
     // 取词（命中缓存是纯本地读，几乎不花时间）
-    if (!lines.length && Date.now() - lyricAt > LYRIC_RETRY_MS) {
+    if (!lines.length && lyricDead !== key && Date.now() - lyricAt > LYRIC_RETRY_MS) {
       lyricAt = Date.now();
       if (lyricTried !== key) lyricTried = key;
       try {
@@ -231,7 +233,11 @@ async function tick() {
           songmid: String(head.songmid || ''),
         });
         if (ly && ly.ok && Array.isArray(ly.timed) && ly.timed.length) lines = ly.timed;
-        else lastError = (ly && ly.error) || '这首没有时间轴歌词';
+        else {
+          lastError = (ly && ly.error) || '这首没有时间轴歌词';
+          // 平台明确「这首没词」就不再隔 15 秒重打接口；「要登录」这类可恢复的照旧重试
+          if (ly && ly.nolyric) lyricDead = key;
+        }
       } catch (e) {
         lastError = String((e && e.message) || e);
       }

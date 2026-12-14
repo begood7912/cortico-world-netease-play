@@ -2023,7 +2023,13 @@ export default {
           const row = el('div', 'npr-nrow2');
           const cv = coverBox('npr-ncv', item.title, item.cover, item.artist, false, k);
           const tt = el('span', 'npr-nt');
-          tt.append(el('b', '', item.title || '—'), el('em', '', item.artist || ''));
+          /* 4.0.29（用户口径）：VIP 角标以前是 <b> 的兄弟节点，而 <b> 是 block，
+             角标就被挤到下一行、压在歌手名上。现在把歌名和角标裹进一条 flex 行，
+             角标紧跟在名字后面，名字长了先省略号，角标不被切。 */
+          const ttl = el('span', 'npr-nttl');
+          ttl.append(el('b', '', item.title || '—'));
+          if (Number(x.vip) >= 1) ttl.append(el('span', 'npr-vip', x.vip === 2 ? (zh ? '付费' : 'PAY') : 'VIP'));
+          tt.append(ttl, el('em', '', item.artist || ''));
           const secs = Number(x.duration) || Number(x.durSec) || Number(x.sec) || 0;
           row.append(cv, tt, el('span', 'npr-nd', secs ? fmtClock(secs) : ''));
           row.title = zh ? `点这一条用 ${SRC_NAME[k]} 播` : `Play on ${SRC_NAME[k]}`;
@@ -6159,10 +6165,10 @@ ctl.append(srcRow, btnRow, altRow, volWrap, progWrap);
               okTail: ' · 该窗口下次还能复用，不用每次登录',
               fail: '没取到',
               loading: '正在读配置…',
-              verify: '验证账号',
-              verifying: '正在验证账号…',
-              verifyDone: '已重新验证',
-              verifyFail: '验证没回结果，稍后再点一次',
+              verify: '查会员时间',
+              verifying: '正在查会员时间…',
+              verifyDone: '会员时间已更新',
+              verifyFail: '没查到，稍后再点一次',
               vip: '会员到期',
               vipNone: '还没查到',
               vipQuery: '正在查…',
@@ -6191,10 +6197,10 @@ ctl.append(srcRow, btnRow, altRow, volWrap, progWrap);
               okTail: ' · that window can be reused next time',
               fail: 'Not found',
               loading: 'Reading config…',
-              verify: 'Verify account',
-              verifying: 'Verifying account…',
-              verifyDone: 're-verified',
-              verifyFail: 'No answer from the probe — try once more',
+              verify: 'Check membership',
+              verifying: 'Checking membership…',
+              verifyDone: 'membership updated',
+              verifyFail: 'No answer — try once more',
               vip: 'Membership ends',
               vipNone: 'not checked yet',
               vipQuery: 'Checking…',
@@ -6263,16 +6269,27 @@ ctl.append(srcRow, btnRow, altRow, volWrap, progWrap);
           function kgVipShort() {
             if (!kgSnap) return zh ? '正在读…' : 'loading…';
             if (!kgSnap.ready) return zh ? '未登录' : 'signed out';
+            /* 4.0.29（用户口径）：登录状态 + 时间直接写在会员日期后面 ——
+               有效就写「登录有效（几点验过）」，被判失效就写「登录已失效」，都没验过写「登录待验证」。 */
+            const hm = (t) => { const d = new Date(t); const q = (x) => String(x).padStart(2, '0'); return `${q(d.getMonth() + 1)}-${q(d.getDate())} ${q(d.getHours())}:${q(d.getMinutes())}`; };
+            const lost = kgSnap.loginLost
+              ? (zh ? ' · 登录已失效' : ' · login expired')
+              : kgSnap.loginStale
+                /* 酷狗 token 24 小时整过期：到点先判失效，不必等放歌被服务端拒 */
+                ? (zh ? ' · 登录已失效（已满 24 小时）' : ' · login expired (>24h)')
+                : kgSnap.loginOkAt
+                  ? (zh ? ` · 登录有效（${hm(kgSnap.loginOkAt)} 验过）` : ` · login ok (${hm(kgSnap.loginOkAt)})`)
+                  : (zh ? ' · 登录待验证' : ' · login unverified');
             const g = kgVipLeft(kgVip);
             if (!g) {
-              return kgSnap.vipReady === false
+              return (kgSnap.vipReady === false
                 ? (zh ? '会员到期未知 · 需重新取一次 ID' : 'end date unknown · re-fetch ID')
-                : (zh ? '会员到期未知' : 'end date unknown');
+                : (zh ? '会员到期未知' : 'end date unknown')) + lost;
             }
             const shown = g.iso.slice(5, 16);
-            if (g.left < 0) return zh ? `会员已过期（${g.iso.slice(0, 10)}）` : `expired (${g.iso.slice(0, 10)})`;
-            if (g.left === 0) return zh ? `会员 ${shown} 到期 · 今天最后一天` : `ends ${shown} · last day`;
-            return zh ? `会员 ${shown} 到期 · 剩 ${g.left} 天` : `ends ${shown} · ${g.left} d left`;
+            if (g.left < 0) return (zh ? `会员已过期（${g.iso.slice(0, 10)}）` : `expired (${g.iso.slice(0, 10)})`) + lost;
+            if (g.left === 0) return (zh ? `会员 ${shown} 到期 · 今天最后一天` : `ends ${shown} · last day`) + lost;
+            return (zh ? `会员 ${shown} 到期 · 剩 ${g.left} 天` : `ends ${shown} · ${g.left} d left`) + lost;
           }
 
           function paintKgVipNote() {
@@ -6355,27 +6372,27 @@ ctl.append(srcRow, btnRow, altRow, volWrap, progWrap);
             } catch { /* 探针失败就保持原样 */ }
           }
 
-          /* 3.0.3（用户口径）：按钮版的验活 —— 点一下重打一次探针，
-             结论写进状态行，顺手把「会员到期」也刷新一次（两件事一起干，省一次点击）。 */
+          /* 4.0.29（用户口径）：这个按钮不再验账号，改成「手动查一次会员时间」——
+             问的是酷狗的会员中心网页接口；查到登录失效（没凭据/被拒）就直接提示请先登录。 */
           let kgVerifying = false;
           async function kgVerify() {
             if (kgVerifying) return;
             kgVerifying = true;
             kgVerifyBtn.disabled = true;
-            kgNote = { text: k.verifying };
+            kgNote = { text: k.vipQuery };
             kgPaintNote();
             try {
-              const p = await call('kugouProbe');
-              if (p && p.state) {
-                kgSnap = { ...(kgSnap || {}), state: p.state, stateText: p.text || '', probedAt: Date.now() };
-                const good = p.state === 'ok' || p.state === 'unknown';
-                kgNote = { text: `${p.text || p.state} · ${k.verifyDone}`, bad: !good };
-                paintKugou();
-                if (p.state === 'ok') void kgVipQuery();
+              const r = await call('kugouVip', { force: true });
+              if (r && r.ok) {
+                kgVip = r;
+                kgVipTried = true;
+                kgNote = { text: k.verifyDone };
               } else {
-                kgNote = { text: k.verifyFail, bad: true };
-                kgPaintNote();
+                const err = String((r && r.error) || k.verifyFail);
+                const loginish = /登录|token|凭据|30020|重新扫码/i.test(err);
+                kgNote = { text: loginish ? `${zh ? '登录已失效，请先登录' : 'Login expired, sign in first'} —— ${err}` : err, bad: true };
               }
+              paintKugou();
             } catch (e) {
               kgNote = { text: e instanceof Error ? e.message : String(e), bad: true };
               kgPaintNote();
@@ -6398,13 +6415,10 @@ ctl.append(srcRow, btnRow, altRow, volWrap, progWrap);
                   if (p && p.state) kgSnap = { ...kgSnap, state: p.state, stateText: p.text || '', probedAt: Date.now() };
                 } catch { /* 探针失败不影响卡面 */ }
               }
+              /* 4.0.29（用户口径）：会员到期只读缓存 —— 打开卡不刷新，只在「登录并获取 ID」成功时后端刷。
+                 先把缓存套上再画，否则首帧会闪一下「会员到期未知」。 */
+              if (!kgVip && kgSnap && kgSnap.vip) kgVip = kgSnap.vip;
               paintKugou();
-              /* 0.2.70：登录着、缓存里却还没有到期日 —— 自动问一次（一次 HTTP，很轻）。
-                 没存过 KugooPwd 也不要紧：后端会去登录窗口现读一次并补存。
-                 失败只写到状态行，用户点那一行还能再来。 */
-              if (kgSnap && kgSnap.ready && !kgVip && !kgVipTried && !kgVipBusy) {
-                void kgVipQuery();
-              }
             } catch (e) {
               kgNote = { text: e instanceof Error ? e.message : String(e), bad: true };
               kgPaintNote();
@@ -6470,8 +6484,9 @@ ctl.append(srcRow, btnRow, altRow, volWrap, progWrap);
               cookieTail: 'MUSIC_U 尾号 ',
               read: '读取并保存',
               reading: '正在读本地 Cookies…',
-              verify: '验证账号',
-              verifying: '正在验证…',
+              verify: '查会员时间',
+              verifying: '正在查会员时间…',
+              verifyDone: '会员时间已更新',
               clear: '清除已保存凭据',
               cleared: '已清掉 session 文件和内存里的 MUSIC_U（网易云本地 Cookies 没动）',
               guide: '点「网页登录」会开一个独立浏览器窗口（Edge/Chrome，独立 profile，不碰你日常浏览器），你在里面扫码 / 手机号 / 密码登录都行；登录完点「已登录，读取凭据」，从窗口里取 MUSIC_U 存到 data\netease-session.json。客户端登录着的话，「读取并保存」那条老路也还能用。',
@@ -6518,8 +6533,9 @@ ctl.append(srcRow, btnRow, altRow, volWrap, progWrap);
               cookieTail: 'MUSIC_U tail ',
               read: 'Read & save',
               reading: 'Reading local Cookies…',
-              verify: 'Verify account',
-              verifying: 'Verifying…',
+              verify: 'Check membership',
+              verifying: 'Checking membership…',
+              verifyDone: 'Membership updated',
               clear: 'Clear saved',
               cleared: 'Removed the session file and in-memory MUSIC_U; local Cookies untouched',
               guide: 'Click "Sign in on web": it opens a separate browser window (Edge/Chrome, own profile, your daily browser is untouched). Sign in there however you like (QR / phone / password), then click "I signed in, read now" and it takes MUSIC_U from that window into data\netease-session.json. The old local-client path still works as a fallback.',
@@ -6626,12 +6642,19 @@ ctl.append(srcRow, btnRow, altRow, volWrap, progWrap);
             if (vipBusy) return n.vipQuery;
             if (!vip) return n.vipUnknown;
             if (vip.ok === false) return vip.error || n.vipUnknown;
+            /* 4.0.29（用户口径）：有效写「登录有效（几点验过）」，被判失效写「登录已失效」 */
+            const hm = (t) => { const d = new Date(t); const q = (x) => String(x).padStart(2, '0'); return `${q(d.getMonth() + 1)}-${q(d.getDate())} ${q(d.getHours())}:${q(d.getMinutes())}`; };
+            const lost = snap.loginLost
+              ? (zh ? ' · 登录已失效' : ' · login expired')
+              : snap.loginOkAt
+                ? (zh ? ` · 登录有效（${hm(snap.loginOkAt)} 验过）` : ` · login ok (${hm(snap.loginOkAt)})`)
+                : (zh ? ' · 登录待验证' : ' · login unverified');
             const g = vipEnd(vip);
-            if (!g) return vip.vip ? n.vipUnknown : n.vipNone;
+            if (!g) return (vip.vip ? n.vipUnknown : n.vipNone) + lost;
             const shown = g.iso.slice(5, 16);
-            if (g.left < 0) return zh ? `会员已过期（${g.iso.slice(0, 10)}）` : `expired (${g.iso.slice(0, 10)})`;
-            if (g.left === 0) return zh ? `会员 ${shown} 到期 · 今天最后一天` : `ends ${shown} · last day`;
-            return zh ? `会员 ${shown} 到期 · 剩 ${g.left} 天` : `ends ${shown} · ${g.left} d left`;
+            if (g.left < 0) return (zh ? `会员已过期（${g.iso.slice(0, 10)}）` : `expired (${g.iso.slice(0, 10)})`) + lost;
+            if (g.left === 0) return (zh ? `会员 ${shown} 到期 · 今天最后一天` : `ends ${shown} · last day`) + lost;
+            return (zh ? `会员 ${shown} 到期 · 剩 ${g.left} 天` : `ends ${shown} · ${g.left} d left`) + lost;
           }
 
           function paintVipNote() {
@@ -6727,16 +6750,10 @@ ctl.append(srcRow, btnRow, altRow, volWrap, progWrap);
           async function reload() {
             try {
               snap = await call('neteaseSnapshot');
+              /* 4.0.29（用户口径）：打开卡不刷新 —— 只读现有的登录态和会员到期缓存，
+                 真验活 / 刷新会员都只在「登录」时才做。 */
+              if (snap && snap.vip) vip = snap.vip;
               paint();
-              /* 0.2.49：有保存的 MUSIC_U 就自动验一次；失效会自动重读本地，
-                 读不到就把登录框露出来。 */
-              if (snap && snap.ready) {
-                const r = await call('neteaseProbe');
-                snap = r || snap;
-                if (r && !r.ok) guide.hidden = false;
-                paint();
-                if (snap && snap.ready) void vipQuery(false);
-              }
             } catch (e) {
               setNote(e instanceof Error ? e.message : String(e), true);
             }
@@ -6834,17 +6851,25 @@ ctl.append(srcRow, btnRow, altRow, volWrap, progWrap);
             }
           }
 
+          /* 4.0.29（用户口径）：这个按钮改成「手动查会员时间」（网易云会员接口，网页取数）；
+             查询被判登录失效就提示请先登录。 */
           async function verify() {
             if (busy) return;
             busy = true;
             verifyBtn.disabled = true;
             setNote(n.verifying, false);
             try {
-              const r = await call('neteaseProbe');
-              snap = r || snap;
-              if (r && r.ok) setNote(n.ok, false);
-              else setNote((r && r.error) || n.fail, true);
-              paint();
+              const r = await call('neteaseVip', { force: true });
+              if (r && r.ok) {
+                vip = r;
+                setNote(n.verifyDone, false);
+                paint();
+                paintVipNote();
+              } else {
+                const err = String((r && r.error) || n.fail);
+                const loginish = /登录|MUSIC_U|301|cookie/i.test(err);
+                setNote(loginish ? `${zh ? '登录已失效，请先登录' : 'Login expired, sign in first'} —— ${err}` : err, true);
+              }
             } catch (e) {
               setNote(e instanceof Error ? e.message : String(e), true);
             } finally {
@@ -7523,7 +7548,16 @@ ctl.append(srcRow, btnRow, altRow, volWrap, progWrap);
           async function dlMpv() {
             mpvBtn.disabled = true;
             try {
-              const r = await call('kugouMpvDownload');
+              /* 4.0.29（用户口径）：点「下载 MPV」后自己先探三个源，谁回得最快就从谁下；其他的不用管。 */
+              mpvNote.textContent = zh ? '正在检测下载源…' : 'Checking mirrors…';
+              let pr = null;
+              try { pr = await call('kugouMpvProbe', {}); } catch { pr = null; }
+              if (!pr || !pr.ok || !pr.best) {
+                mpvNote.textContent = zh ? '三个下载源都连不上，稍后再试' : 'All mirrors unreachable, try later';
+                mpvBtn.disabled = false;
+                return;
+              }
+              const r = await call('kugouMpvDownload', { url: pr.best.url, file: pr.best.file });
               if (r && r.job) { mpvSt = { ...mpvSt, ...r }; paintMpv(); }
               if (r && r.note) mpvNote.textContent = r.note;
             } catch (e) {
@@ -7610,8 +7644,8 @@ ctl.append(srcRow, btnRow, altRow, volWrap, progWrap);
               none: '未配置',
               login: '登录并获取',
               logging: '正在等窗口里的登录…（最多 20 秒）',
-              probe: '验一次',
-              probing: '正在验…',
+              probe: '查会员时间',
+              probing: '正在查会员时间…',
               clear: '清空',
               guide: '点「登录并获取」会打开一个 QQ 音乐窗口（独立配置，不影响你日常浏览器）。在窗口里扫码或手机号登录，登录成功后回到这里再点一次即可保存。',
               loading: '正在读配置…',
@@ -7645,8 +7679,8 @@ ctl.append(srcRow, btnRow, altRow, volWrap, progWrap);
               none: 'not set',
               login: 'Sign in & fetch',
               logging: 'Waiting for the sign-in… (up to 20s)',
-              probe: 'Verify',
-              probing: 'Verifying…',
+              probe: 'Check membership',
+              probing: 'Checking membership…',
               clear: 'Clear',
               guide: 'Hit "Sign in & fetch" to open a QQ Music window (separate profile, your daily browser is untouched). Sign in there, then hit it again to save.',
               loading: 'Reading config…',
@@ -7716,15 +7750,22 @@ ctl.append(srcRow, btnRow, altRow, volWrap, progWrap);
           function qqVipShort() {
             if (!snap) return zh ? '正在读…' : 'loading…';
             if (!snap.ready) return zh ? '未登录' : 'signed out';
+            /* 4.0.29（用户口径）：有效写「登录有效（几点验过）」，被判失效写「登录已失效」 */
+            const hm = (t) => { const d = new Date(t); const q = (x) => String(x).padStart(2, '0'); return `${q(d.getMonth() + 1)}-${q(d.getDate())} ${q(d.getHours())}:${q(d.getMinutes())}`; };
+            const lost = snap.loginLost
+              ? (zh ? ' · 登录已失效' : ' · login expired')
+              : snap.loginOkAt
+                ? (zh ? ` · 登录有效（${hm(snap.loginOkAt)} 验过）` : ` · login ok (${hm(snap.loginOkAt)})`)
+                : (zh ? ' · 登录待验证' : ' · login unverified');
             const g = qqVipLeft(qqVip);
-            if (!g) return zh ? '会员到期未知' : 'end date unknown';
+            if (!g) return (zh ? '会员到期未知' : 'end date unknown') + lost;
             /* 接口给的是「下一段开始」的时刻，减 1 秒才是最后一刻能听的时刻。 */
             const last = new Date(g.t - 1000);
             const p2 = (n) => String(n).padStart(2, '0');
             const shown = `${p2(last.getMonth() + 1)}-${p2(last.getDate())} ${p2(last.getHours())}:${p2(last.getMinutes())}`;
-            if (g.left < 0) return zh ? `会员已过期（${g.end.slice(0, 10)}）` : `expired (${g.end.slice(0, 10)})`;
-            if (g.left === 0) return zh ? `会员 ${shown} 到期 · 今天最后一天` : `ends ${shown} · last day`;
-            return zh ? `会员 ${shown} 到期 · 剩 ${g.left} 天` : `ends ${shown} · ${g.left} d left`;
+            if (g.left < 0) return (zh ? `会员已过期（${g.end.slice(0, 10)}）` : `expired (${g.end.slice(0, 10)})`) + lost;
+            if (g.left === 0) return (zh ? `会员 ${shown} 到期 · 今天最后一天` : `ends ${shown} · last day`) + lost;
+            return (zh ? `会员 ${shown} 到期 · 剩 ${g.left} 天` : `ends ${shown} · ${g.left} d left`) + lost;
           }
 
           function paintQqVipNote() {
@@ -7806,13 +7847,8 @@ ctl.append(srcRow, btnRow, altRow, volWrap, progWrap);
               snap = await call('qqSnapshot');
               if (snap && snap.vip) qqVip = snap.vip;
               paint();
-              /* 0.2.70：登录着、缓存里却还没有到期日 —— 自动问一次（离线接口，很轻）。
-                 3.0.4：缓存里已经是「过期」也自动问一次。首屏只读 qq-vip.json、不发请求，
-                 而缓存有 30 分钟 TTL，所以续费后卡片会一直挂着「会员已过期」，
-                 非得用户自己点「会员到期」那行才刷新 —— 实测踩过一次，这里补上。 */
-              const g = qqVipLeft(qqVip);
-              const stale = !g || g.left < 0 || Boolean(qqVip && qqVip.expired);
-              if (snap && snap.ready && stale && !qqVipTried && !qqVipBusy) void qqVipQuery();
+              /* 4.0.29（用户口径）：会员到期只读缓存 —— 打开卡不刷新，只在「登录并获取」成功时后端刷。 */
+              if (!qqVip && snap && snap.vip) qqVip = snap.vip;
             } catch (e) {
               status.textContent = e instanceof Error ? e.message : String(e);
             }
@@ -7840,15 +7876,26 @@ ctl.append(srcRow, btnRow, altRow, volWrap, progWrap);
             }
           }
 
+          /* 4.0.29（用户口径）：这里也改成「手动查会员时间」—— 走 QQ 的会员接口（网页取数）；
+             查询被判登录失效就提示请先登录。 */
           async function doProbe() {
             probeBtn.disabled = true;
             status.textContent = k.probing;
             status.className = 'np-model-status';
             try {
-              const r = await call('qqProbe');
-              status.textContent = ((r && r.text) || k.loading) + qualityLine(r);
-              status.className = 'np-model-status' + (r && r.ok ? '' : ' bad');
-              paintFields(r && r.detail);
+              const r = await call('qqVip', { force: true });
+              if (r && r.ok) {
+                qqVip = r;
+                qqVipTried = true;
+                status.textContent = qqVipShort();
+                status.className = 'np-model-status';
+                paint();
+              } else {
+                const err = String((r && r.error) || k.fail);
+                const loginish = /登录|cookie|签名|1000|重新/i.test(err);
+                status.textContent = loginish ? `${zh ? '登录已失效，请先登录' : 'Login expired, sign in first'} —— ${err}` : err;
+                status.className = 'np-model-status bad';
+              }
             } catch (e) {
               status.textContent = e instanceof Error ? e.message : String(e);
               status.className = 'np-model-status bad';
@@ -8406,8 +8453,8 @@ ctl.append(srcRow, btnRow, altRow, volWrap, progWrap);
             title: zh ? '听歌设置' : 'Listening',
             en: 'playlists & client',
             desc: zh
-              ? '歌单、加喜欢、以及跟网易云客户端打交道的方式。数据库和出声软件那一摊在第④张卡里。'
-              : 'Playlists, favourites, and how she talks to the client.',
+              ? '歌单、加喜欢、以及跟网易云客户端打交道的方式（仅选择网易云客户端时有效）。数据库和出声软件那一摊在第④张卡里。'
+              : 'Playlists, favourites, and how she talks to the client (NetEase client only).',
             items: [
               { key: 'playlist', kind: 'select' },
               { key: 'autoFav', kind: 'bool' },
@@ -8803,7 +8850,35 @@ ctl.append(srcRow, btnRow, altRow, volWrap, progWrap);
               value: value == null ? '' : String(value),
               onChange: (v) => void save(it.key, v),
             });
-            ctrls.set(it.key, { sync: (v) => { sel.value = v == null ? '' : String(v); } });
+            /* 4.0.29：模型那两个下拉要能「检测完就地换一批选项」（chatModel / embedModel）。
+               原来 options 只在建控件时读一次，重扫完不重建就看不到新装的模型。 */
+            const paintOpts = (list) => {
+              const arr = Array.isArray(list) && list.length
+                ? list
+                : [{ value: '', label: zh ? '（没有可选项）' : '(none)' }];
+              const node = (sel && sel.el) ? sel.el : sel;
+              if (!node) return;
+              try {
+                const frag = doc.createDocumentFragment();
+                for (const o of arr) {
+                  const op = doc.createElement('option');
+                  op.value = String(o.value);
+                  op.textContent = String(o.label);
+                  frag.appendChild(op);
+                }
+                if (node.replaceChildren) node.replaceChildren(frag);
+                else {
+                  while (node.firstChild) node.removeChild(node.firstChild);
+                  node.appendChild(frag);
+                }
+                const cv = data.values[it.key];
+                node.value = cv == null ? '' : String(cv);
+              } catch { /* 换不动就保持旧选项，不影响保存 */ }
+            };
+            ctrls.set(it.key, {
+              sync: (v) => { const node = (sel && sel.el) ? sel.el : sel; if (node) node.value = v == null ? '' : String(v); },
+              setOptions: paintOpts,
+            });
             return sel;
           }
           /* 0.1.02（用户口径）：地址 / 路径这类框压成单行高。 */
@@ -8840,8 +8915,8 @@ ctl.append(srcRow, btnRow, altRow, volWrap, progWrap);
             const charts = data.chainChartNames || '';
             const list = v.chainPlaylist === true
               ? (zh
-                ? `落进「AI 推荐歌单」${v.chainClearDaily === true ? `· 每天 ${v.chainClearHour} 点清零` : ''}`
-                : `into the AI playlist${v.chainClearDaily === true ? ` · cleared at ${v.chainClearHour}:00` : ''}`)
+                ? `落进「AI 推荐歌单」（仅网易云客户端有效）${v.chainClearDaily === true ? `· 每天 ${v.chainClearHour} 点清零` : ''}`
+                : `into the AI playlist (NetEase client only)${v.chainClearDaily === true ? ` · cleared at ${v.chainClearHour}:00` : ''}`)
               : (zh ? '推荐页点了也走默认歌单' : 'picks go to the default playlist');
             return zh
               ? `接力：开 · 来源：${v.chainSource === 'wx' ? '按天气听点什么' : '今天听点什么'}（只刷新这一张） · 播报：${v.chainSpeak === false ? '关' : '开'} · 榜：${charts} · ${list}`
@@ -8850,8 +8925,8 @@ ctl.append(srcRow, btnRow, altRow, volWrap, progWrap);
           if (id === 'music') {
             const name = data.playlistName || (v.playlist ? String(v.playlist) : (zh ? '默认歌单' : 'default'));
             return zh
-              ? `歌单：${name} · 加喜欢：${v.autoFav === true ? `满 ${v.favThreshold} 次` : '关'}`
-              : `list: ${name} · fav: ${v.autoFav === true ? 'on' : 'off'}`;
+              ? `歌单：${name} · 加喜欢：${v.autoFav === true ? `满 ${v.favThreshold} 次` : '关'} · 仅网易云客户端时有效`
+              : `list: ${name} · fav: ${v.autoFav === true ? 'on' : 'off'} · NetEase client only`;
           }
           if (id === 'store') {
             const src = v.modelSource === 'cloud' ? (zh ? '云端' : 'cloud') : (zh ? '本机' : 'local');
@@ -9142,7 +9217,68 @@ ctl.append(srcRow, btnRow, altRow, volWrap, progWrap);
           return row;
         }
 
-        /** 建控件：只建一次，之后靠 sync 改值。 */
+        /**
+         * 4.0.29（用户口径）：模型清单现场重扫。
+         * 清单本来只在宿主启动时预热一次，刚装完模型 / 从别的机器搬过来，
+         * 下拉里就看不到新装的那几个 —— 又不想为这个重启。点一下这个按钮即可：
+         * 后端重跑 /api/tags + /api/show、写好缓存，回一份新快照，下拉立刻跟着变。
+         */
+        function modelRefreshRow() {
+          const row = el('div', 'np-setrow');
+          const head = el('div', 'np-sethead');
+          head.append(el('div', 'np-setlabel', zh ? '本机模型清单' : 'Local model list'));
+          const tip = el('p', 'np-muted np-setnote', zh
+            ? '装了新模型、或这台机器刚装上 Ollama？点右边一下就能重新扫一遍，不用重启。'
+            : 'Installed a new model? Rescan without restarting.');
+          const btn = ui.button(zh ? '检测模型' : 'Detect models', {
+            size: 'sm',
+            onClick: async () => {
+              btn.disabled = true;
+              tip.classList.remove('bad');
+              tip.textContent = zh ? '正在问本机 Ollama…' : 'Asking Ollama…';
+              try {
+                const r = await call('refreshModels', {});
+                const ok = !!(r && r.ok && r.modelRefresh && r.modelRefresh.ok);
+                if (r && r.values) {
+                  data.values = r.values;
+                  data.options = r.options || data.options;
+                  data.known = r.known || data.known;
+                  data.texts = r.texts || data.texts;
+                  /* 下拉不重建卡片，只换这两个控件的选项 —— 提示词那边没存的改动不会被冲掉 */
+                  for (const key of ['chatModel', 'embedModel']) {
+                    const ctl = ctrls.get(key);
+                    if (ctl && typeof ctl.setOptions === 'function') {
+                      ctl.setOptions((data.options || {})[key]);
+                    }
+                  }
+                  paint();
+                }
+                const chatN = Math.max(0, (((data.options && data.options.chatModel) || []).length - 1));
+                const embedN = Math.max(0, (((data.options && data.options.embedModel) || []).length - 1));
+                if (ok) {
+                  tip.textContent = zh
+                    ? `已刷新：可对话 ${chatN} 个、可出向量 ${embedN} 个${embedN ? '' : '（没有向量模型，AI 那几张卡会停算）'}`
+                    : `Refreshed: ${chatN} chat, ${embedN} embedding`;
+                } else {
+                  tip.classList.add('bad');
+                  tip.textContent = zh
+                    ? '连不上本机 Ollama（地址填对了吗？Ollama 开着吗？）—— 下拉里还是上一次的清单'
+                    : 'Cannot reach local Ollama; keeping the previous list.';
+                }
+              } catch (e) {
+                tip.classList.add('bad');
+                tip.textContent = e instanceof Error ? e.message : String(e);
+              } finally {
+                btn.disabled = false;
+              }
+            },
+          });
+          head.append(btn);
+          row.append(head);
+          row.append(tip);
+          return row;
+        }
+
         function render() {
           if (promptCard) return;   // 已经建过（reload 会再进来一次，别重复叠卡片）
           for (const g of GROUPS) {
@@ -9173,6 +9309,9 @@ ctl.append(srcRow, btnRow, altRow, volWrap, progWrap);
             }
             /* 0.17.43（C4）：「陪听开关」这张卡末尾追加一个临时安静开关 */
             if (g.id === 'accompany') c.body.append(quietRow());
+            /* 4.0.29（用户口径）：「模型与语音」这张卡末尾追加「重新检测本机模型」——
+               刚装完模型、或从别的机器搬过来，不想重启宿主的话点它一下就行。 */
+            if (g.id === 'store') c.body.append(modelRefreshRow());
             cards.push({ g, card: c });
             root.append(c.el);
           }

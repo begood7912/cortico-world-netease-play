@@ -17,7 +17,7 @@ import { promptDefaults } from './prompts.js';
 import { chartOptions, chartNames, joinChartIds, parseChartIds, MAX_CHARTS } from './charts.js';
 /* 0.1.37（用户口径）：设置页「听歌设置」卡只对网易云客户端有效，
    选了别的播放器要整卡变灰 + 自动收起 —— 判定由 playerSnapshot().dim 给。 */
-import { playerSnapshot } from './playerpanel.js';
+import { playerSnapshot, chartCatalogFor } from './playerpanel.js';
 import { invalidateRecommend } from './recommend.js';
 // 0.17.39：换「接力按哪张卡挑」= 换来源 —— 旧承诺作废、两路缓存都作废
 import { clearSourceState } from './chain.js';
@@ -128,7 +128,14 @@ export function settingsSnapshot(cfg, language, ctx) {
     known,
     playlistName: nameById(values.playlist) || '',
     // 0.16.60：勾的榜名字（摘要/面板显示用，别让前端自己再查一遍目录）
-    chainChartNames: chartNames(parseChartIds(values.chainCharts)),
+    /* 4.0.29（用户口径）：榜单现在按音源分三份（chainCharts / chainChartsKg / chainChartsQq），
+       摘要里必须显示**当前播放器那一份**，否则选了酷狗还挂着网易云那套旧榜名。 */
+    chainChartNames: (() => {
+      const cat = chartCatalogFor(values);
+      const nms = (cat && cat.names) || [];
+      const got = nms.filter(Boolean).join('、');
+      return got || chartNames(parseChartIds(values.chainCharts));
+    })(),
     chainChartMax: MAX_CHARTS,
     options: settingsOptions(language, c),
     // 0.16.52：六段提示词的默认文案 —— 前端拿它当输入框占位符，也给「还原默认」用
@@ -214,8 +221,12 @@ export function settingsOptions(language, cfg) {
       { value: 'eco', label: zh ? '省显存' : 'Save VRAM' },
       { value: 'cpu', label: zh ? '纯 CPU' : 'CPU only' },
     ],
-    embedModel: modelNames(EMBED_KIND).map((m) => ({ value: m, label: m })),
-    chatModel: modelNames(CHAT_KIND).map((m) => ({ value: m, label: m })),
+    /* 4.0.29（用户口径）：两个模型下拉的第一个选项固定是「不使用」（值空）。
+       以前只列机器上已装的模型 —— 一台没装模型的机器上，这个下拉是空的，
+       既选不到"空"，也看不出"当前就是没用"。现在默认落库值是 ''，
+       下拉首项也是 ''，新机器打开设置看到的就是"不使用"。 */
+    embedModel: [{ value: '', label: zh ? '不使用' : 'Not used' }, ...modelNames(EMBED_KIND).map((m) => ({ value: m, label: m }))],
+    chatModel: [{ value: '', label: zh ? '不使用' : 'Not used' }, ...modelNames(CHAT_KIND).map((m) => ({ value: m, label: m }))],
     /* 0.1.07（用户口径）：语音引擎做成一张登记表 —— 以后接新引擎就往下加一项，
        引擎下拉和它后面那个音色下拉都是从这里长出来的。
        value 是落库值；label 是按钮上的字；needsUrl 决定这一路要不要填地址；

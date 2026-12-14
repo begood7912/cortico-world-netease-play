@@ -14,10 +14,12 @@
  *   · 匿名兜底 `trackercdn.kugou.com/i/v2` 只覆盖约六成；
  *   · 酷狗客户端那条路不用取链，直接给 `kugou://play/?p=<base64>` 让它自己放。
  */
-import { kugouSign, kugouSearch, kugouToken, kugouUserid, kugouAutoRefresh, KUGOU_STATE, kugouStateText, kugouLastState, kugouEnsureProbe, noteKugouEvidence, kugouVipCached } from './kugoupanel.js';
+import { kugouSign, kugouSearch, kugouToken, kugouUserid, kugouAutoRefresh, KUGOU_STATE, kugouStateText, kugouLastState, kugouEnsureProbe, noteKugouEvidence, kugouVipCached, KUGOU_TOKEN_TTL_MS } from './kugoupanel.js';
 import { getNeteaseCookie, refreshNeteaseCookie, neteaseTierOf, neteaseTierParams, neteaseVipCached } from './neteasepanel.js';
 import { altFromRecords, rememberAlt, forgetAlt, forgetBad, badOf } from './songalts.js';
 import { cachedId } from './songid.js';
+import { accountOf, freeTier } from './acctgate.js';
+import { markAuthLost, markAuthOk } from './authlost.js';
 
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)';
 const str = (v) => String(v == null ? '' : v).trim();
@@ -356,7 +358,9 @@ export function neteaseLoginHint(cfg, opts = {}) {
   const today = new Date().toISOString().slice(0, 10);
   const endDate = vip && vip.expireAt ? String(vip.expireAt).slice(0, 10) : '';
   const live = Boolean(vip && vip.vip === true) || (endDate ? endDate >= today : false);
+  /* 4.0.29（用户口径）：放歌查出来的「登录已失效」要落到账号卡那一行，不能只弹一条提示 */
   if (live) {
+    markAuthLost('netease', `会员到 ${endDate || '未过期'} 仍有效，直链要重新登录才给`);
     return {
       needLogin: true,
       vipEnd: endDate,
@@ -364,6 +368,7 @@ export function neteaseLoginHint(cfg, opts = {}) {
       text: `网易云登录已失效（会员到 ${endDate || '未过期'} 仍有效）：直链拿不到了，请重新登录（设置 → 网易云账号）`,
     };
   }
+  markAuthLost('netease', '直链要重新登录才给');
   return {
     needLogin: true,
     vipEnd: endDate,
@@ -383,10 +388,16 @@ export async function neteaseUrl(cfg, songId, timeoutMs = 8000, opts = {}) {
     memberError = `读本地登录态失败：${String((e && e.message) || e)}`;
   }
 
+  /* 4.0.29（用户口径）：「放歌前先做一个总的判断」。登录态和会员分两条看：
+     已登录但明确没会员 → 只试 128k 这一档（免费歌照样给整首，VIP 歌本来也只会给试听/空链，
+     先打 320/无损只是白等）；会员/未知 → 照老样子逐档试。 */
+  const acct = accountOf('netease', cfg, { cookie });
+
   if (cookie) {
     /* 0.2.83（用户口径）：能显示出时长 = 这一版以前在这家放过；现在放不了多半是掉档就没会员了。
        所以从配置档开始一级一级往下试（sq → 320 → 128），全试完才落到匿名 outer。 */
-    const tiers = tierLadder(['sq', '320', '128'], opts.tier || neteaseTierOf(cfg));
+    const tiers0 = tierLadder(['sq', '320', '128'], opts.tier || neteaseTierOf(cfg));
+    const tiers = (opts.free === true || freeTier(acct)) ? ['128'] : tiers0;
     let authRetried = false;
     for (const tierId of tiers) {
       const params = neteaseTierParams(tierId);
@@ -429,6 +440,8 @@ export async function neteaseUrl(cfg, songId, timeoutMs = 8000, opts = {}) {
             memberError = `会员接口给了链，但节点拉不到音频（403，试到 ${params.tier}）`;
             continue;
           }
+          /* 网易云 4.0.29：取链成功 = 登录此刻是通的，撤掉账号卡上「登录已失效」那条 */
+          try { markAuthOk('netease', { touch: false }); } catch { /* 不影响取链 */ }
           return {
             ok: true,
             url: picked,
@@ -491,14 +504,16 @@ export async function neteaseUrl(cfg, songId, timeoutMs = 8000, opts = {}) {
       }
       /* 4.0.5（用户报障：《光年之外》怎么点都不能播，隔十几秒又能播）：
          会员档逐档都返回 code=200 但没给链 → 这是接口这次限流没给，不是没会员、也不是没版权。
-         标 retryable 让上层退避重试；别压成「要 VIP」把人引去会员那边。 */
-      if (/code=200/.test(memberError || '')) {
+         标 retryable 让上层退避重试；别压成「要 VIP」把人引去会员那边。
+         4.0.29：明确没会员时只试了 128k 免费档，code=200 空链就是「这首要会员」，不该说限流。 */
+      const freeTried = opts.free === true || freeTier(acct);
+      if (/code=200/.test(memberError || '') && !freeTried) {
         return { ok: false, retryable: true, error: '网易云这次没给链（接口 code=200 未返回直链，多半是限流）' };
       }
       return {
         ok: false,
         vip: true,
-        error: `这首是 VIP / 版权受限：网易云直链只返回试听页/404${memberError ? `（${memberError}）` : ''}`,
+        error: `这首是 VIP / 版权受限：网易云直链只返回试听页/404${freeTried ? '（当前账号没会员，只试了 128k 免费档）' : ''}${memberError ? `（${memberError}）` : ''}`,
       };
     }
     if (!r.ok) {
@@ -701,7 +716,11 @@ export async function kugouMeta(cfg, s = {}, timeoutMs = 6000) {
  */
 export async function kugouUrl(cfg, s = {}, timeoutMs = 10000, opts = {}) {
   /* 0.2.83：允许调用方显式指定这一趟要哪一档（降档链要用），`tier: false` 仍表示「客户端自己定」 */
-  const tier = opts.tier === false ? '' : str(opts.tier || (cfg && cfg.kugouTier) || '');
+  /* 4.0.29（用户口径）：明确不是会员就只拿 128k 的 hash —— 要 sq/320 只会回 30010 或 30 秒试听，
+     先白等一轮。免费歌在 128k 就是整首，照样能放。 */
+  const kgAcct = accountOf('kugou', cfg);
+  const wantTier = opts.tier === false ? '' : str(opts.tier || (cfg && cfg.kugouTier) || '');
+  const tier = (opts.free === true || freeTier(kgAcct)) ? '128' : wantTier;
   let hash = hashByTier(s, tier || '320');
   let albumId = str(s.albumId);
   let name = str(s.name || s.title);
@@ -764,6 +783,32 @@ export async function kugouUrl(cfg, s = {}, timeoutMs = 10000, opts = {}) {
     .find((h) => h && h.toUpperCase() !== tierHash.toUpperCase()) || '';
   const hashPlan = [tierHash, spareHash].filter(Boolean);
   let downgraded = false;
+  /* 4.0.29：这一档（用户选的音质）确实没资源 → 后面就算落到匿名 128k，也要说明「自动降到 128k」，
+     不能悄悄降档还不吭声。 */
+  let tierNoRes = false;
+  /* 4.0.29（用户口径）：酷狗 token 是 24 小时整过期，过点之后会员歌必然被 30020 拒。
+     所以在真去取链之前先判一次：票超龄 + 这首是付费/会员歌 → 直接把「登录已失效、请重新登录」回上去，
+     省掉一轮白等，也让人提前知道要去扫码。免费歌不受影响（匿名 128k 照样整首）。 */
+  const kgTokenAt = Number(cfg && cfg.kugouTokenAt) || 0;
+  const kgStale = kgTokenAt > 0 && Date.now() - kgTokenAt >= KUGOU_TOKEN_TTL_MS;
+  const paidSong = (Number(s.fee) || 0) > 0 || (hit && (Number(hit.fee) || 0) > 0);
+  if (userId && token && kgStale && paidSong
+    /* 已经明确没会员 / 这趟只要免费档：本来就不指望会员票，别拦下来 */
+    && opts.free !== true && !freeTier(kgAcct)) {
+    const vip = kugouVipCached(userId);
+    const today = new Date().toISOString().slice(0, 10);
+    const vipLive = !!(vip && vip.endDate && vip.endDate >= today && vip.expired !== true);
+    markAuthLost('kugou', 'token 已满 24 小时，会员歌提前判失效');
+    return {
+      ok: false, hash, albumId, pick, mixSongId,
+      needLogin: true, authExpired: true, preJudge: true,
+      state: KUGOU_STATE.loginExpired,
+      vipEnd: vipLive ? vip.endDate : (vip && vip.endDate) || '',
+      error: vipLive
+        ? `酷狗登录已满 24 小时自动失效（会员本身到 ${vip.endDate} 仍有效）：这首是会员歌，请重新扫码登录后再放`
+        : '酷狗登录已满 24 小时自动失效：这首是会员歌，请重新扫码登录后再放',
+    };
+  }
   if (userId && token) {
     try {
       // 0.2.1：songinfo 偶发超时/被重置时只打一次会直接掉到匿名兜底，
@@ -827,6 +872,7 @@ export async function kugouUrl(cfg, s = {}, timeoutMs = 10000, opts = {}) {
           if (attempt === 0) await new Promise((resolve) => setTimeout(resolve, 400));
         }
         if (!gotNoRes) break; // 不是「没资源」（超时/网络），别盲目降级
+        if (useHash === tierHash) tierNoRes = true;
         if (useHash !== spareHash) downgraded = true;
       }
     } catch { /* 落匿名兜底 */ }
@@ -847,11 +893,18 @@ export async function kugouUrl(cfg, s = {}, timeoutMs = 10000, opts = {}) {
     const j = await r.json();
     const urls = (j && j.url) || [];
     if (Array.isArray(urls) && urls.length) {
+      /* 4.0.29：拿链成功且登录态是好的 → 把「登录已失效」标记撤掉 */
+      if (!authState || authState === KUGOU_STATE.ok) {
+        try { markAuthOk('kugou'); } catch { /* 不影响取链 */ }
+      }
       return {
         ok: true, url: str(urls[0]), bitrate: 128, hash, albumId, name, artist, via, pick, mixSongId,
         durationMs: Number(hit && hit.duration) > 0 ? Number(hit.duration) * 1000 : 0,
+        downgraded: tierNoRes || downgraded,
         state: authState || KUGOU_STATE.ok,
-        note: authState ? '酷狗登录已失效，这条是匿名 128k 直链' : '',
+        note: authState
+          ? '酷狗登录已失效，这条是匿名 128k 直链'
+          : ((tierNoRes || downgraded) ? '这首歌的高品/无损已没有资源，自动降到 128k' : ''),
       };
     }
     if (opts.autoRefresh && lastErrCode === 30020) {
@@ -864,6 +917,7 @@ export async function kugouUrl(cfg, s = {}, timeoutMs = 10000, opts = {}) {
       // 用户口径：走到这里说明「本地有 token，但被 30020 拒了」，重取又没成功 ——
       // 无论内部是没抓到还是抓到不能用，对用户一律是「登录已失效，请重新扫码登录」。
       const state = KUGOU_STATE.loginExpired;
+      markAuthLost('kugou', '30020 拒了 token，重取也没成功');
       return {
         ok: false,
         hash,
@@ -878,6 +932,7 @@ export async function kugouUrl(cfg, s = {}, timeoutMs = 10000, opts = {}) {
       };
     }
     if (lastErrCode === 30020) {
+      markAuthLost('kugou', '30020 拒了 token');
       return {
         ok: false,
         hash,
@@ -910,6 +965,7 @@ export async function kugouUrl(cfg, s = {}, timeoutMs = 10000, opts = {}) {
       const vipLive = !!(vip && vip.endDate && vip.endDate >= today && vip.expired !== true);
       if (vipLive) {
         const state = KUGOU_STATE.loginExpired;
+        markAuthLost('kugou', `会员到 ${vip.endDate} 仍有效，登录态掉了`);
         return {
           ok: false, hash, albumId, pick,
           needLogin: true, authExpired: true, state,

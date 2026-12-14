@@ -21,8 +21,13 @@ import { join, dirname } from 'node:path';
 import { DATA_DIR, ensureDir } from './store.js';
 import { detachOpts, childEnv } from './detach.js';
 import { launchRecent, noteLaunch } from './launchgate.js';
+import { markAuthLost, markAuthOk, authLostOf, authOkAt } from './authlost.js';
 
 export const KUGOU_DEBUG_PORT = 9223;
+
+/* 4.0.29（用户口径）：酷狗 token 有效期基本是 24 小时整（每天都要重新登录一次）。
+   过了这一天，取链必然被 30020 拒 —— 所以按「取到 token 的时间」先行判定，不必等失败。 */
+export const KUGOU_TOKEN_TTL_MS = 24 * 60 * 60 * 1000;
 /* profile 放 %LOCALAPPDATA%，不放 data\ —— 那是要打包备份的目录，浏览器缓存动辄一百多 MB。 */
 export const KUGOU_PROFILE = join(
   process.env.LOCALAPPDATA || DATA_DIR,
@@ -191,6 +196,15 @@ export function kugouSnapshot(cfg) {
     /* 0.2.70：会员到期日（缓存里那份；没缓存就先空着，卡片上会写「点一下查」）。 */
     vip: has ? kugouVipCached(kugouUserid(c)) : null,
     vipReady: Boolean(str(c.kugouPwd)),
+    /* 4.0.29（用户口径）：放歌时被判登录失效 —— 账号卡那一行要在会员日期后面说出来 */
+    loginLost: Boolean(authLostOf('kugou')),
+    /* 4.0.29（用户口径）：酷狗 token 基本是 24 小时整，到期就得重新登录。
+       这里按「取到 token 的时间」先行判断，超过 24 小时就先标出来，不用等放歌被 30020 拒。 */
+    loginStale: Boolean(has && Number(c.kugouTokenAt) > 0
+      && Date.now() - Number(c.kugouTokenAt) >= KUGOU_TOKEN_TTL_MS),
+    tokenAgeMs: has && Number(c.kugouTokenAt) > 0 ? Date.now() - Number(c.kugouTokenAt) : 0,
+    /* 最近一次验活/取链成功的时间；没有就退回「存 token 那天验过的时间」 */
+    loginOkAt: authOkAt('kugou') || (has ? (Number(c.kugouTokenAt) || 0) : 0),
   };
 }
 
@@ -369,6 +383,11 @@ export async function kugouProbeToken(cfg, timeoutMs = 8000) {
     else if (errCode === 30020) state = KUGOU_STATE.loginExpired;
     else state = KUGOU_STATE.error;
     kugouLastProbe = { state, at: Date.now(), errCode, bitrate, isFreePart };
+    /* 4.0.29：验活本身就是判一次登录态 —— 通了撤标记，30020 就挂标记 */
+    try {
+      if (state === KUGOU_STATE.ok || state === KUGOU_STATE.vipExpired) markAuthOk('kugou');
+      else if (state === KUGOU_STATE.loginExpired) markAuthLost('kugou', '验活 30020，登录态被拒');
+    } catch { /* 标记写不进去不影响验活 */ }
     return {
       // ok 只表示「登录本身是通的」，会员过期也算通，取链层再按 freePart 决定说什么。
       ok: state === KUGOU_STATE.ok || state === KUGOU_STATE.vipExpired,
@@ -561,6 +580,8 @@ export async function kugouOpenBrowser(url = HOME_URL, opts = {}) {
         '--no-first-run',
         '--no-default-browser-check',
         '--disable-features=Translate',
+        /* 4.0.29（用户口径）：开登录窗口不要外放音乐 —— 整个进程静音 */
+        '--mute-audio',
         url || HOME_URL,
       ],
       detachOpts(dirname(exe)),
@@ -585,6 +606,8 @@ export async function kugouOpenLogin() {
   const t = await listTargets(KUGOU_DEBUG_PORT);
   const pg = t.find((x) => x.type === 'page' && /kugou\.com/.test(String(x.url || ''))) || t.find((x) => x.type === 'page');
   if (!pg || !pg.webSocketDebuggerUrl) return { ok: true, clicked: false, note: '窗口开好了，请在窗口里自己点右上角「登录」' };
+  /* 4.0.29（用户口径）：登录页别再一开就放歌 —— 只靠启动参数 `--mute-audio` 静音整个窗口。
+     复用旧窗口那种情况不再管（用户口径：旧窗口不会一直开着，用完就关）。 */
   const click = `(() => {
     const txt = (e) => String((e.innerText || e.textContent || '')).trim();
     const cands = Array.from(document.querySelectorAll('a,button,span,div')).filter((e) => txt(e) === '登录');
@@ -681,6 +704,8 @@ export async function kugouFetchToken(ctx, cfg, opts = {}) {
   if (probe.ok) {
     persist(ctx, cfg, patch);
     Object.assign(cfg || {}, patch);
+    /* 4.0.29（用户口径）：登录成功时自动把会员到期日刷新一次（不登录就不动缓存）。 */
+    try { await kugouVipInfo(cfg, { force: true, ctx }); } catch { /* 查不到就用旧缓存 */ }
   }
   closeHeadless();
   const state = probe.state || KUGOU_STATE.error;
@@ -704,6 +729,7 @@ export function kugouClear(ctx, cfg) {
   Object.assign(cfg || {}, patch);
   // 清掉登录态就把探针缓存一起清掉，别让卡片还挂着「登录失效/会员过期」的旧结论。
   kugouLastProbe = { state: KUGOU_STATE.noLogin, at: Date.now() };
+  try { markAuthOk('kugou'); } catch { /* 同上 */ }
   return { ok: true, cleared: true, ...kugouSnapshot(cfg) };
 }
 
@@ -776,8 +802,10 @@ export function kugouMpvDownload(opts = {}) {
     return { ok: true, started: false, note: '本机已经有 mpv', ...kugouMpvStatus() };
   }
   mpvRunning = true;
-  mpvJob = { state: 'resolving', got: 0, total: 0, pct: 0, file: '', note: '正在找最新版', error: '', at: Date.now(), url: '' };
-  void runMpvDownload(dir)
+  mpvJob = { state: 'resolving', got: 0, total: 0, pct: 0, file: '', note: '正在找可用的下载源', error: '', at: Date.now(), url: '' };
+  /* 前端先探过一遍，会把挑中的那条 url 传进来；没传就后端自己再探一遍（自动下载那条路）。 */
+  const chosen = opts.url ? { url: String(opts.url), file: String(opts.file || sfFileOf(opts.url)) } : null;
+  void runMpvDownload(dir, chosen)
     .then(() => { mpvJob = { ...mpvJob, state: 'done', pct: 100, note: '下载并安装完成', at: Date.now() }; })
     .catch((e) => { mpvJob = { ...mpvJob, state: 'error', error: String((e && e.message) || e), note: '下载失败', at: Date.now() }; })
     .finally(() => { mpvRunning = false; });
@@ -810,15 +838,11 @@ function findMpvExe(dir, depth = 0) {
   return '';
 }
 
-async function runMpvDownload(dir) {
+async function runMpvDownload(dir, src) {
   ensureDir(dir);
-  const rss = await (await fetch(MPV_RSS, { headers: { 'User-Agent': NET_UA } })).text();
-  const links = [...rss.matchAll(/<link>(https:\/\/sourceforge\.net[^<]*?\.7z\/download)<\/link>/g)].map((m) => m[1]);
-  if (!links.length) throw new Error('RSS 里没找到 64 位 7z 包');
-  const url = links[0];
-  const parts = url.split('?')[0].split('/').filter(Boolean);
-  if (parts[parts.length - 1] === 'download') parts.pop();
-  const file = decodeURIComponent(parts[parts.length - 1]);
+  const pick = src && src.url ? src : await bestMpvSource();
+  const url = pick.url;
+  const file = pick.file || sfFileOf(url);
   const archive = join(dir, file);
 
   /* SourceForge 会按 UA / 跳转链给 Node 的 fetch 返回一页 HTML 拦截页，curl 却能直接拿到 7z。
@@ -876,6 +900,109 @@ function curlSize(url) {
       resolve(m.length ? Number(m[m.length - 1][1]) : 0);
     });
   });
+}
+
+/* ---------------- 4.0.29 MPV 下载源：先测连通，再挑一个下载 ---------------- */
+/* 用户口径：「不用测速，只判断是否连通；连通就用返回的秒数判断哪个最快」。
+   以前写死一条 SourceForge 的 RSS 链接，那条一失效整条下载就废。
+   现在每次下载前三个源各要一小段（16 KB）—— 能拿到就算「通」，谁来回最快就用谁下。 */
+const MPV_PROBE_BYTES = 16 * 1024;
+
+/** RSS 里的链接 → 文件名（去掉 /download 尾巴）。 */
+function sfFileOf(url) {
+  const parts = String(url || '').split('?')[0].split('/').filter(Boolean);
+  if (parts[parts.length - 1] === 'download') parts.pop();
+  return decodeURIComponent(parts[parts.length - 1] || 'mpv.7z');
+}
+
+/** 三个下载源：① SourceForge 官方最新 ② GitHub 上的官方 Windows 构建 ③ SourceForge 直连镜像。 */
+async function mpvSourceList() {
+  const out = [];
+  try {
+    const r = await fetch(MPV_RSS, { headers: { 'User-Agent': NET_UA }, signal: AbortSignal.timeout(8000) });
+    const rss = await r.text();
+    const links = [...rss.matchAll(/<link>(https:\/\/sourceforge\.net[^<]*?\.7z\/download)<\/link>/g)].map((m) => m[1]);
+    if (links.length) {
+      const file = sfFileOf(links[0]);
+      out.push({ key: 'sf', label: 'SourceForge 官方', url: links[0], file });
+      out.push({
+        key: 'sf-direct',
+        label: 'SourceForge 直连',
+        url: `https://downloads.sourceforge.net/project/mpv-player-windows/64bit/${encodeURIComponent(file)}`,
+        file,
+      });
+    }
+  } catch { /* RSS 拿不到就只剩 GitHub 那条 */ }
+  try {
+    const r = await fetch('https://api.github.com/repos/shinchiro/mpv-winbuild-cmake/releases/latest', {
+      headers: { 'User-Agent': NET_UA, Accept: 'application/vnd.github+json' },
+      signal: AbortSignal.timeout(8000),
+    });
+    const j = await r.json();
+    const a = ((j && j.assets) || []).find((x) => /^mpv-x86_64-\d{8}-git-[0-9a-f]+\.7z$/i.test(String(x.name)));
+    if (a && a.browser_download_url) {
+      out.push({ key: 'gh', label: 'GitHub 官方构建', url: String(a.browser_download_url), file: String(a.name), size: Number(a.size) || 0 });
+    }
+  } catch { /* 拿不到就跳过 */ }
+  return out;
+}
+
+/** 拉一小段判连通（不测速）：{ ok, ms }。ms 就是这条链的响应耗时，谁短谁快。 */
+function probeMpvUrl(url, timeoutMs = 8000) {
+  return new Promise((resolve) => {
+    const t0 = Date.now();
+    const tmp = join(DATA_DIR, '_mpvprobe.bin');
+    let out = '';
+    let p = null;
+    try {
+      p = spawn('curl.exe', [
+        '-L', '--fail', '--silent', '--max-time', String(Math.max(3, Math.round(timeoutMs / 1000))),
+        '-r', `0-${MPV_PROBE_BYTES - 1}`, '-o', tmp,
+        '-w', '%{http_code} %{size_download} %{speed_download}', url,
+      ], { stdio: ['ignore', 'pipe', 'ignore'], cwd: DATA_DIR, windowsHide: true });
+    } catch {
+      resolve({ ok: false, ms: Date.now() - t0, bytes: 0, speed: 0, note: '起不来 curl' });
+      return;
+    }
+    const finish = (code) => {
+      const ms = Date.now() - t0;
+      try { rmSync(tmp, { force: true }); } catch { /* 删不掉无所谓 */ }
+      const [st, bytes] = out.trim().split(/\s+/);
+      const got = Number(bytes) || 0;
+      if (code !== 0 || got < 1024) {
+        resolve({ ok: false, ms, bytes: got, note: code !== 0 ? `curl ${code}` : '没拿到数据' });
+        return;
+      }
+      resolve({ ok: true, ms, bytes: got, note: '' });
+    };
+    p.stdout.on('data', (d) => { out += String(d); });
+    p.on('error', () => resolve({ ok: false, ms: Date.now() - t0, bytes: 0, speed: 0, note: 'curl 起不来' }));
+    p.on('exit', finish);
+  });
+}
+
+/** 面板方法：只判连通，返回按「先通、再按响应毫秒最短」排好的清单。 */
+export async function kugouMpvProbe(opts = {}) {
+  const timeoutMs = Number(opts.timeoutMs) || 8000;
+  const list = await mpvSourceList();
+  if (!list.length) return { ok: false, error: '一个下载源都没取到（RSS/GitHub 都连不上）', list: [] };
+  const probed = await Promise.all(list.map(async (x) => ({ ...x, ...(await probeMpvUrl(x.url, timeoutMs)) })));
+  probed.sort((a, b) => (b.ok === true) - (a.ok === true) || (Number(a.ms) || 1e9) - (Number(b.ms) || 1e9));
+  const best = probed.find((x) => x.ok) || null;
+  return {
+    ok: Boolean(best),
+    at: Date.now(),
+    list: probed.map((x) => ({ key: x.key, label: x.label, url: x.url, file: x.file, ok: x.ok, ms: x.ms, bytes: x.bytes, note: x.note || '' })),
+    best,
+  };
+}
+
+/** 下载前自己测一遍；一个都不通就明说，不去瞎撞 URL。 */
+async function bestMpvSource() {
+  const r = await kugouMpvProbe({ timeoutMs: 8000 });
+  if (!r.ok || !r.best) throw new Error('三个下载源都连不上，先检查网络或稍后再试');
+  mpvJob = { ...mpvJob, note: `连通检测完成，用 ${r.best.label}（${r.best.ms}ms）` };
+  return r.best;
 }
 
 /**

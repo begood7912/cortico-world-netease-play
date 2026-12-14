@@ -27,13 +27,13 @@ import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { DATA_DIR, ensureDir } from './store.js';
 import { mpvExe } from './kugoupanel.js';
+import { markAuthLost, markAuthOk, authLostOf, authOkAt } from './authlost.js';
 import { detachOpts } from './detach.js';
 import { launchRecent, noteLaunch } from './launchgate.js';
 
 const NET_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36';
-/* 2026-12-01：老的 `soso/fcgi-bin/client_search_cp` 已经整条挂掉（每次空等 5 秒后 500），
-   换成同样不用登录的 `search_for_qq_cp` 当兜底；正常走 musicu.fcg（带 uin+authst 才给数据）。 */
-const SEARCH_API = 'https://c.y.qq.com/soso/fcgi-bin/search_for_qq_cp';
+/* 2026-12-14：老的 `c.y.qq.com/soso/*`（client_search_cp / search_for_qq_cp）已经整条 500、
+   body 全空，彻底不用了；搜索只走 musicu.fcg 的 SearchCgiService（匿名也能搜）。 */
 const MUSICU = 'https://u.y.qq.com/cgi-bin/musicu.fcg';
 
 const INSTALL_ROOTS = [
@@ -82,6 +82,11 @@ export const qqUin = (cfg) => str(cfg && cfg.qqUin);
 export const qqKeyst = (cfg) => str(cfg && cfg.qqKeyst);
 export const qqEuIn = (cfg) => str(cfg && cfg.qqEuIn);
 export const qqGuid = (cfg) => str(cfg && cfg.qqGuid);
+
+/** 4.0.29（用户口径）：QQ 到底有没有登录（uin + qm_keyst 都在才算）。 */
+export function qqLoggedIn(cfg) {
+  return Boolean(qqUin(cfg) && qqKeyst(cfg));
+}
 
 /** 音质 → filename 前缀。跟「MPV·酷狗」的音质下拉保持同一套档位。 */
 export const QQ_TIERS = [
@@ -441,7 +446,14 @@ export async function qqVkey(cfg, mid, opts = {}) {
   if (!m) return { ok: false, error: '缺 songmid' };
   const uin = qqUin(cfg);
   const keyst = qqKeyst(cfg);
-  if (!uin || !keyst) return { ok: false, state: QQ_STATE.noLogin, error: qqStateText(QQ_STATE.noLogin) };
+  if (!uin || !keyst) {
+    /* 4.0.29（用户口径）：没登录时 QQ 换不出任何直链（会员档、128k 免费档、试听档都回 invalidq）。
+       所以这里如实回 noLogin，同时带上 crossAny —— 上层据此**立刻换源**，让免费歌照样能播。 */
+    return {
+      ok: false, state: QQ_STATE.noLogin, noLogin: true, needLogin: true, crossAny: true,
+      error: qqStateText(QQ_STATE.noLogin),
+    };
+  }
   const guid = qqGuid(cfg) || newGuid();
   const tier = str(opts.tier || (cfg && cfg.qqTier)) || '320';
   /* 关键：filename 用的是 media_mid（搜索结果 file.media_mid），不是 songmid。
@@ -510,7 +522,37 @@ export async function qqVkey(cfg, mid, opts = {}) {
     list.push({ value: 'preview', label: '试听 60 秒', filename: `${QQ_PREVIEW.prefix}${media}${QQ_PREVIEW.ext}` });
     return list;
   };
-  let attempts = buildAttempts();
+
+  /**
+   * 4.0.29（用户口径）：「用会员状态判断，没会员别先去取 VIP 链」。
+   *
+   * 先读本地会员缓存（不发请求）；缓存还没建时补查一次（qqVipInfo 自己带 30 分钟缓存）。
+   * 明确不是会员 → 直接从 128k 免费档起手，一个会员档都不打：
+   *   · 免费歌 128k 就是整首，照样能放；
+   *   · 会员歌反正只给 RS02 试听，先打 320/无损只是白等几百毫秒。
+   */
+  let vipNow = qqVipLive(cfg);
+  if (!vipNow.known) {
+    try {
+      const r = await qqVipInfo(cfg);
+      if (r && r.ok) {
+        const endDate = String(r.endDate || '');
+        vipNow = {
+          known: true,
+          live: !r.expired && Boolean(endDate) && endDate >= new Date().toISOString().slice(0, 10),
+          endDate,
+        };
+      }
+    } catch { /* 查不出来就按「不知道」处理，还是走原来的档位顺序 */ }
+  }
+  const freeRoute = vipNow.known && !vipNow.live;
+  const buildFreeAttempts = () => ([
+    { value: '128', label: '128k', filename: qqFilename(media, '128') },
+    { value: 'preview', label: '试听 60 秒', filename: `${QQ_PREVIEW.prefix}${media}${QQ_PREVIEW.ext}` },
+  ]);
+  const planAttempts = () => (freeRoute ? buildFreeAttempts() : buildAttempts());
+  let attempts = planAttempts();
+  const routeExtra = { freeRoute, vipEnd: vipNow.endDate || '' };
 
   /* 一轮 = 要的档 → 128k → 试听档。续票之后要能再跑一轮，所以抽成函数。 */
   let first = null;
@@ -545,25 +587,28 @@ export async function qqVkey(cfg, mid, opts = {}) {
     code: h.r.code,
     msg: h.r.msg,
     tried: attempts.map((x) => x.filename),
+    ...routeExtra,
     ...extra,
   });
 
   await runAll();
   if (netErr) return { ok: false, state: QQ_STATE.net, error: netErr.error, guid, songmid: m, mediaMid: media };
+  /* 4.0.29：拿到直链（含试听档）= QQ 登录此刻有效，撤掉账号卡上「登录已失效」那条 */
+  if (hit && hit.r && hit.r.url) { try { markAuthOk('qq', { touch: false }); } catch { /* 不影响取链 */ } }
 
   /* 要到档就交差；只有落到试听档才往下自治。 */
   if (hit && hit.a.value !== 'preview') return pack(hit);
 
   if (hit) {
-    /* 第一层：media_mid 缺口。老搜索接口（search_for_qq_cp）不带 media_mid，
-       调用方只能拿 songmid 拼 filename，服务端命中不了就只回 RS02。
+    /* 第一层：media_mid 缺口。musicu 列表一般带 media_mid，但老记录/老缓存里的条目
+       只有 songmid，调用方拿 songmid 拼 filename，服务端命中不了就只回 RS02。
        这里按 songmid 查一次详情把 media_mid 补上，能补出别的值就重取一轮。 */
     let mediaFix = '';
     if (media === m) {
       mediaFix = await qqSongMediaMid(m);
       if (mediaFix && mediaFix !== media) {
         media = mediaFix;
-        attempts = buildAttempts();
+        attempts = planAttempts();
         await runAll();
         if (netErr) {
           return { ok: false, state: QQ_STATE.net, error: netErr.error, guid, songmid: m, mediaMid: media };
@@ -572,7 +617,10 @@ export async function qqVkey(cfg, mid, opts = {}) {
       }
     }
     /* 第二层：还是只有试听 → 核会员。到期就不折腾；没到期（或票据废到查不出来）→ 续票重试。 */
-    const recheck = await qqPreviewRecheck(cfg);
+    /* 4.0.29（用户口径）：明确没会员的账号，别再去查会员/续票 —— 会员歌本来就只给这 60 秒。 */
+    const recheck = freeRoute
+      ? { vip: { ok: true, expired: true, endDate: vipNow.endDate || '', at: 0 }, relogin: null, retried: false, needLogin: false }
+      : await qqPreviewRecheck(cfg);
     if (recheck.retried) {
       await runAll();
       if (netErr) {
@@ -611,7 +659,7 @@ export async function qqVkey(cfg, mid, opts = {}) {
 
 /**
  * 按 songmid 查详情，只为拿 media_mid。
- * 老搜索接口（search_for_qq_cp）回退时列表里没有这个字段，缺了就只能拿 songmid 拼 filename，
+ * 列表或老记录里没有这个字段时，只能拿 songmid 拼 filename，
  * 服务端命中不了 → 会员歌只回 60 秒试听。这个详情接口匿名可用。
  */
 async function qqSongMediaMid(mid) {
@@ -648,6 +696,7 @@ export function qqLoginExpiredHint(cfg, opts = {}) {
   const endDate = v && v.ok && v.endDate ? String(v.endDate) : '';
   const live = Boolean(endDate) && v.expired !== true && endDate >= new Date().toISOString().slice(0, 10);
   if (live) {
+    markAuthLost('qq', `会员到 ${endDate} 仍有效，cookie 过期或换设备`);
     return {
       state: QQ_STATE.expired,
       needLogin: true,
@@ -656,10 +705,10 @@ export function qqLoginExpiredHint(cfg, opts = {}) {
       text: `QQ 音乐登录已失效（会员到 ${endDate} 仍有效）：cookie 过期或换设备了，重新点「登录并获取」`,
     };
   }
+  markAuthLost('qq', 'cookie 过期或换设备');
   return {
     state: QQ_STATE.expired,
     needLogin: true,
-    vipEnd: endDate,
     live: false,
     text: qqStateText(QQ_STATE.expired),
   };
@@ -753,6 +802,10 @@ export async function qqFetchLogin(ctx, cfg, opts = {}) {
   if (probe.ok) {
     persist(ctx, cfg, patch);
     Object.assign(cfg || {}, patch);
+    /* 4.0.29：验活通过 = 登录又通了，把账号卡上的「登录已失效」撤掉 */
+    try { markAuthOk('qq'); } catch { /* 不影响登录 */ }
+    /* 4.0.29（用户口径）：登录成功时自动把会员到期日刷新一次（不登录就不动缓存）。 */
+    try { await qqVipInfo(trial, { force: true }); } catch { /* 查不到就用旧缓存 */ }
   }
   return {
     ok: probe.ok,
@@ -771,6 +824,7 @@ export function qqClear(ctx, cfg) {
   const patch = { qqUin: '', qqKeyst: '', qqEuIn: '', qqLoginAt: 0 };
   persist(ctx, cfg, patch);
   Object.assign(cfg || {}, patch);
+  try { markAuthOk('qq'); } catch { /* 清掉登录态顺带撤标记 */ }
   return { ok: true, cleared: true };
 }
 
@@ -801,6 +855,21 @@ export function qqVipCached(uin) {
   if (!c || !c.ok) return null;
   if (uin && String(c.uin) !== String(uin)) return null;
   return c;
+}
+
+/**
+ * 4.0.29（用户口径「用 QQ 会员判断，没会员只走免费链」）：
+ * 只读本地会员缓存，不发请求 —— 播放链路要在**开头**就知道该不该去碰 VIP 档。
+ * 返回 { known, live, endDate }：known=false 表示还没查过（不能当成没会员）。
+ */
+export function qqVipLive(cfg) {
+  let v = null;
+  try { v = qqVipCached(qqUin(cfg || {})); } catch { v = null; }
+  if (!v || !v.ok) return { known: false, live: false, endDate: '' };
+  const endDate = String(v.endDate || '');
+  const live = Boolean(endDate) && v.expired !== true
+    && endDate >= new Date().toISOString().slice(0, 10);
+  return { known: true, live, endDate };
 }
 
 /**
@@ -917,6 +986,10 @@ export function qqSnapshot(cfg) {
     mpvPath: mpvExe(),
     /* 0.2.70：会员到期（只读缓存，面板收起时也要能一眼看到；真去查走 qqVip 命令）。 */
     vip: has ? qqVipCached(uin) : null,
+    /* 4.0.29（用户口径）：放歌时被服务端拒过登录态 —— 账号卡那一行要挂「登录已失效」 */
+    loginLost: Boolean(authLostOf('qq')),
+    /* 最近一次验活/登录成功的时间；没有就退回「保存登录态那天验过的时间」 */
+    loginOkAt: authOkAt('qq') || (has ? (Number(c.qqLoginAt) || 0) : 0),
   };
 }
 
@@ -926,9 +999,9 @@ export function qqSnapshot(cfg) {
 
 /* 0.2.89（2026-12-01 现场）：搜「周杰伦」QQ 栏空白、点了也只有「没搜到，点这里重试」。
    根因不在面板：老的 client_search_cp 接口整条返 500（实测 3 次全是 5.1s + HTTP 500），
-   四家并行的这一栏必然空。改走 musicu.fcg 的 SearchCgiService（带 uin + authst，实测 ~290ms），
-   它还是 new_json 结构，media_mid / pay.pay_play 都在，点歌不用再补搜。
-   没带凭据（或 musicu 抽风）时退回公共的 search_for_qq_cp（~250ms，字段是老结构，media_mid 缺）。 */
+   四家并行的这一栏必然空。现在只走 musicu.fcg 的 SearchCgiService（够用：匿名 GET 也能搜，
+   实测 ~200ms；带 uin + authst 就是登录态），new_json 结构，media_mid / pay.pay_play 都在，
+   点歌不用再补搜。老的 soso 公共口已整条删除，不再兜底。 */
 function mapMusicu(s) {
   const pay = s.pay || {};
   return {
@@ -946,16 +1019,30 @@ function mapMusicu(s) {
   };
 }
 
-async function searchMusicu(kw, page, n, uin, authst) {
-  const res = await fetch(MUSICU, {
-    method: 'POST',
-    headers: { 'User-Agent': NET_UA, Referer: 'https://y.qq.com/', 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      comm: { ct: 11, cv: '1003006', v: '1003006', format: 'json', uin: str(uin), qq: str(uin), authst: str(authst) },
-      req_1: { module: 'music.search.SearchCgiService', method: 'DoSearchForQQMusicDesktop', param: { query: kw, num_per_page: n, page_num: page, search_type: 0 } },
-    }),
-    signal: AbortSignal.timeout(8000),
-  });
+async function musicuOnce(kw, page, n, uin, authst) {
+  /* 2026-12-14 实测：老的公共口 c.y.qq.com/soso/* 全挂（三条路径都 HTTP 500，返空），
+     而 musicu 的 SearchCgiService **不带凭据也能搜**（ct:11 + cv:1003006，10 条/45507 总量）。
+     空 uin/authst 不能塞进 comm（塞了会回 code 2001），所以有凭据才带。 */
+  const comm = { ct: 11, cv: '1003006', v: '1003006', format: 'json' };
+  if (str(uin)) { comm.uin = str(uin); comm.qq = str(uin); }
+  if (str(authst)) comm.authst = str(authst);
+  const payload = {
+    comm,
+    req_1: { module: 'music.search.SearchCgiService', method: 'DoSearchForQQMusicDesktop', param: { query: kw, num_per_page: n, page_num: page, search_type: 0 } },
+  };
+  /* 没凭据只能走 GET：同一份 body 用 POST 发会回 code 2001（实测）。 */
+  const anon = !str(uin);
+  const res = anon
+    ? await fetch(`${MUSICU}?format=json&data=${encodeURIComponent(JSON.stringify(payload))}`, {
+      headers: { 'User-Agent': NET_UA, Referer: 'https://y.qq.com/' },
+      signal: AbortSignal.timeout(8000),
+    })
+    : await fetch(MUSICU, {
+      method: 'POST',
+      headers: { 'User-Agent': NET_UA, Referer: 'https://y.qq.com/', 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(8000),
+    });
   if (!res.ok) throw new Error(`搜索接口 HTTP ${res.status}`);
   const j = await res.json();
   const code = Number(j && j.req_1 && j.req_1.code);
@@ -966,34 +1053,22 @@ async function searchMusicu(kw, page, n, uin, authst) {
   return { total: Number(d.meta && d.meta.estimate_sum) || list.length, list };
 }
 
-/** 老接口那套字段（songmid/songname/albumname/pay.payplay），只在 musicu 不可用时用。 */
-async function searchPublic(kw, page, n) {
-  const q = `p=${page}&n=${n}&w=${encodeURIComponent(kw)}&format=json&cr=1`;
-  const res = await fetch(`${SEARCH_API}?${q}`, {
-    headers: { 'User-Agent': NET_UA, Referer: 'https://y.qq.com/' },
-    signal: AbortSignal.timeout(8000),
-  });
-  if (!res.ok) throw new Error(`搜索接口 HTTP ${res.status}`);
-  const j = await res.json();
-  const d = (j && j.data) || {};
-  const song = (d.song && d.song.list) || [];
-  const list = song.map((s) => {
-    const pay = s.pay || {};
-    return {
-      songid: String(s.songid || s.id || ''),
-      songmid: str(s.songmid || s.mid),
-      /* 老结构没有 media_mid；playerplay 那边缺了会先用 songmid 顶。 */
-      mediaMid: str((s.file && (s.file.media_mid || s.file.mediaMid)) || s.strMediaMid || ''),
-      name: str(s.songname || s.name || s.title),
-      singer: (s.singer || []).map((x) => str(x && x.name ? x.name : x)).filter(Boolean).join(' / '),
-      album: str(s.albumname || (s.album && (s.album.name || s.album.title)) || ''),
-      duration: Number(s.interval) || 0,
-      needPay: Number(pay.payplay != null ? pay.payplay : pay.pay_play) === 1,
-      payplay: Number(pay.payplay != null ? pay.payplay : pay.pay_play) || 0,
-      albumMid: str((s.album && (s.album.mid || s.album.albumMid)) || s.albummid || ''),
-    };
-  }).filter((x) => x.songmid);
-  return { total: Number((d.song && d.song.totalnum) || list.length), list };
+/* 2026-12-14：只留 musicu 一条链路（老的 soso 公共口已删）。
+   QQ 对匿名请求有随机风控（同一份请求间或回 code 2001），所以空结果就换个间隔重试两次。 */
+async function searchMusicu(kw, page, n, uin, authst) {
+  let lastErr = null;
+  for (let attempt = 1; attempt <= 3; attempt += 1) {
+    try {
+      const r = await musicuOnce(kw, page, n, uin, authst);
+      if (r.list.length || attempt === 3) return r;
+    } catch (e) {
+      lastErr = e;
+      if (attempt === 3) break;
+    }
+    await new Promise((x) => setTimeout(x, attempt === 1 ? 400 : 1200));
+  }
+  if (lastErr) throw lastErr;
+  return { total: 0, list: [] };
 }
 
 export async function qqSearch(keyword, opts = {}) {
@@ -1004,15 +1079,11 @@ export async function qqSearch(keyword, opts = {}) {
   const uin = str(opts.uin || opts.qqUin);
   const authst = str(opts.keyst || opts.qqKeyst);
 
-  if (uin && authst) {
-    try {
-      const r = await searchMusicu(kw, page, n, uin, authst);
-      if (r.list.length) return { ok: true, keyword: kw, page, total: r.total, list: r.list };
-    } catch { /* 下面走公共接口 */ }
-  }
+  /* 只走 musicu（有凭据走登录态，没凭据匿名 GET）；老的 soso 公共口已删。 */
   try {
-    const r = await searchPublic(kw, page, n);
-    return { ok: true, keyword: kw, page, total: r.total, list: r.list };
+    const r = await searchMusicu(kw, page, n, uin, authst);
+    if (r.list.length) return { ok: true, keyword: kw, page, total: r.total, list: r.list };
+    return { ok: false, error: '没搜到（QQ 侧可能刚好风控，稍后再试）', keyword: kw, page, total: r.total, list: [] };
   } catch (e) {
     return { ok: false, error: String((e && e.message) || e) };
   }

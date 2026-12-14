@@ -301,7 +301,9 @@ function saveVec() {
 }
 
 const joinUrl = (base, p) => String(base || 'http://127.0.0.1:11434').replace(/\/+$/, '') + p;
-const modelOf = (cfg) => String((cfg && cfg.embedModel) || '').trim() || 'bge-m3:latest';
+/* 4.0.29：以前没填向量模型也默认用 bge-m3:latest 去打接口 —— 机器上没装这个模型，
+   每轮都在报错。现在空就是空，下面几个入口先看这一句，没有就直接不算。 */
+const modelOf = (cfg) => String((cfg && cfg.embedModel) || '').trim();
 
 const cos = (a, b) => {
   if (!a || !b || a.length !== b.length) return -1;
@@ -314,6 +316,7 @@ const cos = (a, b) => {
 async function embedBatch(texts, cfg) {
   const base = joinUrl(cfg && cfg.ollamaUrl, '/api/embed');
   const model = modelOf(cfg);
+  if (!model) return false;
   const store = loadVec();
   let r;
   try {
@@ -343,6 +346,7 @@ async function embedBatch(texts, cfg) {
 
 /** 保证这些句子都有向量；返回 {ok, getVec} */
 async function ensureVecs(texts, cfg) {
+  if (!modelOf(cfg)) return { ok: false, getVec: () => null };
   alignVec(cfg);
   const store = loadVec();
   const model = modelOf(cfg);
@@ -364,6 +368,8 @@ async function ensureVecs(texts, cfg) {
  * 用户第一句就不用等模型加载。失败静默返回，不挡启动、不影响判定。
  */
 export async function warmVecs(cfg) {
+  /* 没有向量模型：不预热、不建库、不打接口，直接如实返回。 */
+  if (!modelOf(cfg)) return { ok: false, added: 0, total: 0, rebuilt: false, reason: 'no-embed' };
   const rebuilt = alignVec(cfg);
   const texts = [...new Set(CAPS.flatMap((c) => c.examples || []))];
   const store = loadVec();
