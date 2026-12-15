@@ -4,7 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>陪听</title>
-<style>/*
+<style>
+/*
  * AI点歌面板的少量样式。其余视觉全部走宿主组件库（ctx.ui），
  * 这里只补三件宿主没提供的东西：歌名标题的「可点」感觉、hover 反馈、播放中状态。
  *
@@ -153,6 +154,7 @@
 .np-ctl-src2.ne, .npr-psrc2.ne { border-color: rgba(198, 47, 47, .35); color: #a83a34; }
 .np-ctl-src2.kg, .npr-psrc2.kg { border-color: rgba(44, 162, 240, .4); color: #1e7fb8; }
 .np-ctl-src2.qq, .npr-psrc2.qq { border-color: rgba(49, 194, 124, .4); color: #1a8f5a; }
+.np-ctl-src2.qs, .npr-psrc2.qs { border-color: rgba(240, 51, 74, .4); color: #c22b40; }
 .np-ctl-src2[hidden], .npr-psrc2[hidden] { display: none; }
 /* 识别源（0.1.37 用户口径：这首是从哪个识别源认出来的要标出来） */
 .np-ctl-via {
@@ -1223,7 +1225,7 @@
 .np-sr-chip:hover { border-color: var(--accent, #f97316); color: var(--accent, #f97316); }
 .np-sr-chip-x { margin-left: auto; border-style: dashed; }
 
-.np-sr-cols { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; align-items: start; }
+.np-sr-cols { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; align-items: start; }
 .np-sr-col {
   display: flex;
   flex-direction: column;
@@ -1406,6 +1408,7 @@
   --npr-ne: #c62f2f;
   --npr-kg: #2ca2f0;
   --npr-qq: #31c27c;
+  --npr-qs: #f0334a;
   --npr-side: #f7f8fa;
   --npr-line: #f1f2f4;
   --npr-zebra: #fafbfc;
@@ -1612,6 +1615,20 @@
 .npr .npr-schip-qq .npr-sic { background: #31c27c; }
 .npr .npr-srank { color: var(--npr-sub); font-size: 10.5px; }
 .npr .npr-cmct { font-size: 10.5px; color: var(--npr-sub); }
+/* 4.0.30（用户口径）：上一条标签写清「这是哪个榜的第几名」——
+   榜名给足宽度（最多占这一侧的 42%），太长就省略号，序号带榜长「第x/共y」。 */
+.npr .npr-cmboard {
+  max-width: 50%;
+  padding: 2px 7px;
+  border: 1px solid var(--npr-line, #e5e7eb);
+  border-radius: 999px;
+  background: #f7f8fa;
+  color: var(--npr-sub);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 11px;
+}
 .npr .npr-cmsep { display: inline-block; width: 5px; }
 /* 行里的歌名块改成按钮（原来整行一个按钮，现在左右分开点） */
 .npr .npr-crmain {
@@ -1716,7 +1733,8 @@
 /* 全网搜索：三栏并排卡片，一栏一家，栏头一条平台色（网易云红 / 酷狗蓝 / QQ 绿） */
 .npr-netcols {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-rows: repeat(2, minmax(0, 1fr));
   gap: 10px;
   padding: 10px 12px 12px;
   height: 100%;
@@ -1749,9 +1767,11 @@
 .npr-netcol.ne .npr-nethd i { background: var(--npr-ne); }
 .npr-netcol.kg .npr-nethd i { background: var(--npr-kg); }
 .npr-netcol.qq .npr-nethd i { background: var(--npr-qq); }
+.npr-netcol.qs .npr-nethd i { background: var(--npr-qs); }
 .npr-netcol.ne .npr-netnm { color: #a82828; }
 .npr-netcol.kg .npr-netnm { color: #1c7fbf; }
 .npr-netcol.qq .npr-netnm { color: #1f9a61; }
+.npr-netcol.qs .npr-netnm { color: #c22b40; }
 .npr-netnm { font-size: 12px; font-weight: 600; }
 .npr-netcnt {
   margin-left: auto;
@@ -1826,7 +1846,7 @@
 }
 .npr-nd { flex: 0 0 auto; font-size: 10.5px; color: var(--npr-sub); font-variant-numeric: tabular-nums; }
 @media (max-width: 661px) {
-  .npr-netcols { grid-template-columns: minmax(0, 1fr); }
+  .npr-netcols { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; }
   .npr-netcol { max-height: none; }
 }
 /* 搜索历史行（本地 / 全网各 10 条） */
@@ -1979,6 +1999,7 @@
 .npr-tag.ne { background: rgba(198, 47, 47, .78); }
 .npr-tag.kg { background: rgba(44, 162, 240, .8); }
 .npr-tag.qq { background: rgba(49, 194, 124, .8); }
+.npr-tag.qs { background: rgba(240, 51, 74, .85); }
 .npr-n, .npr-du, .npr-dt {
   flex: 0 0 62px;
   /* 横向 padding 跟表头 .npr-th 的 8px 保持一致 —— 右边缘才跟表头对得上 */
@@ -2146,6 +2167,7 @@
 .npr-psrc.ne { background: rgba(198, 47, 47, .1); color: #a83a34; }
 .npr-psrc.kg { background: rgba(44, 162, 240, .12); color: #1e7fb8; }
 .npr-psrc.qq { background: rgba(49, 194, 124, .13); color: #1a8f5a; }
+.npr-psrc.qs { background: rgba(240, 51, 74, .13); color: #c22b40; }
 .npr-psrc[hidden] { display: none; }
 /* 4.0.0：`.npr-psrc2` 的样式已与 `.np-ctl-src2` 合并到文件上部（同一组选择器），
    这里不再重复定义 —— 原来两处各写一份，改一处忘一处就是两条标签长得不一样。 */
@@ -2283,6 +2305,7 @@
 .npr-qtag.ne { background: rgba(198, 47, 47, .82); }
 .npr-qtag.kg { background: rgba(44, 162, 240, .85); }
 .npr-qtag.qq { background: rgba(49, 194, 124, .85); }
+.npr-qtag.qs { background: rgba(240, 51, 74, .9); }
 .npr-qar { font-size: 11.5px; color: var(--npr-sub); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .npr-qgo {
   flex: 0 0 auto;
@@ -2394,7 +2417,7 @@
 .np-ly-th-sw { flex: 0 0 auto; width: 16px; height: 16px; border-radius: 4px; border: 1px solid rgba(127,127,127,.45); }
 .np-ly-th-key { flex: 1 1 auto; min-width: 0; font-size: 11px; font-family: Consolas, "Cascadia Mono", monospace; color: #8a8f98; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .np-ly-th-more { flex: 0 0 auto; font-size: 11px; color: #8a8f98; }
-.np-ly-th-tray { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; padding: 4px 2px 8px; }
+.np-ly-th-tray { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; padding: 4px 2px 8px; }
 .np-ly-th-sc { display: flex; align-items: center; gap: 4px; min-width: 0; padding: 3px 5px; border-radius: 6px; border: 1px solid rgba(127,127,127,.22); cursor: pointer; font-size: 11px; }
 .np-ly-th-sc:hover { border-color: rgba(217,45,122,.5); }
 .np-ly-th-sc.on { border-color: rgba(217,45,122,.85); background: rgba(217,45,122,.12); }
@@ -2618,6 +2641,8 @@
   display: flex;
   align-items: center;
 }
+
+
 </style>
 <style>
 html, body { margin: 0; height: 100%; background: #f7f8fa;
@@ -2788,11 +2813,17 @@ function idsForSource(it, s) {
     if (!hash && !mixSongId) return { id: '', carry: {} };
     return { id: mixSongId || hash, carry: { hash, albumId, mixSongId } };
   }
+  if (s === 'qishui') {
+    /* 汽水只要那串数字 track_id（页面里可能叫 id / qsId）。 */
+    const id = pick(o.qsId, o.id);
+    if (!/^\d{6,}$/.test(id)) return { id: '', carry: {} };
+    return { id, carry: { id, qsId: id } };
+  }
   const id = pick(o.id, c.id);
   return id ? { id, carry: { id } } : { id: '', carry: {} };
 }
 
-const PLAY_ID_KEYS = ['id', 'hash', 'albumId', 'mixSongId', 'highHash', 'sqHash', 'songmid', 'mediaMid'];
+const PLAY_ID_KEYS = ['id', 'hash', 'albumId', 'mixSongId', 'highHash', 'sqHash', 'songmid', 'mediaMid', 'qsId'];
 
 function playArgsOf(item, extra = {}) {
   const it = item || {};
@@ -2954,7 +2985,7 @@ function friendlyErr(msg, zh) {
 /** 2026-12-06（用户口径）：在「网易云 / 酷狗 / QQ」某一栏点歌失败时，别把后端的原始报错
  *  （「这一版没有酷狗 hash，放不了」）念给用户听，直接说清两件事：
  *  这个源没有这首歌 / 这个源要 VIP，然后让他换其他源。 */
-const FAIL_SRC_NAME = { netease: '网易云', kugou: '酷狗', qq: 'QQ音乐' };
+const FAIL_SRC_NAME = { netease: '网易云', kugou: '酷狗', qq: 'QQ音乐', qishui: '汽水' };
 function explainFail(msg, srcWant, zh) {
   const s = String(msg == null ? '' : msg).trim();
   if (!srcWant || !FAIL_SRC_NAME[srcWant]) return friendlyErr(s, zh);
@@ -3214,24 +3245,29 @@ function createPlayerBar(ctx, opts = {}) {
     pNm.textContent = title || (zh ? '没在放歌' : 'Nothing playing');
     pAr.textContent = artist;
     const localLabel = zh ? 'MPV · 本地' : 'MPV · Local';
-    const pkSrc = String((n && n.source) || '');
-    const pkAlias = localNow ? '' : ({ netease: 'ne', kugou: 'kg', qq: 'qq' }[pkSrc] || '');
+    const pkSrc = String((n && (n.cfgSource || n.source)) || '');
+    const pkAlias = localNow ? '' : ({ netease: 'ne', kugou: 'kg', qq: 'qq', qishui: 'qs' }[pkSrc] || '');
+    /* 4.0.30（用户口径）：第一颗标签写播放器卡里选的那一档；临时接管只影响第二颗。 */
+    const cfgLabel = String((n && (zh ? (n.cfgLabel || '') : (n.cfgLabelEn || n.cfgLabel || ''))) || '');
+    const forced = Boolean(cfgLabel) && String((n && n.cfgBackend) || '') !== String((n && n.backend) || '');
     const pkLabel = localNow ? localLabel
-      : String((n && (zh ? (n.label || n.backend) : (n.labelEn || n.label || n.backend))) || '');
+      : (forced
+        ? cfgLabel
+        : String((n && (zh ? (n.label || n.backend) : (n.labelEn || n.label || n.backend))) || ''));
     pSrcTag.textContent = pkLabel;
     pSrcTag.hidden = !pkLabel;
-    pSrcTag.classList.remove('ne', 'kg', 'qq');
+    pSrcTag.classList.remove('ne', 'kg', 'qq', 'qs');
     if (pkAlias) pSrcTag.classList.add(pkAlias);
     const trSrc = String((n && n.trackSource) || '');
-    const trAlias = { netease: 'ne', kugou: 'kg', qq: 'qq' }[trSrc] || '';
+    const trAlias = { netease: 'ne', kugou: 'kg', qq: 'qq', qishui: 'qs' }[trSrc] || '';
     const trName = zh
-      ? ({ netease: '网易云', kugou: '酷狗', qq: 'QQ音乐' }[trSrc] || '')
-      : ({ netease: 'NetEase', kugou: 'Kugou', qq: 'QQ' }[trSrc] || '');
+      ? ({ netease: '网易云', kugou: '酷狗', qq: 'QQ音乐', qishui: '汽水' }[trSrc] || '')
+      : ({ netease: 'NetEase', kugou: 'Kugou', qq: 'QQ', qishui: 'Qishui' }[trSrc] || '');
     const isMpvNow = String((n && n.backend) || '').startsWith('mpv');
     const trLabel = localNow ? localLabel : (trName ? `${isMpvNow ? 'MPV · ' : ''}${trName}` : '');
     pSrcTag2.textContent = trLabel;
     pSrcTag2.hidden = !trLabel;
-    pSrcTag2.classList.remove('ne', 'kg', 'qq');
+    pSrcTag2.classList.remove('ne', 'kg', 'qq', 'qs');
     if (trAlias) pSrcTag2.classList.add(trAlias);
     pIconPlay.style.display = playing ? 'none' : '';
     pIconPause.style.display = playing ? '' : 'none';
@@ -3467,7 +3503,7 @@ function createPlayerBar(ctx, opts = {}) {
       const line1 = el('span', 'npr-qn');
       line1.append(el('span', 'npr-qnm', x.title || ''));
       const srcKey = String(x.source || '').toLowerCase();
-      const tagTxt = ({ netease: '网易云', kugou: '酷狗', qq: 'QQ' })[srcKey] || '';
+      const tagTxt = ({ netease: '网易云', kugou: '酷狗', qq: 'QQ', qishui: '汽水' })[srcKey] || '';
       if (tagTxt) line1.append(el('span', `npr-qtag ${srcKey === 'netease' ? 'ne' : srcKey}`, tagTxt));
       const del = el('button', 'npr-qdel');
       del.type = 'button';
@@ -3838,7 +3874,7 @@ globalThis.__NPR_PANELS__ = {
         let cur = null;       // ctl 状态
         let seen = '';        // 当前曲 key，用来判断列表高亮
 
-        const SRC_TAG = { ne: zh ? '网易云' : 'NE', kg: zh ? '酷狗' : 'KG', qq: 'QQ' };
+        const SRC_TAG = { ne: zh ? '网易云' : 'NE', kg: zh ? '酷狗' : 'KG', qq: 'QQ', qs: zh ? '汽水' : 'QS' };
         /* 同一份代码也跑在「网页版」里（见 _build_web.mjs 的假 ctx）：
            网页比宿主面板宽，能摆三列时长，所以这里留一个开关分开画。 */
         const isWeb = !!(ctx && ctx.web);
@@ -3846,10 +3882,11 @@ globalThis.__NPR_PANELS__ = {
         /* ---------- 数据归一 ---------- */
         const srcsOf = (x) => {
           const out = new Set();
-          const map = { netease: 'ne', kugou: 'kg', qq: 'qq' };
+          const map = { netease: 'ne', kugou: 'kg', qq: 'qq', qishui: 'qs' };
           for (const c of (x && x.clients) || []) {
             const t = String(c);
-            if (t.includes('qq')) out.add('qq');
+            if (t.includes('qishui')) out.add('qs');
+            else if (t.includes('qq')) out.add('qq');
             else if (t.includes('kugou')) out.add('kg');
             else out.add('ne');
           }
@@ -3860,8 +3897,8 @@ globalThis.__NPR_PANELS__ = {
            2026-12-05 用户口径：
              · 记忆页（宿主面板）时长列 → 只显示「当前播放器音源」那一份，缺的就留空；
              · 网页版 → 三列全摆出来，点任意一个时间 → 用当前音源直接把这首放起来。 */
-        const DUR_SRC = ['netease', 'kugou', 'qq'];
-        const DUR_TAG = { netease: zh ? '网易云' : 'NE', kugou: zh ? '酷狗' : 'KG', qq: 'QQ' };
+        const DUR_SRC = ['netease', 'kugou', 'qq', 'qishui'];
+        const DUR_TAG = { netease: zh ? '网易云' : 'NE', kugou: zh ? '酷狗' : 'KG', qq: 'QQ', qishui: zh ? '汽水' : 'QS' };
         /* 播放条上那颗小标签的文案（`ctlState.label`，如「MPV · 酷狗」），点歌弹提示也用它 */
         let curPlayerLabel = '';
         /** 点某一首时「用什么放」的人话：跟当前播放器同源就照抄标签，否则按 MPV·源 推一个 */
@@ -3874,7 +3911,7 @@ globalThis.__NPR_PANELS__ = {
         /* 左栏那三栏（网易云 / 酷狗 / QQ音乐）对应的完整源名。
            2026-12-06（用户口径）：点了哪一栏，栏里的歌就用哪一家的源放，
            时长列也只显示这一家记到的；不再跟着「播放器」卡里选的档位走。 */
-        const NAV_SRC = { ne: 'netease', kg: 'kugou', qq: 'qq' };
+        const NAV_SRC = { ne: 'netease', kg: 'kugou', qq: 'qq', qs: 'qishui' };
         const durSec = (x, k) => Number((x && x.durByClient && x.durByClient[k] && x.durByClient[k].sec) || 0);
         const nowDurSrc = () => {
           const s = String((snap && snap.playerSource) || '');
@@ -3897,7 +3934,8 @@ globalThis.__NPR_PANELS__ = {
           if (!cs.length) return '';
           if (cs.includes('ne')) return 'netease';
           if (cs.includes('kg')) return 'kugou';
-          return 'qq';
+          if (cs.includes('qq')) return 'qq';
+          return 'qishui';
         };
         /* 这一栏的源手上有没有能直放的 ID（规则照抄后端 playerplay 的判定）：
            网易云认数字 songId；酷狗只认 32 位 hash；QQ 认 songmid。
@@ -3988,6 +4026,7 @@ globalThis.__NPR_PANELS__ = {
         navItem('ne', zh ? '网易云' : 'NetEase', null, 'var(--npr-ne)');
         navItem('kg', zh ? '酷狗' : 'Kugou', null, 'var(--npr-kg)');
         navItem('qq', 'QQ音乐', null, 'var(--npr-qq)');
+        navItem('qs', zh ? '汽水' : 'Qishui', null, 'var(--npr-qs)');
 
         const foot = el('div', 'npr-foot', '');
         side.append(foot);
@@ -4271,7 +4310,7 @@ globalThis.__NPR_PANELS__ = {
               pCv.dataset.ca = String((n && n.artist) || '');
               /* 4.0.0：补图只去这首自己那一家的搜索里找 */
               const s1 = String((n && (n.trackSource || n.source)) || '').toLowerCase();
-              if (s1 === 'netease' || s1 === 'kugou' || s1 === 'qq') pCv.dataset.cs = s1;
+              if (s1 === 'netease' || s1 === 'kugou' || s1 === 'qq' || s1 === 'qishui') pCv.dataset.cs = s1;
               else if (pCv.dataset.cs) delete pCv.dataset.cs;
               const kk = keyOfBox(pCv);
               if (coverKeyCache.has(kk)) setCoverImg(pCv, coverKeyCache.get(kk));
@@ -4284,31 +4323,36 @@ globalThis.__NPR_PANELS__ = {
           /* #77：本地文件放的那首写「MPV · 本地」，两条标签都一样。 */
           const localNow = n && n.localFile === true;
           const localLabel = zh ? 'MPV · 本地' : 'MPV · Local';
-          const pkSrc = String((n && n.source) || '');
-          const pkAlias = localNow ? '' : ({ netease: 'ne', kugou: 'kg', qq: 'qq' }[pkSrc] || '');
+          const pkSrc = String((n && (n.cfgSource || n.source)) || '');
+          const pkAlias = localNow ? '' : ({ netease: 'ne', kugou: 'kg', qq: 'qq', qishui: 'qs' }[pkSrc] || '');
+          /* 4.0.30（用户口径）：第一颗标签写播放器卡里选的那一档；临时接管只影响第二颗。 */
+          const cfgLabel = String((n && (zh ? (n.cfgLabel || '') : (n.cfgLabelEn || n.cfgLabel || ''))) || '');
+          const forced = Boolean(cfgLabel) && String((n && n.cfgBackend) || '') !== String((n && n.backend) || '');
           const pkLabel = localNow
             ? localLabel
-            : String((n && (zh ? (n.label || n.backend) : (n.labelEn || n.label || n.backend))) || '');
+            : (forced
+              ? cfgLabel
+              : String((n && (zh ? (n.label || n.backend) : (n.labelEn || n.label || n.backend))) || ''));
           pSrcTag.textContent = pkLabel;
           curPlayerLabel = pkLabel;
           pSrcTag.hidden = !pkLabel;
-          pSrcTag.classList.remove('ne', 'kg', 'qq');
+          pSrcTag.classList.remove('ne', 'kg', 'qq', 'qs');
           if (pkAlias) pSrcTag.classList.add(pkAlias);
-          pSrcTag.title = pkLabel
-            ? (zh ? `当前播放器：${pkLabel}` : `Player: ${pkLabel}`)
-            : '';
+          pSrcTag.title = forced
+            ? (zh ? `播放器卡选的是「${cfgLabel}」，这首临时交给「${String((n && n.label) || '')}」放` : `Selected: ${cfgLabel}`)
+            : (pkLabel ? (zh ? `当前播放器：${pkLabel}` : `Player: ${pkLabel}`) : '');
           /* 第二条：实际音源（`ctlState.trackSource` 是这首真正从哪家取的链）。
              取不到就藏起来，绝不用档位去冒充。 */
           const trSrc = String((n && (n.trackSource || '')) || '');
-          const trAlias = { netease: 'ne', kugou: 'kg', qq: 'qq' }[trSrc] || '';
+          const trAlias = { netease: 'ne', kugou: 'kg', qq: 'qq', qishui: 'qs' }[trSrc] || '';
           const trName = zh
-            ? ({ netease: '网易云', kugou: '酷狗', qq: 'QQ音乐' }[trSrc] || '')
-            : ({ netease: 'NetEase', kugou: 'Kugou', qq: 'QQ' }[trSrc] || '');
+            ? ({ netease: '网易云', kugou: '酷狗', qq: 'QQ音乐', qishui: '汽水' }[trSrc] || '')
+            : ({ netease: 'NetEase', kugou: 'Kugou', qq: 'QQ', qishui: 'Qishui' }[trSrc] || '');
           const isMpvNow = String((n && n.backend) || '').startsWith('mpv');
           const trLabel = localNow ? localLabel : (trName ? `${isMpvNow ? 'MPV · ' : ''}${trName}` : '');
           pSrcTag2.textContent = trLabel;
           pSrcTag2.hidden = !trLabel;
-          pSrcTag2.classList.remove('ne', 'kg', 'qq');
+          pSrcTag2.classList.remove('ne', 'kg', 'qq', 'qs');
           if (trAlias) pSrcTag2.classList.add(trAlias);
           pSrcTag2.title = trLabel
             ? (zh ? `这首实际在放的音源：${trLabel}` : `Actual source: ${trLabel}`)
@@ -4438,7 +4482,7 @@ globalThis.__NPR_PANELS__ = {
             /* 2026-12-05（用户口径）：点的是哪一栏，就用那一家的 MPV 后端放 ——
                只把 source 传下去是不够的（后端只认 forceBackend），
                否则点网易云的记录会拿网易云 id 去当前那档（酷狗）找，直接报「没有这个源」。 */
-            const FB = { netease: 'mpv-netease', kugou: 'mpv-kugou', qq: 'mpv-qq' };
+            const FB = { netease: 'mpv-netease', kugou: 'mpv-kugou', qq: 'mpv-qq', qishui: 'mpv-qishui' };
             const fb = (srcWant && FB[srcWant]) ? FB[srcWant] : '';
             /* 2026-12-06（用户口径）：在网易云 / 酷狗 / QQ 某一栏里点歌，就用那一栏的源放。
                但那一栏要是没有自己的 ID（比如这首只在网易云听过，却在酷狗栏里点到），
@@ -4575,7 +4619,7 @@ globalThis.__NPR_PANELS__ = {
           }
           if (nav === 'count') return reqs();
           let list = songs();
-          if (nav === 'ne' || nav === 'kg' || nav === 'qq') list = list.filter((x) => srcsOf(x).includes(nav));
+          if (NAV_SRC[nav]) list = list.filter((x) => srcsOf(x).includes(nav));
           return list;
         };
 
@@ -4586,6 +4630,7 @@ globalThis.__NPR_PANELS__ = {
           ne: zh ? '网易云' : 'NetEase',
           kg: zh ? '酷狗' : 'Kugou',
           qq: 'QQ音乐',
+          qs: zh ? '汽水' : 'Qishui',
         };
 
         const renderArtists = () => {
@@ -4673,6 +4718,7 @@ globalThis.__NPR_PANELS__ = {
           netease: zh ? '网易云音乐' : 'NetEase',
           kugou: zh ? '酷狗音乐' : 'Kugou',
           qq: zh ? 'QQ 音乐' : 'QQ Music',
+          qishui: zh ? '汽水音乐' : 'Qishui',
         };
         const netRowOf = (k, x) => {
           const item = {
@@ -4784,7 +4830,7 @@ globalThis.__NPR_PANELS__ = {
             kwText.trim(),
             String(rows.length),
             String(netWhy || ''),
-            ...['netease', 'kugou', 'qq'].map((k) => {
+            ...['netease', 'kugou', 'qq', 'qishui'].map((k) => {
               const c = cols[k] || { list: [] };
               return `${(c.list || []).length}|${String(c.error || '')}`;
             }),
@@ -4800,9 +4846,9 @@ globalThis.__NPR_PANELS__ = {
             return;
           }
           const wrap = el('div', 'npr-netcols');
-          for (const k of ['netease', 'kugou', 'qq']) {
+          for (const k of ['netease', 'kugou', 'qq', 'qishui']) {
             const c = cols[k] || { list: [], error: '' };
-            const sec = el('section', `npr-netcol ${k === 'netease' ? 'ne' : k === 'kugou' ? 'kg' : 'qq'}`);
+            const sec = el('section', `npr-netcol ${k === 'netease' ? 'ne' : k === 'kugou' ? 'kg' : k === 'qishui' ? 'qs' : 'qq'}`);
             const st = netMore[k] || { page: 1, loading: false, done: false, loaded: 0, total: 0, seen: new Set() };
             const hd = el('div', 'npr-nethd');
             const cnt = el('em', 'npr-netcnt', netCntText(st));
@@ -4858,7 +4904,7 @@ globalThis.__NPR_PANELS__ = {
           if (nav === 'count') navBtns.count.em.textContent = String(reqs().length);
           if (nav === 'listen') navBtns.listen.em.textContent = String(songs().length);
           navBtns.local.em.textContent = String((localList && localList.list && localList.list.length) || 0);
-          for (const k of ['ne', 'kg', 'qq']) {
+          for (const k of ['ne', 'kg', 'qq', 'qs']) {
             navBtns[k].em.textContent = String(songs().filter((x) => srcsOf(x).includes(k)).length);
           }
 
@@ -5024,15 +5070,15 @@ globalThis.__NPR_PANELS__ = {
           vTitle.textContent = zh ? '全网搜索' : 'Web search';
           listBox.classList.add('isnet');
           netRows = [];
-          netCols = { netease: { list: [], total: 0, error: '' }, kugou: { list: [], total: 0, error: '' }, qq: { list: [], total: 0, error: '' } };
+          netCols = { netease: { list: [], total: 0, error: '' }, kugou: { list: [], total: 0, error: '' }, qq: { list: [], total: 0, error: '' }, qishui: { list: [], total: 0, error: '' } };
           netWhy = '';
           netMore = {};
           netHand = q;
           /* 骨架一次建好：三栏位置固定，谁的货到了只往自己那一栏里填，页面不跳、不重建 */
           const wrap = el('div', 'npr-netcols');
           const box = {};
-          for (const k of ['netease', 'kugou', 'qq']) {
-            const sec = el('section', `npr-netcol ${k === 'netease' ? 'ne' : k === 'kugou' ? 'kg' : 'qq'}`);
+          for (const k of ['netease', 'kugou', 'qq', 'qishui']) {
+            const sec = el('section', `npr-netcol ${k === 'netease' ? 'ne' : k === 'kugou' ? 'kg' : k === 'qishui' ? 'qs' : 'qq'}`);
             const cnt = el('em', 'npr-netcnt', '…');
             const hd = el('div', 'npr-nethd');
             hd.append(el('i', ''), el('span', 'npr-netnm', SRC_NAME[k]), cnt);
@@ -5045,7 +5091,7 @@ globalThis.__NPR_PANELS__ = {
           }
           listBox.replaceChildren(wrap);
           /* 三家各发一次，互不等待：谁先回来谁先画自己那一栏 */
-          const fired = ['netease', 'kugou', 'qq'].map(async (k) => {
+          const fired = ['netease', 'kugou', 'qq', 'qishui'].map(async (k) => {
             try {
               const r = await ctx.invoke('netQuery', [{ kw: q, page: 1, src: k }]);
               if (my !== netToken) return;
@@ -5720,9 +5766,11 @@ globalThis.__NPR_PANELS__ = {
           'netease-client': zh ? '网易云' : 'NetEase',
           'kugou-client': zh ? '酷狗' : 'Kugou',
           'qq-client': zh ? 'QQ音乐' : 'QQ Music',
+          'qishui-client': zh ? '汽水' : 'Qishui',
           'mpv-netease': 'MPV·网易云',
           'mpv-kugou': 'MPV·酷狗',
           'mpv-qq': 'MPV·QQ音乐',
+          'mpv-qishui': 'MPV·汽水',
         };
         const tagOf = (t) => [...new Set(t && t.clients || [])]
           .map((c) => CLIENT_TAG[c] || c).filter(Boolean).join(' + ');
@@ -5837,8 +5885,8 @@ globalThis.__NPR_PANELS__ = {
          * 点 QQ 那格 → mpv-qq，点酷狗 → mpv-kugou，点网易云 → mpv-netease；
          * 跟面板当前选的那一档无关（这一下是「用这家放」，不是改默认）。
          */
-        const DUR_BACKEND = { netease: 'mpv-netease', kugou: 'mpv-kugou', qq: 'mpv-qq' };
-        const DUR_LABEL = { netease: 'MPV·网易云', kugou: 'MPV·酷狗', qq: 'MPV·QQ音乐' };
+        const DUR_BACKEND = { netease: 'mpv-netease', kugou: 'mpv-kugou', qq: 'mpv-qq', qishui: 'mpv-qishui' };
+        const DUR_LABEL = { netease: 'MPV·网易云', kugou: 'MPV·酷狗', qq: 'MPV·QQ音乐', qishui: 'MPV·汽水' };
 
         /** 格子画一次：有秒数才可点，没秒数就是一个「—」。 */
         const durPaint = (cell, sec, t) => {
@@ -6091,9 +6139,10 @@ globalThis.__NPR_PANELS__ = {
           netease: zh ? '网易云' : 'NetEase',
           kugou: zh ? '酷狗' : 'Kugou',
           qq: zh ? 'QQ 音乐' : 'QQ Music',
+          qishui: zh ? '汽水' : 'Qishui',
         };
-        const DOT = { netease: 'var(--npr-ne)', kugou: 'var(--npr-kg)', qq: 'var(--npr-qq)' };
-        const BACKEND = { netease: 'mpv-netease', kugou: 'mpv-kugou', qq: 'mpv-qq' };
+        const DOT = { netease: 'var(--npr-ne)', kugou: 'var(--npr-kg)', qq: 'var(--npr-qq)', qishui: 'var(--npr-qs)' };
+        const BACKEND = { netease: 'mpv-netease', kugou: 'mpv-kugou', qq: 'mpv-qq', qishui: 'mpv-qishui' };
 
         const root = el('div', isWeb ? 'npr web3' : 'npr');
         const side = el('aside', 'npr-side split');
@@ -6106,7 +6155,7 @@ globalThis.__NPR_PANELS__ = {
         sideTop.append(el('div', 'npr-sect', zh ? '音源' : 'Source'));
         const srcBox = el('div', 'npr-srcs');
         const srcBtns = {};
-        for (const k of ['netease', 'kugou', 'qq']) {
+        for (const k of ['netease', 'kugou', 'qq', 'qishui']) {
           const b = el('button', 'npr-nav');
           b.type = 'button';
           const d = el('i', 'npr-dot');
@@ -6501,7 +6550,7 @@ globalThis.__NPR_PANELS__ = {
               catBox.append(b);
             }
           }
-          for (const k of ['netease', 'kugou', 'qq']) {
+          for (const k of ['netease', 'kugou', 'qq', 'qishui']) {
             const s = srcs.find((x) => x.key === k);
             const n = s ? (s.groups || []).reduce((a, g) => a + (g.items || []).length, 0) : 0;
             srcBtns[k].em.textContent = n ? String(n) : '';
@@ -6575,7 +6624,7 @@ globalThis.__NPR_PANELS__ = {
         const dlt = (d) => el('span', `npr-crmeta-d ${d > 0 ? 'up' : 'down'}`, (d > 0 ? '↑' : '↓') + Math.abs(d));
 
         /* 三个源做成小图标（不再写汉字全名）：网易云红 / 酷狗蓝 / QQ 绿 */
-        const SRCMARK = { netease: '♪', kugou: 'K', qq: 'Q' };
+        const SRCMARK = { netease: '♪', kugou: 'K', qq: 'Q', qishui: 'S' };
         const srcChip = (song, s, p) => {
           const b = el('button', `npr-schip npr-schip-${s}`);
           b.type = 'button';
@@ -6583,8 +6632,8 @@ globalThis.__NPR_PANELS__ = {
           b.append(el('i', 'npr-sic', SRCMARK[s] || (NAME[s] || s).charAt(0)));
           if (p) {
             if (p.fresh) b.append(el('span', 'npr-crmeta-d up', 'NEW'));
-            else b.append(dlt(p.d));
-            b.append(el('span', 'npr-srank', `第${p.rank}`));
+            else if (Number.isFinite(Number(p.d))) b.append(dlt(Number(p.d)));
+            b.append(el('span', 'npr-srank', p.of ? `第${p.rank}/${p.of}` : `第${p.rank}`));
           }
           b.addEventListener('click', (e) => {
             e.stopPropagation();
@@ -6668,7 +6717,8 @@ globalThis.__NPR_PANELS__ = {
           /* 小时窗：只看全榜谁动得最猛（不分平台、升跌都算），排在前面的就是变化最大的 */
           if (crossWin === 'h') {
             sec('movers', (d && d.movers) || [], (it) => [
-              srcChip(it, it.source, { d: it.delta, rank: it.to, id: it.id }),
+              el('span', 'npr-cmct npr-cmboard', it.board || ''),
+              srcChip(it, it.source, { d: it.delta, rank: it.to, of: it.of, id: it.id }),
             ]);
             if (!d.movers || !d.movers.length) {
               crossList.append(el('div', 'npr-empty', zh ? '这一小时没有名次变动超过 10 位的歌' : 'No move bigger than 10 ranks this hour'));
@@ -6681,16 +6731,16 @@ globalThis.__NPR_PANELS__ = {
             ...Object.entries(it.plats || {}).map(([s, p]) => srcChip(it, s, p)),
           ]);
           sec('risers', d.risers, (it) => [
-            el('span', 'npr-cmct', it.board),
-            srcChip(it, it.source, { d: it.delta || (it.from - it.to), rank: it.to, id: it.id }),
+            el('span', 'npr-cmct npr-cmboard', it.board),
+            srcChip(it, it.source, { d: it.delta || (it.from - it.to), rank: it.to, of: it.of, id: it.id }),
           ]);
           sec('newSongs', d.newSongs, (it) => [
-            el('span', 'npr-cmct', it.board),
-            srcChip(it, it.source, { fresh: true, rank: it.rank, id: it.id }),
+            el('span', 'npr-cmct npr-cmboard', it.board),
+            srcChip(it, it.source, { fresh: true, rank: it.rank, of: it.of, id: it.id }),
           ]);
           sec('steady', d.steady, (it) => [
-            el('span', 'npr-cmct', `${it.boards}榜`),
-            srcChip(it, it.source, { rank: it.best, id: it.id }),
+            el('span', 'npr-cmct npr-cmboard', `${it.boards}榜${it.bestBoard ? ` · ${it.bestBoard}` : ''}`),
+            srcChip(it, it.source, { rank: it.best, of: it.of, id: it.id }),
           ]);
           if (!d.crossUp || !d.crossUp.length) {
             const emptyAll = !(d.counts && (d.counts.crossUp || d.counts.risers));
@@ -6765,7 +6815,7 @@ globalThis.__NPR_PANELS__ = {
             return;
           }
           const cur = String((cat && cat.current) || 'netease');
-          src = ['netease', 'kugou', 'qq'].includes(cur) ? cur : 'netease';
+          src = ['netease', 'kugou', 'qq', 'qishui'].includes(cur) ? cur : 'netease';
           paintCatalog();
           const first = firstOfSource(src);
           if (first) { curName = first.name; await loadBoard(first.id); }
@@ -6977,7 +7027,7 @@ globalThis.__NPR_PANELS__ = {
            位置：就贴在「此刻在陪听 / 没在放」这一块下面，不塞进任何卡片、不浮在底部。
            逻辑：按钮按**当前选的播放器**触发（网易云客户端 / 酷狗客户端 / MPV）；
                 「哪个播放器在控这首」直接标在最左边的徽标上；
-                能画进度条的只有 MPV（客户端两档拿不到进度，硬画就是假的）。 */
+                能不能拖进度、画进度条，一律看后端给的能力位（caps.progress / caps.seek）。 */
         const ctl = el('div', 'np-ctl');
         const ctlSrc = el('span', 'np-ctl-src', '');
         /* 2026-12-05（用户口径）：跟陪听记忆播放条一样挂两条 ——
@@ -7386,27 +7436,34 @@ ctl.append(srcRow, btnRow, altRow, volWrap, progWrap);
           lastCtl = pc;
           const caps = pc.caps || {};
           const label = String(pc.label || '');
+          /* 4.0.30（用户口径）：第一颗标签永远写「播放器卡里选的那一档」，
+             第二颗写「这首实际在放的音源」。榜单/搜索点别的源时会被临时接管，
+             接管只改第二颗，不改第一颗。 */
+          const cfgLabel = String((zh ? (pc.cfgLabel || '') : (pc.cfgLabelEn || pc.cfgLabel || '')) || '');
+          const forced = Boolean(cfgLabel) && String(pc.cfgBackend || '') !== String(pc.backend || '');
           /* #77（用户口径 2026-12-08）：本地文件放的时候，标签写「MPV · 本地」。 */
           const localNow = pc.localFile === true;
           const localLabel = zh ? 'MPV · 本地' : 'MPV · Local';
           const playing = pc.playing === true;
           const idle = !pc.ok || (!playing && !String(pc.title || '').trim());
-          ctlSrc.textContent = localNow ? localLabel : (label || (zh ? '播放器' : 'Player'));
+          ctlSrc.textContent = localNow ? localLabel : (forced ? cfgLabel : (label || (zh ? '播放器' : 'Player')));
+          ctlSrc.title = forced
+            ? (zh ? `播放器卡选的是「${cfgLabel}」，这首临时交给「${label}」放` : `Selected: ${cfgLabel}; this track is played by ${label}`)
+            : (pc.detected ? `识别：${pc.detected}` : '');
           const viaText = String((zh ? pc.via : pc.viaEn) || pc.via || '');
           ctlVia.textContent = viaText ? `${zh ? '识别' : 'via'} · ${viaText}` : '';
           ctlVia.title = pc.detected ? `detected: ${pc.detected}` : '';
-          ctlSrc.title = pc.detected ? `识别：${pc.detected}` : '';
           /* 第二条：这首实际从哪家放的。取不到 trackSource 就藏起来，绝不用档位冒充。 */
           const trSrc = String(pc.trackSource || '');
-          const trAlias = { netease: 'ne', kugou: 'kg', qq: 'qq' }[trSrc] || '';
+          const trAlias = { netease: 'ne', kugou: 'kg', qq: 'qq', qishui: 'qs' }[trSrc] || '';
           const trName = zh
-            ? ({ netease: '网易云', kugou: '酷狗', qq: 'QQ音乐' }[trSrc] || '')
-            : ({ netease: 'NetEase', kugou: 'Kugou', qq: 'QQ' }[trSrc] || '');
+            ? ({ netease: '网易云', kugou: '酷狗', qq: 'QQ音乐', qishui: '汽水' }[trSrc] || '')
+            : ({ netease: 'NetEase', kugou: 'Kugou', qq: 'QQ', qishui: 'Qishui' }[trSrc] || '');
           const isMpvNow = String(pc.backend || '').startsWith('mpv');
           const trLabel = localNow ? localLabel : (trName ? `${isMpvNow ? 'MPV · ' : ''}${trName}` : '');
           ctlSrc2.textContent = trLabel;
           ctlSrc2.hidden = !trLabel;
-          ctlSrc2.classList.remove('ne', 'kg', 'qq');
+          ctlSrc2.classList.remove('ne', 'kg', 'qq', 'qs');
           if (trAlias) ctlSrc2.classList.add(trAlias);
           ctlSrc2.title = trLabel ? (zh ? `这首实际在放的音源：${trLabel}` : `Actual source: ${trLabel}`) : '';
           // 没在放也留着位置，只压暗（用户待定项，按"灰"记的）
@@ -7472,6 +7529,7 @@ ctl.append(srcRow, btnRow, altRow, volWrap, progWrap);
           kugou: zh ? '酷狗' : 'Kugou',
           netease: zh ? '网易云' : 'NetEase',
           qq: zh ? 'QQ音乐' : 'QQ Music',
+          qishui: zh ? '汽水' : 'Qishui',
           migu: zh ? '咪咕' : 'Migu',
           kuwo: zh ? '酷我' : 'Kuwo',
         };
@@ -7544,6 +7602,7 @@ ctl.append(srcRow, btnRow, altRow, volWrap, progWrap);
             if (s.startsWith('netease') || s === 'ne') return ['ne', zh ? '网易云' : 'NE'];
             if (s.startsWith('kugou') || s === 'kg') return ['kg', zh ? '酷狗' : 'KG'];
             if (s.startsWith('qq')) return ['qq', 'QQ'];
+            if (s.startsWith('qishui')) return ['qs', zh ? '汽水' : 'QS'];
             return null;
           };
           q.forEach((it, i) => {
@@ -8826,10 +8885,10 @@ ctl.append(srcRow, btnRow, altRow, volWrap, progWrap);
               okTail: ' · 该窗口下次还能复用，不用每次登录',
               fail: '没取到',
               loading: '正在读配置…',
-              verify: '验证账号',
-              verifying: '正在验证账号…',
-              verifyDone: '已重新验证',
-              verifyFail: '验证没回结果，稍后再点一次',
+              verify: '查会员时间',
+              verifying: '正在查会员时间…',
+              verifyDone: '会员时间已更新',
+              verifyFail: '没查到，稍后再点一次',
               vip: '会员到期',
               vipNone: '还没查到',
               vipQuery: '正在查…',
@@ -8858,10 +8917,10 @@ ctl.append(srcRow, btnRow, altRow, volWrap, progWrap);
               okTail: ' · that window can be reused next time',
               fail: 'Not found',
               loading: 'Reading config…',
-              verify: 'Verify account',
-              verifying: 'Verifying account…',
-              verifyDone: 're-verified',
-              verifyFail: 'No answer from the probe — try once more',
+              verify: 'Check membership',
+              verifying: 'Checking membership…',
+              verifyDone: 'membership updated',
+              verifyFail: 'No answer — try once more',
               vip: 'Membership ends',
               vipNone: 'not checked yet',
               vipQuery: 'Checking…',
@@ -8930,16 +8989,27 @@ ctl.append(srcRow, btnRow, altRow, volWrap, progWrap);
           function kgVipShort() {
             if (!kgSnap) return zh ? '正在读…' : 'loading…';
             if (!kgSnap.ready) return zh ? '未登录' : 'signed out';
+            /* 4.0.29（用户口径）：登录状态 + 时间直接写在会员日期后面 ——
+               有效就写「登录有效（几点验过）」，被判失效就写「登录已失效」，都没验过写「登录待验证」。 */
+            const hm = (t) => { const d = new Date(t); const q = (x) => String(x).padStart(2, '0'); return `${q(d.getMonth() + 1)}-${q(d.getDate())} ${q(d.getHours())}:${q(d.getMinutes())}`; };
+            const lost = kgSnap.loginLost
+              ? (zh ? ' · 登录已失效' : ' · login expired')
+              : kgSnap.loginStale
+                /* 酷狗 token 24 小时整过期：到点先判失效，不必等放歌被服务端拒 */
+                ? (zh ? ' · 登录已失效（已满 24 小时）' : ' · login expired (>24h)')
+                : kgSnap.loginOkAt
+                  ? (zh ? ` · 登录有效（${hm(kgSnap.loginOkAt)} 验过）` : ` · login ok (${hm(kgSnap.loginOkAt)})`)
+                  : (zh ? ' · 登录待验证' : ' · login unverified');
             const g = kgVipLeft(kgVip);
             if (!g) {
-              return kgSnap.vipReady === false
+              return (kgSnap.vipReady === false
                 ? (zh ? '会员到期未知 · 需重新取一次 ID' : 'end date unknown · re-fetch ID')
-                : (zh ? '会员到期未知' : 'end date unknown');
+                : (zh ? '会员到期未知' : 'end date unknown')) + lost;
             }
             const shown = g.iso.slice(5, 16);
-            if (g.left < 0) return zh ? `会员已过期（${g.iso.slice(0, 10)}）` : `expired (${g.iso.slice(0, 10)})`;
-            if (g.left === 0) return zh ? `会员 ${shown} 到期 · 今天最后一天` : `ends ${shown} · last day`;
-            return zh ? `会员 ${shown} 到期 · 剩 ${g.left} 天` : `ends ${shown} · ${g.left} d left`;
+            if (g.left < 0) return (zh ? `会员已过期（${g.iso.slice(0, 10)}）` : `expired (${g.iso.slice(0, 10)})`) + lost;
+            if (g.left === 0) return (zh ? `会员 ${shown} 到期 · 今天最后一天` : `ends ${shown} · last day`) + lost;
+            return (zh ? `会员 ${shown} 到期 · 剩 ${g.left} 天` : `ends ${shown} · ${g.left} d left`) + lost;
           }
 
           function paintKgVipNote() {
@@ -9022,27 +9092,27 @@ ctl.append(srcRow, btnRow, altRow, volWrap, progWrap);
             } catch { /* 探针失败就保持原样 */ }
           }
 
-          /* 3.0.3（用户口径）：按钮版的验活 —— 点一下重打一次探针，
-             结论写进状态行，顺手把「会员到期」也刷新一次（两件事一起干，省一次点击）。 */
+          /* 4.0.29（用户口径）：这个按钮不再验账号，改成「手动查一次会员时间」——
+             问的是酷狗的会员中心网页接口；查到登录失效（没凭据/被拒）就直接提示请先登录。 */
           let kgVerifying = false;
           async function kgVerify() {
             if (kgVerifying) return;
             kgVerifying = true;
             kgVerifyBtn.disabled = true;
-            kgNote = { text: k.verifying };
+            kgNote = { text: k.vipQuery };
             kgPaintNote();
             try {
-              const p = await call('kugouProbe');
-              if (p && p.state) {
-                kgSnap = { ...(kgSnap || {}), state: p.state, stateText: p.text || '', probedAt: Date.now() };
-                const good = p.state === 'ok' || p.state === 'unknown';
-                kgNote = { text: `${p.text || p.state} · ${k.verifyDone}`, bad: !good };
-                paintKugou();
-                if (p.state === 'ok') void kgVipQuery();
+              const r = await call('kugouVip', { force: true });
+              if (r && r.ok) {
+                kgVip = r;
+                kgVipTried = true;
+                kgNote = { text: k.verifyDone };
               } else {
-                kgNote = { text: k.verifyFail, bad: true };
-                kgPaintNote();
+                const err = String((r && r.error) || k.verifyFail);
+                const loginish = /登录|token|凭据|30020|重新扫码/i.test(err);
+                kgNote = { text: loginish ? `${zh ? '登录已失效，请先登录' : 'Login expired, sign in first'} —— ${err}` : err, bad: true };
               }
+              paintKugou();
             } catch (e) {
               kgNote = { text: e instanceof Error ? e.message : String(e), bad: true };
               kgPaintNote();
@@ -9065,13 +9135,10 @@ ctl.append(srcRow, btnRow, altRow, volWrap, progWrap);
                   if (p && p.state) kgSnap = { ...kgSnap, state: p.state, stateText: p.text || '', probedAt: Date.now() };
                 } catch { /* 探针失败不影响卡面 */ }
               }
+              /* 4.0.29（用户口径）：会员到期只读缓存 —— 打开卡不刷新，只在「登录并获取 ID」成功时后端刷。
+                 先把缓存套上再画，否则首帧会闪一下「会员到期未知」。 */
+              if (!kgVip && kgSnap && kgSnap.vip) kgVip = kgSnap.vip;
               paintKugou();
-              /* 0.2.70：登录着、缓存里却还没有到期日 —— 自动问一次（一次 HTTP，很轻）。
-                 没存过 KugooPwd 也不要紧：后端会去登录窗口现读一次并补存。
-                 失败只写到状态行，用户点那一行还能再来。 */
-              if (kgSnap && kgSnap.ready && !kgVip && !kgVipTried && !kgVipBusy) {
-                void kgVipQuery();
-              }
             } catch (e) {
               kgNote = { text: e instanceof Error ? e.message : String(e), bad: true };
               kgPaintNote();
@@ -9137,8 +9204,9 @@ ctl.append(srcRow, btnRow, altRow, volWrap, progWrap);
               cookieTail: 'MUSIC_U 尾号 ',
               read: '读取并保存',
               reading: '正在读本地 Cookies…',
-              verify: '验证账号',
-              verifying: '正在验证…',
+              verify: '查会员时间',
+              verifying: '正在查会员时间…',
+              verifyDone: '会员时间已更新',
               clear: '清除已保存凭据',
               cleared: '已清掉 session 文件和内存里的 MUSIC_U（网易云本地 Cookies 没动）',
               guide: '点「网页登录」会开一个独立浏览器窗口（Edge/Chrome，独立 profile，不碰你日常浏览器），你在里面扫码 / 手机号 / 密码登录都行；登录完点「已登录，读取凭据」，从窗口里取 MUSIC_U 存到 data\netease-session.json。客户端登录着的话，「读取并保存」那条老路也还能用。',
@@ -9185,8 +9253,9 @@ ctl.append(srcRow, btnRow, altRow, volWrap, progWrap);
               cookieTail: 'MUSIC_U tail ',
               read: 'Read & save',
               reading: 'Reading local Cookies…',
-              verify: 'Verify account',
-              verifying: 'Verifying…',
+              verify: 'Check membership',
+              verifying: 'Checking membership…',
+              verifyDone: 'Membership updated',
               clear: 'Clear saved',
               cleared: 'Removed the session file and in-memory MUSIC_U; local Cookies untouched',
               guide: 'Click "Sign in on web": it opens a separate browser window (Edge/Chrome, own profile, your daily browser is untouched). Sign in there however you like (QR / phone / password), then click "I signed in, read now" and it takes MUSIC_U from that window into data\netease-session.json. The old local-client path still works as a fallback.',
@@ -9293,12 +9362,19 @@ ctl.append(srcRow, btnRow, altRow, volWrap, progWrap);
             if (vipBusy) return n.vipQuery;
             if (!vip) return n.vipUnknown;
             if (vip.ok === false) return vip.error || n.vipUnknown;
+            /* 4.0.29（用户口径）：有效写「登录有效（几点验过）」，被判失效写「登录已失效」 */
+            const hm = (t) => { const d = new Date(t); const q = (x) => String(x).padStart(2, '0'); return `${q(d.getMonth() + 1)}-${q(d.getDate())} ${q(d.getHours())}:${q(d.getMinutes())}`; };
+            const lost = snap.loginLost
+              ? (zh ? ' · 登录已失效' : ' · login expired')
+              : snap.loginOkAt
+                ? (zh ? ` · 登录有效（${hm(snap.loginOkAt)} 验过）` : ` · login ok (${hm(snap.loginOkAt)})`)
+                : (zh ? ' · 登录待验证' : ' · login unverified');
             const g = vipEnd(vip);
-            if (!g) return vip.vip ? n.vipUnknown : n.vipNone;
+            if (!g) return (vip.vip ? n.vipUnknown : n.vipNone) + lost;
             const shown = g.iso.slice(5, 16);
-            if (g.left < 0) return zh ? `会员已过期（${g.iso.slice(0, 10)}）` : `expired (${g.iso.slice(0, 10)})`;
-            if (g.left === 0) return zh ? `会员 ${shown} 到期 · 今天最后一天` : `ends ${shown} · last day`;
-            return zh ? `会员 ${shown} 到期 · 剩 ${g.left} 天` : `ends ${shown} · ${g.left} d left`;
+            if (g.left < 0) return (zh ? `会员已过期（${g.iso.slice(0, 10)}）` : `expired (${g.iso.slice(0, 10)})`) + lost;
+            if (g.left === 0) return (zh ? `会员 ${shown} 到期 · 今天最后一天` : `ends ${shown} · last day`) + lost;
+            return (zh ? `会员 ${shown} 到期 · 剩 ${g.left} 天` : `ends ${shown} · ${g.left} d left`) + lost;
           }
 
           function paintVipNote() {
@@ -9394,10 +9470,10 @@ ctl.append(srcRow, btnRow, altRow, volWrap, progWrap);
           async function reload() {
             try {
               snap = await call('neteaseSnapshot');
+              /* 4.0.29（用户口径）：打开卡不刷新 —— 只读现有的登录态和会员到期缓存，
+                 真验活 / 刷新会员都只在「登录」时才做。 */
+              if (snap && snap.vip) vip = snap.vip;
               paint();
-              /* 4.0.29（用户口径）：打开卡不再自动去服务端验一次（原来 0.2.49 那个自动 probe 去掉），
-                 只用现有登录态；要真验走卡片上的「验证」按钮，会员到期照常读缓存。 */
-              if (snap && snap.ready) void vipQuery(false);
             } catch (e) {
               setNote(e instanceof Error ? e.message : String(e), true);
             }
@@ -9495,17 +9571,25 @@ ctl.append(srcRow, btnRow, altRow, volWrap, progWrap);
             }
           }
 
+          /* 4.0.29（用户口径）：这个按钮改成「手动查会员时间」（网易云会员接口，网页取数）；
+             查询被判登录失效就提示请先登录。 */
           async function verify() {
             if (busy) return;
             busy = true;
             verifyBtn.disabled = true;
             setNote(n.verifying, false);
             try {
-              const r = await call('neteaseProbe');
-              snap = r || snap;
-              if (r && r.ok) setNote(n.ok, false);
-              else setNote((r && r.error) || n.fail, true);
-              paint();
+              const r = await call('neteaseVip', { force: true });
+              if (r && r.ok) {
+                vip = r;
+                setNote(n.verifyDone, false);
+                paint();
+                paintVipNote();
+              } else {
+                const err = String((r && r.error) || n.fail);
+                const loginish = /登录|MUSIC_U|301|cookie/i.test(err);
+                setNote(loginish ? `${zh ? '登录已失效，请先登录' : 'Login expired, sign in first'} —— ${err}` : err, true);
+              }
             } catch (e) {
               setNote(e instanceof Error ? e.message : String(e), true);
             } finally {
@@ -9961,7 +10045,7 @@ ctl.append(srcRow, btnRow, altRow, volWrap, progWrap);
           let tierSel = null;
           function paintTier() {
             if (!pData) return;
-            const show = pData.backend === 'mpv-kugou' || pData.backend === 'mpv-netease' || pData.backend === 'mpv-qq';
+            const show = pData.backend === 'mpv-kugou' || pData.backend === 'mpv-netease' || pData.backend === 'mpv-qq' || pData.backend === 'mpv-qishui';
             tierLabel.hidden = !show;
             tierHost.hidden = !show;
             tierNote.hidden = !show;
@@ -10266,6 +10350,112 @@ ctl.append(srcRow, btnRow, altRow, volWrap, progWrap);
                验不过就不落盘 —— 避免存一枚过期 cookie 还显示成功。
              · 关键字段：验活顺手把 songmid → sip / purl / vkey / 直链 全打出来，
                这几项就是后面 mpv 起播要吃的全部东西。 */
+        /* ---------- 4.0.30：汽水音乐卡（客户端 / 登录态 / 音质） ---------- */
+        function buildQishuiCard() {
+          const k = zh
+            ? {
+              title: '汽水音乐',
+              en: 'Qishui Music',
+              client: '客户端',
+              state: '登录状态',
+              tier: '音质',
+              refresh: '重新读取',
+              open: '打开客户端',
+              none: '没找到客户端',
+              yes: '已登录',
+              no: '未登录',
+              missing: '要装汽水客户端（SodaMusic）才能取链',
+              guide: '会员曲要客户端登录着才能放；登录态直接读客户端的 cookie，不用在这里再登录一次。换音质只影响 MPV·汽水。',
+              foot: '只在本机读客户端的 cookie；不往云端传。',
+            }
+            : {
+              title: 'Qishui Music',
+              en: 'Qishui Music',
+              client: 'Client',
+              state: 'Login state',
+              tier: 'Quality',
+              refresh: 'Reload',
+              open: 'Open client',
+              none: 'client not found',
+              yes: 'signed in',
+              no: 'signed out',
+              missing: 'Install the SodaMusic client to fetch links',
+              guide: 'Member tracks need the client signed in; its cookie is read directly, no login here. Quality only affects MPV · Qishui.',
+              foot: 'Reads the local client cookie only.',
+            };
+          const opts = { title: k.title, en: k.en, desc: '', defaultOpen: true };
+          const c = typeof ui.foldSheet === 'function'
+            ? ui.foldSheet.call(ui, 'set-qishui', opts)
+            : ui.sheet(opts);
+          const rows = el('div', 'np-kg-rows');
+          const acts = el('div', 'np-model-acts');
+          const guide = el('p', 'np-muted', k.guide);
+          const status = el('p', 'np-model-status');
+          const foot = el('p', 'np-muted np-model-foot', k.foot);
+          let snap = null;
+          const qsRow = (label) => {
+            const row = el('div', 'np-kg-row');
+            row.append(el('span', 'np-kg-k', label), el('span', 'np-kg-v', '…'));
+            rows.append(row);
+            return row;
+          };
+          const rClient = qsRow(k.client);
+          const rState = qsRow(k.state);
+          const rTier = qsRow(k.tier);
+
+          const refreshBtn = ui.button(k.refresh, { size: 'sm', variant: 'plain', onClick: () => void load() });
+          const openBtn = ui.button(k.open, { size: 'sm', variant: 'primary', onClick: () => void call('qishuiOpen').catch(() => {}) });
+          acts.append(refreshBtn, openBtn);
+          guide.hidden = false;
+
+          const TIER_OPT = [
+            { value: 'auto', label: zh ? '自动（最好）' : 'Auto (best)' },
+            { value: 'lossless', label: 'FLAC' },
+            { value: 'hires', label: 'Hi-Res' },
+            { value: 'spatial', label: zh ? '空间音频' : 'Spatial' },
+            { value: 'highest', label: '320k' },
+            { value: 'higher', label: zh ? '较高' : 'Higher' },
+          ];
+          let tierSel = null;
+
+          function paint() {
+            const s = snap || {};
+            rClient.lastChild.textContent = s.client ? String(s.dir || '') : k.none;
+            rClient.lastChild.className = 'np-kg-v' + (s.client ? '' : ' bad');
+            rState.lastChild.textContent = s.client ? (s.loggedIn ? `${k.yes}（${s.state || ''}）` : k.no) : k.missing;
+            rState.lastChild.className = 'np-kg-v' + (s.loggedIn ? '' : ' bad');
+            if (!tierSel && s.tier) {
+              tierSel = ui.select({ cls: 'np-sel', options: TIER_OPT, value: s.tier, onChange: (v) => void setTier(v) });
+              rTier.lastChild.replaceWith(tierSel);
+            }
+            if (tierSel && s.tier) tierSel.value = s.tier;
+            c.note && (c.note.textContent = s.client ? (s.loggedIn ? k.yes : k.no) : k.none);
+          }
+
+          async function load() {
+            try {
+              const r = await call('qishuiCard');
+              if (r && r.ok !== false) snap = r;
+              else status.textContent = (r && r.error) || k.none;
+            } catch (e) { status.textContent = String((e && e.message) || e); }
+            paint();
+          }
+
+          async function setTier(v) {
+            try {
+              const r = await call('qishuiSet', { tier: v });
+              if (r && r.ok !== false) { snap = r; status.textContent = ''; }
+              else status.textContent = (r && r.error) || '';
+            } catch (e) { status.textContent = String((e && e.message) || e); }
+            paint();
+          }
+
+          c.body.append(rows, acts, guide, status, foot);
+          void load();
+          cardPainters.push(() => { void load(); });
+          return c;
+        }
+
         function buildQQCard() {
           const k = zh
             ? {
@@ -10280,8 +10470,8 @@ ctl.append(srcRow, btnRow, altRow, volWrap, progWrap);
               none: '未配置',
               login: '登录并获取',
               logging: '正在等窗口里的登录…（最多 20 秒）',
-              probe: '验一次',
-              probing: '正在验…',
+              probe: '查会员时间',
+              probing: '正在查会员时间…',
               clear: '清空',
               guide: '点「登录并获取」会打开一个 QQ 音乐窗口（独立配置，不影响你日常浏览器）。在窗口里扫码或手机号登录，登录成功后回到这里再点一次即可保存。',
               loading: '正在读配置…',
@@ -10315,8 +10505,8 @@ ctl.append(srcRow, btnRow, altRow, volWrap, progWrap);
               none: 'not set',
               login: 'Sign in & fetch',
               logging: 'Waiting for the sign-in… (up to 20s)',
-              probe: 'Verify',
-              probing: 'Verifying…',
+              probe: 'Check membership',
+              probing: 'Checking membership…',
               clear: 'Clear',
               guide: 'Hit "Sign in & fetch" to open a QQ Music window (separate profile, your daily browser is untouched). Sign in there, then hit it again to save.',
               loading: 'Reading config…',
@@ -10386,15 +10576,22 @@ ctl.append(srcRow, btnRow, altRow, volWrap, progWrap);
           function qqVipShort() {
             if (!snap) return zh ? '正在读…' : 'loading…';
             if (!snap.ready) return zh ? '未登录' : 'signed out';
+            /* 4.0.29（用户口径）：有效写「登录有效（几点验过）」，被判失效写「登录已失效」 */
+            const hm = (t) => { const d = new Date(t); const q = (x) => String(x).padStart(2, '0'); return `${q(d.getMonth() + 1)}-${q(d.getDate())} ${q(d.getHours())}:${q(d.getMinutes())}`; };
+            const lost = snap.loginLost
+              ? (zh ? ' · 登录已失效' : ' · login expired')
+              : snap.loginOkAt
+                ? (zh ? ` · 登录有效（${hm(snap.loginOkAt)} 验过）` : ` · login ok (${hm(snap.loginOkAt)})`)
+                : (zh ? ' · 登录待验证' : ' · login unverified');
             const g = qqVipLeft(qqVip);
-            if (!g) return zh ? '会员到期未知' : 'end date unknown';
+            if (!g) return (zh ? '会员到期未知' : 'end date unknown') + lost;
             /* 接口给的是「下一段开始」的时刻，减 1 秒才是最后一刻能听的时刻。 */
             const last = new Date(g.t - 1000);
             const p2 = (n) => String(n).padStart(2, '0');
             const shown = `${p2(last.getMonth() + 1)}-${p2(last.getDate())} ${p2(last.getHours())}:${p2(last.getMinutes())}`;
-            if (g.left < 0) return zh ? `会员已过期（${g.end.slice(0, 10)}）` : `expired (${g.end.slice(0, 10)})`;
-            if (g.left === 0) return zh ? `会员 ${shown} 到期 · 今天最后一天` : `ends ${shown} · last day`;
-            return zh ? `会员 ${shown} 到期 · 剩 ${g.left} 天` : `ends ${shown} · ${g.left} d left`;
+            if (g.left < 0) return (zh ? `会员已过期（${g.end.slice(0, 10)}）` : `expired (${g.end.slice(0, 10)})`) + lost;
+            if (g.left === 0) return (zh ? `会员 ${shown} 到期 · 今天最后一天` : `ends ${shown} · last day`) + lost;
+            return (zh ? `会员 ${shown} 到期 · 剩 ${g.left} 天` : `ends ${shown} · ${g.left} d left`) + lost;
           }
 
           function paintQqVipNote() {
@@ -10476,13 +10673,8 @@ ctl.append(srcRow, btnRow, altRow, volWrap, progWrap);
               snap = await call('qqSnapshot');
               if (snap && snap.vip) qqVip = snap.vip;
               paint();
-              /* 0.2.70：登录着、缓存里却还没有到期日 —— 自动问一次（离线接口，很轻）。
-                 3.0.4：缓存里已经是「过期」也自动问一次。首屏只读 qq-vip.json、不发请求，
-                 而缓存有 30 分钟 TTL，所以续费后卡片会一直挂着「会员已过期」，
-                 非得用户自己点「会员到期」那行才刷新 —— 实测踩过一次，这里补上。 */
-              const g = qqVipLeft(qqVip);
-              const stale = !g || g.left < 0 || Boolean(qqVip && qqVip.expired);
-              if (snap && snap.ready && stale && !qqVipTried && !qqVipBusy) void qqVipQuery();
+              /* 4.0.29（用户口径）：会员到期只读缓存 —— 打开卡不刷新，只在「登录并获取」成功时后端刷。 */
+              if (!qqVip && snap && snap.vip) qqVip = snap.vip;
             } catch (e) {
               status.textContent = e instanceof Error ? e.message : String(e);
             }
@@ -10510,15 +10702,26 @@ ctl.append(srcRow, btnRow, altRow, volWrap, progWrap);
             }
           }
 
+          /* 4.0.29（用户口径）：这里也改成「手动查会员时间」—— 走 QQ 的会员接口（网页取数）；
+             查询被判登录失效就提示请先登录。 */
           async function doProbe() {
             probeBtn.disabled = true;
             status.textContent = k.probing;
             status.className = 'np-model-status';
             try {
-              const r = await call('qqProbe');
-              status.textContent = ((r && r.text) || k.loading) + qualityLine(r);
-              status.className = 'np-model-status' + (r && r.ok ? '' : ' bad');
-              paintFields(r && r.detail);
+              const r = await call('qqVip', { force: true });
+              if (r && r.ok) {
+                qqVip = r;
+                qqVipTried = true;
+                status.textContent = qqVipShort();
+                status.className = 'np-model-status';
+                paint();
+              } else {
+                const err = String((r && r.error) || k.fail);
+                const loginish = /登录|cookie|签名|1000|重新/i.test(err);
+                status.textContent = loginish ? `${zh ? '登录已失效，请先登录' : 'Login expired, sign in first'} —— ${err}` : err;
+                status.className = 'np-model-status bad';
+              }
             } catch (e) {
               status.textContent = e instanceof Error ? e.message : String(e);
               status.className = 'np-model-status bad';
@@ -10815,9 +11018,10 @@ ctl.append(srcRow, btnRow, altRow, volWrap, progWrap);
         kugouCardRef = kugouCard;
         /* 0.2.68：QQ 音乐卡紧挨在酷狗下面（用户口径：在酷狗的下面做一个 QQ 的窗口）。 */
         const qqCard = buildQQCard();
+        const qishuiCard = buildQishuiCard();
 
-        /* 0.2.48：新顺序 —— 天气 / 播放器 / 网易云账号 / 酷狗账号 / QQ 音乐 / 模型来源 / 页脚。 */
-        root.append(qweatherCard.el, lyricCard.el, playerCard.el, neteaseCard.el, kugouCard.el, qqCard.el, modelCard.el, foot);
+        /* 0.2.48：新顺序 —— 天气 / 播放器 / 网易云账号 / 酷狗账号 / QQ 音乐 / 汽水 / 模型来源 / 页脚。 */
+        root.append(qweatherCard.el, lyricCard.el, playerCard.el, neteaseCard.el, kugouCard.el, qqCard.el, qishuiCard.el, modelCard.el, foot);
 
         function paintNote() {
           statusLine.textContent = note ? note.text : '';
@@ -11076,8 +11280,8 @@ ctl.append(srcRow, btnRow, altRow, volWrap, progWrap);
             title: zh ? '听歌设置' : 'Listening',
             en: 'playlists & client',
             desc: zh
-              ? '歌单、加喜欢、以及跟网易云客户端打交道的方式。数据库和出声软件那一摊在第④张卡里。'
-              : 'Playlists, favourites, and how she talks to the client.',
+              ? '歌单、加喜欢、以及跟网易云客户端打交道的方式（仅选择网易云客户端时有效）。数据库和出声软件那一摊在第④张卡里。'
+              : 'Playlists, favourites, and how she talks to the client (NetEase client only).',
             items: [
               { key: 'playlist', kind: 'select' },
               { key: 'autoFav', kind: 'bool' },
@@ -11473,7 +11677,35 @@ ctl.append(srcRow, btnRow, altRow, volWrap, progWrap);
               value: value == null ? '' : String(value),
               onChange: (v) => void save(it.key, v),
             });
-            ctrls.set(it.key, { sync: (v) => { sel.value = v == null ? '' : String(v); } });
+            /* 4.0.29：模型那两个下拉要能「检测完就地换一批选项」（chatModel / embedModel）。
+               原来 options 只在建控件时读一次，重扫完不重建就看不到新装的模型。 */
+            const paintOpts = (list) => {
+              const arr = Array.isArray(list) && list.length
+                ? list
+                : [{ value: '', label: zh ? '（没有可选项）' : '(none)' }];
+              const node = (sel && sel.el) ? sel.el : sel;
+              if (!node) return;
+              try {
+                const frag = doc.createDocumentFragment();
+                for (const o of arr) {
+                  const op = doc.createElement('option');
+                  op.value = String(o.value);
+                  op.textContent = String(o.label);
+                  frag.appendChild(op);
+                }
+                if (node.replaceChildren) node.replaceChildren(frag);
+                else {
+                  while (node.firstChild) node.removeChild(node.firstChild);
+                  node.appendChild(frag);
+                }
+                const cv = data.values[it.key];
+                node.value = cv == null ? '' : String(cv);
+              } catch { /* 换不动就保持旧选项，不影响保存 */ }
+            };
+            ctrls.set(it.key, {
+              sync: (v) => { const node = (sel && sel.el) ? sel.el : sel; if (node) node.value = v == null ? '' : String(v); },
+              setOptions: paintOpts,
+            });
             return sel;
           }
           /* 0.1.02（用户口径）：地址 / 路径这类框压成单行高。 */
@@ -11510,8 +11742,8 @@ ctl.append(srcRow, btnRow, altRow, volWrap, progWrap);
             const charts = data.chainChartNames || '';
             const list = v.chainPlaylist === true
               ? (zh
-                ? `落进「AI 推荐歌单」${v.chainClearDaily === true ? `· 每天 ${v.chainClearHour} 点清零` : ''}`
-                : `into the AI playlist${v.chainClearDaily === true ? ` · cleared at ${v.chainClearHour}:00` : ''}`)
+                ? `落进「AI 推荐歌单」（仅网易云客户端有效）${v.chainClearDaily === true ? `· 每天 ${v.chainClearHour} 点清零` : ''}`
+                : `into the AI playlist (NetEase client only)${v.chainClearDaily === true ? ` · cleared at ${v.chainClearHour}:00` : ''}`)
               : (zh ? '推荐页点了也走默认歌单' : 'picks go to the default playlist');
             return zh
               ? `接力：开 · 来源：${v.chainSource === 'wx' ? '按天气听点什么' : '今天听点什么'}（只刷新这一张） · 播报：${v.chainSpeak === false ? '关' : '开'} · 榜：${charts} · ${list}`
@@ -11520,8 +11752,8 @@ ctl.append(srcRow, btnRow, altRow, volWrap, progWrap);
           if (id === 'music') {
             const name = data.playlistName || (v.playlist ? String(v.playlist) : (zh ? '默认歌单' : 'default'));
             return zh
-              ? `歌单：${name} · 加喜欢：${v.autoFav === true ? `满 ${v.favThreshold} 次` : '关'}`
-              : `list: ${name} · fav: ${v.autoFav === true ? 'on' : 'off'}`;
+              ? `歌单：${name} · 加喜欢：${v.autoFav === true ? `满 ${v.favThreshold} 次` : '关'} · 仅网易云客户端时有效`
+              : `list: ${name} · fav: ${v.autoFav === true ? 'on' : 'off'} · NetEase client only`;
           }
           if (id === 'store') {
             const src = v.modelSource === 'cloud' ? (zh ? '云端' : 'cloud') : (zh ? '本机' : 'local');
@@ -11812,7 +12044,68 @@ ctl.append(srcRow, btnRow, altRow, volWrap, progWrap);
           return row;
         }
 
-        /** 建控件：只建一次，之后靠 sync 改值。 */
+        /**
+         * 4.0.29（用户口径）：模型清单现场重扫。
+         * 清单本来只在宿主启动时预热一次，刚装完模型 / 从别的机器搬过来，
+         * 下拉里就看不到新装的那几个 —— 又不想为这个重启。点一下这个按钮即可：
+         * 后端重跑 /api/tags + /api/show、写好缓存，回一份新快照，下拉立刻跟着变。
+         */
+        function modelRefreshRow() {
+          const row = el('div', 'np-setrow');
+          const head = el('div', 'np-sethead');
+          head.append(el('div', 'np-setlabel', zh ? '本机模型清单' : 'Local model list'));
+          const tip = el('p', 'np-muted np-setnote', zh
+            ? '装了新模型、或这台机器刚装上 Ollama？点右边一下就能重新扫一遍，不用重启。'
+            : 'Installed a new model? Rescan without restarting.');
+          const btn = ui.button(zh ? '检测模型' : 'Detect models', {
+            size: 'sm',
+            onClick: async () => {
+              btn.disabled = true;
+              tip.classList.remove('bad');
+              tip.textContent = zh ? '正在问本机 Ollama…' : 'Asking Ollama…';
+              try {
+                const r = await call('refreshModels', {});
+                const ok = !!(r && r.ok && r.modelRefresh && r.modelRefresh.ok);
+                if (r && r.values) {
+                  data.values = r.values;
+                  data.options = r.options || data.options;
+                  data.known = r.known || data.known;
+                  data.texts = r.texts || data.texts;
+                  /* 下拉不重建卡片，只换这两个控件的选项 —— 提示词那边没存的改动不会被冲掉 */
+                  for (const key of ['chatModel', 'embedModel']) {
+                    const ctl = ctrls.get(key);
+                    if (ctl && typeof ctl.setOptions === 'function') {
+                      ctl.setOptions((data.options || {})[key]);
+                    }
+                  }
+                  paint();
+                }
+                const chatN = Math.max(0, (((data.options && data.options.chatModel) || []).length - 1));
+                const embedN = Math.max(0, (((data.options && data.options.embedModel) || []).length - 1));
+                if (ok) {
+                  tip.textContent = zh
+                    ? `已刷新：可对话 ${chatN} 个、可出向量 ${embedN} 个${embedN ? '' : '（没有向量模型，AI 那几张卡会停算）'}`
+                    : `Refreshed: ${chatN} chat, ${embedN} embedding`;
+                } else {
+                  tip.classList.add('bad');
+                  tip.textContent = zh
+                    ? '连不上本机 Ollama（地址填对了吗？Ollama 开着吗？）—— 下拉里还是上一次的清单'
+                    : 'Cannot reach local Ollama; keeping the previous list.';
+                }
+              } catch (e) {
+                tip.classList.add('bad');
+                tip.textContent = e instanceof Error ? e.message : String(e);
+              } finally {
+                btn.disabled = false;
+              }
+            },
+          });
+          head.append(btn);
+          row.append(head);
+          row.append(tip);
+          return row;
+        }
+
         function render() {
           if (promptCard) return;   // 已经建过（reload 会再进来一次，别重复叠卡片）
           for (const g of GROUPS) {
@@ -11843,6 +12136,9 @@ ctl.append(srcRow, btnRow, altRow, volWrap, progWrap);
             }
             /* 0.17.43（C4）：「陪听开关」这张卡末尾追加一个临时安静开关 */
             if (g.id === 'accompany') c.body.append(quietRow());
+            /* 4.0.29（用户口径）：「模型与语音」这张卡末尾追加「重新检测本机模型」——
+               刚装完模型、或从别的机器搬过来，不想重启宿主的话点它一下就行。 */
+            if (g.id === 'store') c.body.append(modelRefreshRow());
             cards.push({ g, card: c });
             root.append(c.el);
           }
@@ -11857,14 +12153,6 @@ ctl.append(srcRow, btnRow, altRow, volWrap, progWrap);
     },
   },
 };
-
-
-
-
-
-
-
-
 </script>
 <script type="module">
 const LOCAL = /^(127\.0\.0\.1|localhost|\[::1\])$/.test(location.hostname || '');

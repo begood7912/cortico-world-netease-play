@@ -64,6 +64,8 @@ const nowCoverKick = new Map();
 import { settingsSnapshot, settingsSet, settingsSetMany, aboutInfo, weatherSnapshot } from './settingspanel.js';
 // 0.1.36：播放器卡 —— 歌从哪来（网易云 / 酷狗）× 谁来放（客户端 / MPV）
 import { playerSnapshot, playerSet, playerSetCharts, playerNeeds } from './playerpanel.js';
+import { clearActiveBackend, setActiveBackend } from './activebackend.js';
+import { mpvExists } from './mpvio.js';
 /* 0.1.37：此刻页头部控制条 —— 按当前播放器分发到 ncm.py / kugouctl.ps1 / mpvio。 */
 import { ctlState, ctlDo } from './playerctl.js';
 // 0.17.30：天气查询独立成模块，模型页与此刻页共用
@@ -302,7 +304,7 @@ async function rankArtistPlayAll(cfg, artistName) {
  *   不让 200 首把这次调用挂几十秒 —— 前端点完就能看到第一首在放。
  */
 async function rankBoardPlayAll(cfg, a) {
-  const BACKEND_OF = { netease: 'mpv-netease', kugou: 'mpv-kugou', qq: 'mpv-qq' };
+  const BACKEND_OF = { netease: 'mpv-netease', kugou: 'mpv-kugou', qq: 'mpv-qq', qishui: 'mpv-qishui' };
   const boardSrc = String((a && a.source) || 'netease').toLowerCase();
   const needs = playerNeeds(cfg);
   const songs = (Array.isArray(a && a.items) ? a.items : [])
@@ -336,21 +338,41 @@ async function rankBoardPlayAll(cfg, a) {
   }
 
   const backendOf = (s) => BACKEND_OF[s.source] || (needs && needs.id) || 'mpv-netease';
+  /* 4.0.30（用户口径）：榜单「播放全部」和点单曲一个口径 —— 客户端档优先 MPV；
+     没装 MPV 就退回客户端（别的源的歌丢掉 ID，按歌名搜）。
+     客户端正在放的话先停，避免两路声音叠在一起。 */
+  const clientMode = needs && needs.backend === 'client';
+  const useMpv = !clientMode || mpvExists();
+  if (clientMode && useMpv) {
+    try {
+      const st = await ctlState(cfg);
+      if (st && st.playing === true) await ctlDo(cfg, 'pause');
+    } catch { /* 停不下就照旧 */ }
+  }
+  const crossArg = (s, fallbackId) => {
+    if (useMpv) return { id: fallbackId, direct: true };
+    const rowSrc = String(s.source || '').toLowerCase();
+    const clientSrc = String((needs && needs.source) || '').toLowerCase();
+    if (rowSrc && clientSrc && rowSrc !== clientSrc) return { id: '', direct: false };
+    return { id: fallbackId, direct: true };
+  };
   const first = songs[0];
   /* 2026-12-10（用户口径）：点「播放全部」先把现有播放列表整个清空，再从第一首开始排。
      MPV 这路就是 playUrl 的 listMode='clear'：它会把 MPV 里的 playlist 换掉、
      并把内存队列重置成只有这一首（失败时不会动旧队列，所以第一首放不成也不会白清）。 */
   clearKugouQueue();
   const clearCfg = { ...(cfg || {}), mpvListMode: 'clear' };
+  const firstBack = useMpv ? backendOf(first) : (needs && needs.id) || 'mpv-netease';
   let r = null;
   try {
-    r = await playOnBackend(clearCfg, { title: first.name, artist: first.artist, id: first.id, direct: true }, 'user', backendOf(first), { enqueue: false });
+    r = await playOnBackend(clearCfg, { title: first.name, artist: first.artist, ...crossArg(first, first.id) }, 'user', firstBack, { enqueue: false });
   } catch (e) {
     r = { ok: false, message: String((e && e.message) || e) };
   }
   if (!r || r.ok === false) {
     return { ok: false, error: (r && (r.message || r.reason)) || '第一首没放成', count: songs.length };
   }
+  if (useMpv) setActiveBackend(firstBack); else clearActiveBackend();
 
   /* 后面的一首首入队：不 await，失败了也只是少几首，第一首已经在放 */
   let queued = 0;
@@ -358,7 +380,8 @@ async function rankBoardPlayAll(cfg, a) {
   void (async () => {
     for (const s of songs.slice(1)) {
       try {
-        const one = await playOnBackend(cfg, { title: s.name, artist: s.artist, id: s.id, direct: true }, 'user', backendOf(s), { enqueue: true });
+        const back = useMpv ? backendOf(s) : (needs && needs.id) || 'mpv-netease';
+        const one = await playOnBackend(cfg, { title: s.name, artist: s.artist, ...crossArg(s, s.id) }, 'user', back, { enqueue: true });
         if (one && one.ok !== false) queued += 1;
         else failed += 1;
       } catch {
@@ -1974,12 +1997,31 @@ export async function panelInvoke(cfg, panel, method, args, ctx, worldIn) {
     if (method === 'lyricSource') return lyricSource(a && a.source);
     if (method === 'lyricText') return lyricText(a && a.lyric, a && a.next, a && a.ai);
     if (method === 'lyricHide') return lyricHide();
+    /* 4.0.30：汽水账号卡 —— 读客户端/登录态，音质档存 qishuiTier。 */
+    if (method === 'qishuiCard') {
+      const qs = await import('./qishui.js');
+      const s = await qs.qishuiSnapshot();
+      return { ...s, ok: true, tier: String(c.qishuiTier || 'auto') };
+    }
+    if (method === 'qishuiOpen') {
+      const qs = await import('./qishui.js');
+      return qs.openClient();
+    }
+    if (method === 'qishuiSet') {
+      const tier = String((a && a.tier) || 'auto');
+      settingsSet(ctx, c, { qishuiTier: tier });
+      const qs = await import('./qishui.js');
+      const s = await qs.qishuiSnapshot();
+      return { ...s, ok: true, saved: true, tier };
+    }
     if (method === 'lyricSnapshot') return lyricSnapshot();
     /* 跟随宿主题：面板要「看到颜色再挑」，所以把当前主题的两套色板整包给前端。 */
     if (method === 'lyricThemePalette') return lyricThemePalette();
     if (method === 'playerSet') {
       const r = playerSet(ctx, c, a);
       if (r && r.ok) {
+        /* 用户自己换了播放器 —— 撤掉榜单/搜索点的临时 MPV 接管，状态栏回到设置里那一档。 */
+        clearActiveBackend();
         /* 0.1.40（用户口径）：换播放器/音源后卡① 和卡片5 要立即重新读，不能沿用旧一批。
            ① 推荐：作废缓存，当前来源是历史就立刻重算；
            ⑤ 天气：清掉内存里的上一轮 + 换池文件，当前来源是天气就立刻开新一轮。

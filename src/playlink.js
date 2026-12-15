@@ -1294,3 +1294,91 @@ export async function altAcross(cfg, kind, title, artist, timeoutMs = 4000) {
   rememberAlt('netease', nm, ar, found.alt);
   return found.alt;
 }
+
+/* ==========================================================================
+ * 4.0.30 汽水（Qishui）
+ *
+ * 汽水只有一条键：数字 track_id。取链走客户端签名 + spade 解密，最终交给 MPV 的是
+ * 本机 127.0.0.1 的解密代理地址（`qishui.js` 里的 audioUrlFor）。
+ * 会员曲必须汽水客户端保持登录；掉登录只有 30 秒试听，这里直接报「去客户端登录」。
+ * ========================================================================== */
+
+/** 按歌名+歌手在汽水里挑一版（只认歌名完全相等 / 开头一致 / 包含，取分最高那条）。 */
+export async function qishuiResolve(s = {}, timeoutMs = 8000) {
+  const { qishuiSearch } = await import('./qishui.js');
+  const name = str(s.name || s.title);
+  const artist = str(s.artist || s.singer);
+  if (!name) return { ok: false, error: '没给歌名' };
+  const key = artist ? `${name} ${artist}` : name;
+  const r = await qishuiSearch(key, { page: 1, pagesize: 20 });
+  const list = (r.list || []).map((x) => ({ ...x, score: scoreSong(x, { name, artist }) }));
+  list.sort((a, b) => b.score - a.score);
+  const hit = list.find((x) => strictPair(x.name, x.artist, name, artist)) || null;
+  return {
+    ok: Boolean(hit),
+    id: hit ? hit.id : '',
+    name: hit ? hit.name : '',
+    artist: hit ? hit.artist : '',
+    cover: hit ? hit.cover : '',
+    vip: Boolean(hit && hit.vip),
+    score: hit ? hit.score : 0,
+    candidates: list.slice(0, 6).map((x) => ({
+      name: x.name, artist: x.artist, duration: x.duration, id: x.id, qsId: x.id, cover: x.cover, vip: x.vip, score: x.score,
+    })),
+    error: hit ? '' : '汽水没有完全对得上的版本',
+  };
+}
+
+/**
+ * 汽水：{id} 或 {name, artist} → 可播地址（本机解密代理）。
+ * 返回 { ok, url, id, title, artist, album, durationMs, quality, lyric, via, error }
+ */
+export async function qishuiUrl(cfg, s = {}, timeoutMs = 15000, opts = {}) {
+  const { audioUrlFor, trackDetail, clientPresent } = await import('./qishui.js');
+  if (!clientPresent()) return { ok: false, error: '没找到汽水客户端（SodaMusic.exe）' };
+  let id = str(s.id || s.qsId);
+  let title = str(s.name || s.title);
+  let artist = str(s.artist);
+  let via = 'id';
+  let pick = null;
+  const direct = opts.direct === true;
+  if (!/^\d{6,}$/.test(id)) {
+    const r = await qishuiResolve({ name: title, artist }, timeoutMs);
+    if (!r.ok || !r.id) {
+      return { ok: false, error: direct ? '当前源没有这首歌' : (r.error || '汽水搜不到这首歌'), candidates: r.candidates || [] };
+    }
+    id = str(r.id);
+    title = str(r.name) || title;
+    artist = str(r.artist) || artist;
+    pick = { name: r.name, score: r.score, via: 'search', idHit: false };
+    via = 'search';
+  }
+  try {
+    const d = await trackDetail(id, { fresh: true });
+    const url = await audioUrlFor(id, { prefer: str(opts.tier) });
+    return {
+      ok: true,
+      source: 'qishui',
+      id,
+      qsId: id,
+      url,
+      title: str(d.name) || title,
+      artist: str(d.artist) || artist,
+      album: str(d.album),
+      cover: str(d.cover),
+      durationMs: (Number(d.duration) || 0) * 1000,
+      quality: str((d.streams.find((x) => x.url) || {}).quality),
+      lyric: str(d.lyric),
+      vip: Boolean(d.vip),
+      via,
+      pick,
+    };
+  } catch (e) {
+    const msg = str(e && e.message);
+    return {
+      ok: false,
+      error: /HTTP 4\d\d|未登录|登录/.test(msg) ? '汽水取链失败，去汽水客户端重新登录后再试' : `汽水取链失败：${msg}`,
+      candidates: [],
+    };
+  }
+}

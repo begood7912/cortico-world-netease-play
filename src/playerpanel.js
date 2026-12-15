@@ -19,6 +19,7 @@
 import { chartOptions, MAX_CHARTS, parseChartIds, chartNames, joinChartIds } from './charts.js';
 import { kugouChartOptions, kugouParseIds, kugouChartNames, kugouJoinIds, KUGOUS_MAX } from './kugoucharts.js';
 import { qqChartOptions, qqParseIds, qqChartNames, qqJoinIds, QQ_MAX } from './qqcharts.js';
+import { qishuiChartOptions, qishuiChartIds, qishuiChartNames, QISHUI_CHARTS, clientPresent as qishuiClientPresent } from './qishui.js';
 import { chartCatalogCached } from './chartcat.js';
 import { QQ_TIERS, qqTierOf } from './qqpanel.js';
 import { qqExe } from './qqclient.js';
@@ -86,6 +87,15 @@ export const PLAYERS = [  {
     descEn: 'Play in the QQ Music client via its command line (no window, no focus steal); state from SMTC, volume from the audio mixer.',
   },
   {
+    id: 'qishui-client',
+    label: '汽水客户端',
+    labelEn: 'Qishui client',
+    source: 'qishui',
+    backend: 'client',
+    desc: '让汽水客户端自己播。点歌会起播（会弹它的窗口、抢焦点）；暂停/切歌/拖进度/音量都能控制。',
+    descEn: 'Play inside the Qishui client. Start needs a deeplink, but pause/skip/seek/volume are controllable.',
+  },
+  {
     id: 'mpv-netease',
     label: 'MPV · 网易云',
     labelEn: 'MPV · NetEase',
@@ -111,6 +121,15 @@ export const PLAYERS = [  {
     backend: 'mpv',
     desc: '从 QQ 音乐取直链，交给 MPV 在后台放。零窗口、零抢焦点；会员期能取 320k / 无损，非会员只有 128k 整首或 60 秒试听。',
     descEn: 'Fetch the QQ Music direct link and play it in a headless MPV.',
+  },
+  {
+    id: 'mpv-qishui',
+    label: 'MPV · 汽水',
+    labelEn: 'MPV · Qishui',
+    source: 'qishui',
+    backend: 'mpv',
+    desc: '从汽水取链（客户端登录态 + 签名），spade 解密后交给 MPV 在后台放。零窗口；会员曲要汽水客户端保持登录。',
+    descEn: 'Fetch the Qishui stream (client login + signature), decrypt locally and hand it to a headless MPV.',
   },
 ];
 
@@ -140,21 +159,33 @@ export function playerNeeds(cfg) {
     needsKugou: m.source === 'kugou',
     needsNetease: m.source === 'netease',
     needsQq: m.source === 'qq',
+    needsQishui: m.source === 'qishui',
     needsMpv: m.backend === 'mpv',
     needsNeteaseClient: m.backend === 'client' && m.source === 'netease',
     needsKugouClient: m.backend === 'client' && m.source === 'kugou',
     needsQqClient: m.backend === 'client' && m.source === 'qq',
+    needsQishuiClient: m.backend === 'client' && m.source === 'qishui',
   };
 }
 
 /** 三个榜键：网易云那套 / 酷狗那套 / QQ 那套，各存一份，互不覆盖。 */
-export const CHART_KEYS = { netease: 'chainCharts', kugou: 'chainChartsKg', qq: 'chainChartsQq' };
+/* 4.0.30：汽水的音质档 —— 后端按 gear_des_key 里那一段挑流，'' = 自动取最好那档。 */
+export const QISHUI_TIERS = [
+  { id: 'auto', label: '自动（最好）', labelEn: 'Auto (best)' },
+  { id: 'lossless', label: '无损 FLAC', labelEn: 'Lossless' },
+  { id: 'hires', label: 'Hi-Res', labelEn: 'Hi-Res' },
+  { id: 'spatial', label: '空间音频', labelEn: 'Spatial' },
+  { id: 'highest', label: '最高 320k', labelEn: 'Highest' },
+  { id: 'higher', label: '较高', labelEn: 'Higher' },
+];
+export const CHART_KEYS = { netease: 'chainCharts', kugou: 'chainChartsKg', qq: 'chainChartsQq', qishui: 'chainChartsQs' };
 
 /** 当前音源用的那个榜键。 */
 export function chartKeyFor(cfg) {
   const src = playerNeeds(cfg).source;
   if (src === 'kugou') return CHART_KEYS.kugou;
   if (src === 'qq') return CHART_KEYS.qq;
+  if (src === 'qishui') return CHART_KEYS.qishui;
   return CHART_KEYS.netease;
 }
 
@@ -163,6 +194,7 @@ export function chartIdsFor(cfg) {
   const src = playerNeeds(cfg).source;
   if (src === 'kugou') return kugouParseIds(cfg && cfg.chainChartsKg);
   if (src === 'qq') return qqParseIds(cfg && cfg.chainChartsQq);
+  if (src === 'qishui') return qishuiChartIds(cfg && cfg.chainChartsQs);
   return parseChartIds(cfg && cfg.chainCharts);
 }
 
@@ -210,6 +242,21 @@ export function chartCatalogFor(cfg) {
       defaults: ['8888', '6666'],
     };
   }
+  if (needs.source === 'qishui') {
+    const cat = catalogGroupsOf('qishui');
+    const nms = catalogNamesOf('qishui', ids);
+    return {
+      source: 'qishui',
+      key: CHART_KEYS.qishui,
+      title: '汽水榜',
+      max: 4,
+      groups: cat.length ? cat : qishuiChartOptions(),
+      ids,
+      names: nms.some(Boolean) ? nms : qishuiChartNames(ids),
+      joined: ids.join(','),
+      defaults: [QISHUI_CHARTS[0].id, QISHUI_CHARTS[1].id],
+    };
+  }
   if (needs.source === 'qq') {
     const cat = catalogGroupsOf('qq');
     const nms = catalogNamesOf('qq', ids);
@@ -250,6 +297,12 @@ export function playerCaps(cfg) {
     // 酷狗客户端：SMTC 能播/停/上下首；音量走混音器；拿不到进度、不能拖
     return { playpause: true, next: true, prev: true, volume: true, mute: true, seek: false, progress: false, list: false, mode: false };
   }
+  if (needs.id === 'qishui-client') {
+    /* 4.0.30（实测）：汽水客户端没有命令行，但系统媒体会话（SMTC）能暂停/继续、
+       上下首、拖进度，进度也读得出来；音量/静音走按进程混音器。
+       客户端没有插件自己的队列，列表与播放模式仍然置灰。 */
+    return { playpause: true, next: true, prev: true, volume: true, mute: true, seek: true, progress: true, list: false, mode: false };
+  }
   if (needs.id === 'qq-client') {
     /* 0.2.79（实测）：QQ 客户端 SMTC 有在走的进度（播放中 pos/end 都对），
        /seekto 能跳；上下首/暂停走 /playcontrol；音量走混音器。
@@ -287,10 +340,13 @@ export function playerSnapshot(cfg) {
        0.2.69：MPV·QQ 用它自己的四档（320 / 128 / 无损 / APE），存 qqTier。 */
     tier: needs.source === 'kugou'
       ? (TIERS.some((t) => t.id === c.kugouTier) ? c.kugouTier : '320')
-      : needs.source === 'qq' ? qqTierOf(c) : neteaseTierOf(c),
+      : needs.source === 'qq' ? qqTierOf(c)
+        : needs.source === 'qishui' ? (QISHUI_TIERS.some((t) => t.id === c.qishuiTier) ? c.qishuiTier : 'auto')
+          : neteaseTierOf(c),
     tiers: needs.source === 'qq'
       ? QQ_TIERS.map((t) => ({ id: t.value, label: t.label, labelEn: t.label }))
-      : TIERS.map((t) => ({ ...t })),
+      : needs.source === 'qishui' ? QISHUI_TIERS.map((t) => ({ ...t }))
+        : TIERS.map((t) => ({ ...t })),
     /* 0.2.20：MPV 播放列表保留策略；面板只在 MPV 后端显示这一行。 */
     list: {
       mode: listModeOf(c),
@@ -330,6 +386,8 @@ export function playerSnapshot(cfg) {
       /* 0.2.80：QQ 客户端档要能提前知道「这台机器上装没装、路径对不对」，
          免得切过去点歌才发现。这里只查 exe 在不在，不管有没有在跑/登录（那两样点歌时才验）。 */
       qqClient: Boolean(qqExe(c)),
+      /* 4.0.30：汽水客户端在不在（签名与登录态都靠它） */
+      qishuiClient: Boolean(qishuiClientPresent()),
     },
     /* 4.0.27（用户口径 2026-12-12）：歌单选择下面那一行「全部向量化」的状态。
        轻量读：只看向量库文件大小 + 上次任务汇总，不解析 44MB 的 jsonl。 */
@@ -379,10 +437,10 @@ export function playerSet(ctx, cfg, a) {
   }
   const tier = str(a && a.tier);
   if (tier) {    const needs = playerNeeds(cfg);
-    const list = needs.source === 'qq' ? QQ_TIERS.map((t) => t.value) : TIERS.map((t) => t.id);
+    const list = needs.source === 'qq' ? QQ_TIERS.map((t) => t.value) : needs.source === 'qishui' ? QISHUI_TIERS.map((t) => t.id) : TIERS.map((t) => t.id);
     if (!list.includes(tier)) return { ...playerSnapshot(cfg), ok: false, error: `不认识的音质档：${tier}` };
     if (needs.backend !== 'mpv') return { ...playerSnapshot(cfg), ok: false, error: '只有 MPV 后端才有音质档' };
-    const key = needs.source === 'kugou' ? 'kugouTier' : needs.source === 'qq' ? 'qqTier' : 'neteaseTier';
+    const key = needs.source === 'kugou' ? 'kugouTier' : needs.source === 'qq' ? 'qqTier' : needs.source === 'qishui' ? 'qishuiTier' : 'neteaseTier';
     persist(ctx, cfg, { [key]: tier });
     return { ok: true, saved: true, ...playerSnapshot(cfg) };
   }
@@ -409,7 +467,7 @@ export function playerSetCharts(ctx, cfg, a) {
   const needs = playerNeeds(cfg);
   const raw = a && a.ids;
   const list = Array.isArray(raw) ? raw : String(raw == null ? '' : raw).split(/[,，、\s]+/);
-  const max = needs.source === 'kugou' ? KUGOUS_MAX : needs.source === 'qq' ? QQ_MAX : MAX_CHARTS;
+  const max = needs.source === 'kugou' ? KUGOUS_MAX : needs.source === 'qq' ? QQ_MAX : needs.source === 'qishui' ? 4 : MAX_CHARTS;
   const picked = [];
   for (const one of list) {
     const id = str(one);
@@ -421,7 +479,12 @@ export function playerSetCharts(ctx, cfg, a) {
     ? { [CHART_KEYS.kugou]: kugouJoinIds(picked.join(',')) }
     : needs.source === 'qq'
       ? { [CHART_KEYS.qq]: qqJoinIds(picked.join(',')) }
-      : { [CHART_KEYS.netease]: joinChartIds(picked.join(',')) };
+      : needs.source === 'qishui'
+        ? { [CHART_KEYS.qishui]: picked.join(',') }
+        : { [CHART_KEYS.netease]: joinChartIds(picked.join(',')) };
   persist(ctx, cfg, patch);
   return { ok: true, saved: true, ...playerSnapshot(cfg) };
 }
+
+
+

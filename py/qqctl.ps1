@@ -22,6 +22,7 @@ QQ 音乐客户端的状态与音量（0.2.79）。
 param(
   [string]$Action = 'state',
   [int]$Volume = -1,
+  [int]$SeekSec = -1,
   [string]$ProcessName = 'QQMusic',
   [string]$AumidMatch = 'QQMusic'
 )
@@ -199,6 +200,46 @@ try {
 } catch {
   $result.ok = $false
   $result.error = "SMTC: $($_.Exception.Message)"
+}
+
+# 4.0.30：SMTC 控制（汽水这类没有命令行的客户端走这里；QQ 仍用 /playcontrol 更稳）。
+# 实测汽水：play / pause / next / prev / seek 全返回 True，位置与歌名也确实跟着动。
+if ($Action -in @('play', 'pause', 'next', 'prev', 'seek')) {
+  try {
+    $s2 = Get-SmtcSession
+    if (-not $s2) {
+      $result.ok = $false
+      $result.error = 'SMTC 里没有这个播放器（要先放一首才有）'
+    } else {
+      switch ($Action) {
+        'play' { $result.ok = [bool](Await ($s2.TryPlayAsync()) ([bool]) 5000) }
+        'pause' { $result.ok = [bool](Await ($s2.TryPauseAsync()) ([bool]) 5000) }
+        'next' { $result.ok = [bool](Await ($s2.TrySkipNextAsync()) ([bool]) 5000) }
+        'prev' { $result.ok = [bool](Await ($s2.TrySkipPreviousAsync()) ([bool]) 5000) }
+        'seek' {
+          if ($SeekSec -lt 0) { $result.ok = $false; $result.error = '没给秒数' }
+          else { $result.ok = [bool](Await ($s2.TryChangePlaybackPositionAsync([int64]($SeekSec * 10000000)) ) ([bool]) 5000) }
+        }
+      }
+      $result.control = $Action
+      if (-not $result.ok -and -not $result.error) { $result.error = '客户端没接这个动作' }
+      # 客户端的状态回报有一小段延迟，等一下再读，免得把「刚按下的那一刻」当结果
+      Start-Sleep -Milliseconds 500
+      # 动作之后顺手再读一遍，调用方不用多跑一次
+      $pb2 = $s2.GetPlaybackInfo()
+      if ($pb2) { $result.status = [int]$pb2.PlaybackStatus; $result.playing = ($result.status -eq 4) }
+      try {
+        $tl2 = $s2.GetTimelineProperties()
+        if ($tl2) {
+          $result.pos = [double]$tl2.Position.TotalSeconds
+          $result.dur = [double]([TimeSpan]($tl2.EndTime - $tl2.StartTime)).TotalSeconds
+        }
+      } catch { }
+    }
+  } catch {
+    $result.ok = $false
+    $result.error = "SMTC 控制: $($_.Exception.Message)"
+  }
 }
 
 $sessions = Get-QqSessions

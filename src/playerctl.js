@@ -14,6 +14,7 @@ import { join } from 'node:path';
 import { appendFileSync } from 'node:fs';
 import { runProc, parseLastJson, PY_DIR, POWERSHELL } from './proc.js';
 import { playerNeeds, playerMeta, playerCaps } from './playerpanel.js';
+import { qishuiState, qishuiControl } from './qishui.js';
 import * as mpvio from './mpvio.js';
 // 0.1.39（测试3）：酷狗「下一首」先消耗插件小队列，队列空了才交给酷狗自己
 import { playOnBackend } from './playerplay.js';
@@ -25,6 +26,7 @@ import { rememberTrackDur } from './trackdur.js';
 import { state, ensureDir } from './store.js';
 import { event } from './log.js';
 import { cachedCover, coverOnDisk } from './covers.js';
+import { effectiveCfg } from './activebackend.js';
 import { isLocalPath } from './localplay.js';
 
 /* 4.0.0（用户口径）：此刻页的播放列表照记忆页那张抽屉做，行里要有封面。
@@ -433,12 +435,14 @@ const VIA = {
   mpv: 'MPV 命名管道（无窗口播放器自己报的）',
   'smtc:kugou': 'Windows 系统媒体会话（酷狗）',
   'smtc:qq': 'Windows 系统媒体会话（QQ 音乐）',
+  'smtc:qishui': 'Windows 系统媒体会话（汽水音乐）',
   'cdp:netease': '网易云调试端口 CDP 9229',
 };
 const VIA_EN = {
   mpv: 'MPV named pipe (own player)',
   'smtc:kugou': 'Windows SMTC session (Kugou)',
   'smtc:qq': 'Windows SMTC session (QQ Music)',
+  'smtc:qishui': 'Windows SMTC session (Qishui)',
   'cdp:netease': 'NetEase CDP port 9229',
 };
 const viaOf = (d) => VIA[d] || (d ? d : '还没认出来');
@@ -487,6 +491,14 @@ async function ncm(args) {
 
 /** 统一成面板要的形状：谁在控、能不能拖、现在放到哪。 */
 export async function ctlState(cfg, nowIn) {
+  /* 4.0.30（用户口径）：状态栏两颗标签分工要还原 ——
+     第一颗是播放器卡里选的那一档，第二颗是这首实际在放的音源。
+     从榜单/搜索点来的歌会临时接管成别的 MPV 档，所以先把原档位记下来。 */
+  const cfgMeta = playerMeta(cfg);
+  const cfgNeeds = playerNeeds(cfg);
+  const cfgBackend = cfgNeeds.id;
+  const cfgSource = cfgNeeds.source;
+  cfg = effectiveCfg(cfg);
   const needs = playerNeeds(cfg);
   const meta = playerMeta(cfg);
   const caps = playerCaps(cfg);
@@ -495,6 +507,10 @@ export async function ctlState(cfg, nowIn) {
     backend: needs.id,
     label: meta.label,
     labelEn: meta.labelEn,
+    cfgBackend,
+    cfgLabel: cfgMeta.label,
+    cfgLabelEn: cfgMeta.labelEn,
+    cfgSource,
     source: needs.source,
     kind: needs.backend,
     caps,
@@ -633,6 +649,34 @@ export async function ctlState(cfg, nowIn) {
   }
 
   // 网易云客户端：复用 now 那份（不重复起进程）
+  /* 4.0.30：汽水客户端。状态走系统媒体会话（会话名「汽水音乐」），
+     没这一步点歌后复核永远读不到「已经放上了」，会被判失败。 */
+  if (needs.id === 'qishui-client') {
+    const q = await qishuiState();
+    const det = q && q.smtc ? 'smtc:qishui' : '';
+    const qsTit = str(q && q.title);
+    const qsArt = str(q && q.artist);
+    /* 4.0.30：客户端只给歌名/歌手，此刻页的封面靠起播时记下的「歌名|歌手 → 图」找回。 */
+    const qsCover = thumbUrl(cachedCover(qsTit, qsArt));
+    return {
+      ...base,
+      detected: det,
+      via: viaOf(det) || '汽水客户端',
+      viaEn: det ? VIA_EN[det] : '',
+      playing: Boolean(q && q.playing),
+      title: qsTit,
+      artist: qsArt,
+      trackSource: 'qishui',
+      cover: qsCover,
+      coverLocal: qsCover ? (coverOnDisk({}, qsCover) || coverOnDisk({}, cachedCover(qsTit, qsArt))) : false,
+      posSec: q && Number(q.pos) >= 0 ? Number(q.pos) : null,
+      durSec: q && Number(q.dur) > 0 ? Number(q.dur) : null,
+      volume: q && Number(q.volume) >= 0 ? Number(q.volume) : null,
+      muted: Boolean(q && q.muted),
+      error: str(q && q.error) || (q && q.running === false ? '汽水音乐没打开' : ''),
+    };
+  }
+
   const now = nowIn || {};
   return {
     ...base,
@@ -651,6 +695,7 @@ export async function ctlState(cfg, nowIn) {
    此刻页现在只认当前后端，歌名兜底见 panel.js 的 nowSnapshot。 */
 
 /** 动作分发。action: toggle/play/pause/next/prev/volume/mute/seek */export async function ctlDo(cfg, action, a = {}) {
+  cfg = effectiveCfg(cfg);
   const needs = playerNeeds(cfg);
   const act = str(action).toLowerCase();
 
@@ -707,6 +752,23 @@ export async function ctlState(cfg, nowIn) {
         return r;
       }
       default: return { ok: false, error: `酷狗客户端不知道怎么执行「${act}」` };
+    }
+  }
+
+  /* 4.0.30：汽水客户端 —— 没有命令行，但 SMTC 支持暂停/继续、上下一首、拖进度；
+     音量/静音走按进程混音器。实测全部可用，且不会拉起新实例（不触发它的「异常诊断」）。 */
+  if (needs.id === 'qishui-client') {
+    switch (act) {
+      case 'toggle': {
+        const st = await qishuiState({ fresh: true });
+        return qishuiControl(st && st.playing ? 'pause' : 'play');
+      }
+      case 'play': case 'pause': case 'next': case 'prev': case 'mute': {
+        return qishuiControl(act);
+      }
+      case 'seek': return qishuiControl('seek', { sec: a.sec });
+      case 'volume': return qishuiControl('volume', { volume: a.volume });
+      default: return { ok: false, error: `汽水客户端不知道怎么执行「${act}」` };
     }
   }
 

@@ -310,7 +310,29 @@ async function fetchQQ(id, take = 300) {
   return out;
 }
 
-const FETCH = { netease: fetchNetease, kugou: fetchKugou, qq: fetchQQ };
+/** 4.0.30 汽水：4 个官方榜，走客户端签名接口，最多 50 首/榜。 */
+async function fetchQishui(id, take = 50) {
+  const { qishuiChartTracks } = await import('./qishui.js');
+  const r = await qishuiChartTracks(id, { limit: Math.min(50, take) });
+  const out = [];
+  for (const x of (r.list || [])) {
+    out.push(row({
+      id: String(x.id || ''),
+      name: x.name,
+      artist: x.artist,
+      album: x.album,
+      durMs: (Number(x.duration) || 0) * 1000,
+      cover: x.cover,
+      vip: x.vip ? 1 : 0,
+      x: { c: String(x.cover || '') },
+    }, out.length + 1));
+    if (out.length >= take) break;
+  }
+  if (!out.length) throw new Error('没歌');
+  return out;
+}
+
+const FETCH = { netease: fetchNetease, kugou: fetchKugou, qq: fetchQQ, qishui: fetchQishui };
 
 /** 给自测用：取单个榜的曲目 */
 export async function fetchBoard(source, id) {

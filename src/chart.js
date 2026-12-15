@@ -17,6 +17,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { parseChartIds, FETCH_TAKE, POOL_CAP, perChartTake, fetchTakeOf } from './charts.js';
 import { kugouParseIds, kugouChartById } from './kugoucharts.js';
 import { qqParseIds, qqChartById } from './qqcharts.js';
+import { qishuiChartTracks, qishuiChartIds, qishuiChartNames } from './qishui.js';
 import { playerNeeds } from './playerpanel.js';
 import { carryIds } from './playspec.js';
 import { carrySong } from './playspec.js';
@@ -32,11 +33,14 @@ const CHART_FILE = cachePath('chart.json');
 const CHART_KG_FILE = cachePath('chart-kg.json');
 /** 0.2.69：QQ 音乐那套再单独一份，理由同上。 */
 const CHART_QQ_FILE = cachePath('chart-qq.json');
+/** 4.0.30：汽水那 4 个官方榜同样单独一份缓存。 */
+const CHART_QS_FILE = cachePath('chart-qishui.json');
 
-/** 按音源挑缓存文件 —— 三家各一份，互不覆盖。 */
+/** 按音源挑缓存文件 —— 各家各一份，互不覆盖。 */
 function chartFileOf(source) {
   if (source === 'kugou') return CHART_KG_FILE;
   if (source === 'qq') return CHART_QQ_FILE;
+  if (source === 'qishui') return CHART_QS_FILE;
   return CHART_FILE;
 }
 
@@ -161,6 +165,7 @@ export function chartSourceOf(cfg) {
   const src = playerNeeds(cfg).source;
   if (src === 'kugou') return 'kugou';
   if (src === 'qq') return 'qq';
+  if (src === 'qishui') return 'qishui';
   return 'netease';
 }
 
@@ -168,6 +173,7 @@ export function chartIdsOf(cfg) {
   const src = chartSourceOf(cfg);
   if (src === 'kugou') return kugouParseIds(cfg && cfg.chainChartsKg);
   if (src === 'qq') return qqParseIds(cfg && cfg.chainChartsQq);
+  if (src === 'qishui') return qishuiChartIds(cfg && cfg.chainChartsQs);
   return parseChartIds(cfg && cfg.chainCharts);
 }
 
@@ -410,6 +416,65 @@ async function ensureQQChart(cfg, ids, { force = false } = {}) {
   return qqInflight;
 }
 
+let qsInflight = null;
+
+/** 4.0.30 汽水：4 个官方榜，走客户端签名接口（未登录也能拿 50 首）。 */
+async function ensureQishuiChart(cfg, ids, { force = false } = {}) {
+  if (!force) {
+    const hit = peekChart(ids, 'qishui');
+    if (hit) return hit;
+    const bad = readJson(CHART_QS_FILE);
+    if (bad && !bad.ok && matchesIds(bad, ids) && Date.now() - (bad.at || 0) < FAIL_TTL_MS) return bad;
+  }
+  if (qsInflight) return qsInflight;
+  qsInflight = (async () => {
+    const charts = [];
+    const errors = [];
+    const takeEach = fetchTakeOf(ids.length);
+    const names = qishuiChartNames(ids);
+    for (const id of ids) {
+      try {
+        const r = await qishuiChartTracks(id, { limit: Math.min(50, takeEach) });
+        const songs = (r.list || []).map((x) => ({
+          name: x.name,
+          artist: x.artist,
+          album: x.album,
+          id: x.id,
+          qsId: x.id,
+          durMs: (Number(x.duration) || 0) * 1000,
+          cover: x.cover,
+          needPay: Boolean(x.vip),
+          rank: Number(x.rank) || 0,
+          rankOf: r.list.length,
+        }));
+        charts.push({ id, name: r.title || names[ids.indexOf(id)] || '', songs, total: songs.length });
+      } catch (e) {
+        errors.push({ id, error: String((e && e.message) || e).slice(0, 120) });
+      }
+    }
+    const ok = charts.length > 0;
+    if (!ok) {
+      const old = peekChartAny(ids, 'qishui');
+      if (old) return { ...old, stale: true, staleMs: Date.now() - (old.at || 0), error: '汽水榜单没取到', fallback: true };
+    }
+    const rec = {
+      at: Date.now(),
+      version: 1,
+      ok,
+      source: 'qishui',
+      ids,
+      take: takeEach,
+      charts,
+      updateTime: 0,
+      error: ok ? '' : '汽水榜单没取到',
+      errors,
+    };
+    saveChart(CHART_QS_FILE, rec);
+    return rec;
+  })().finally(() => { qsInflight = null; });
+  return qsInflight;
+}
+
 /** 取一次榜单（有缓存就用缓存；失败也落盘，下一轮别急着再撞）。 */
 export async function ensureChart(cfg, { force = false } = {}) {
   const rec = await ensureChartInner(cfg, { force });
@@ -432,6 +497,7 @@ async function ensureChartInner(cfg, { force = false, source = '', ids = [] } = 
   const list = (Array.isArray(ids) && ids.length ? ids.map(String) : chartIdsOf(cfg));
   if (src === 'kugou') return ensureKugouChart(cfg, list, { force });
   if (src === 'qq') return ensureQQChart(cfg, list, { force });
+  if (src === 'qishui') return ensureQishuiChart(cfg, list, { force });
   if (!force) {
     const hit = peekChart(list, src);
     /* 2026-12-08：网易云缓存版本 2 —— v1 的榜单歌曲没存 fee（付费标识），旧缓存作废重取。 */
@@ -515,6 +581,10 @@ export async function chartSongsFromSnap(cfg, cap = POOL_CAP) {
           s.songmid = String(xs.sm || x.i || '');
           s.mediaMid = String(xs.mm || '');
           s.songid = String(xs.sid || '');
+        } else if (source === 'qishui') {
+          s.id = String(x.i || '');
+          s.qsId = String(x.i || '');
+          s.cover = String(xs.c || '');
         } else {
           s.id = String(x.i || '');
         }

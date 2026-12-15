@@ -162,6 +162,12 @@ export const PROFILES = {
     marker: 'last', timeout: 15000, onTimeout: 'error',
     msg: { spawn: '起不来 QQ 音乐控制脚本', timeout: '读 QQ 音乐状态超时', parse: 'QQ 音乐控制没输出 JSON' },
   },
+  /* 4.0.30：汽水音乐客户端 —— 状态同样走 SMTC（脚本共用 qqctl.ps1，换进程名与会话名）。 */
+  'qishui.ctl': {
+    kind: 'ps', script: 'qqctl.ps1', cwd: null, env: 'utf8',
+    marker: 'last', timeout: 15000, onTimeout: 'error',
+    msg: { spawn: '起不来汽水控制脚本', timeout: '读汽水状态超时', parse: '汽水控制没输出 JSON' },
+  },
   /* 0.2.41：系统输出端点探测（所有 render endpoint 的峰值；输入不参与）。
      exe 优先，exe 起不来/输出异常时才退到这条 PowerShell 兜底。 */
   'system.audioout': {

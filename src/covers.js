@@ -391,6 +391,13 @@ const COVER_SEARCH = {
     });
     return ((r && r.list) || []).map((x) => ({ name: x.name || x.title, artist: x.singer, cover: qqCoverUrlOf(x) }));
   },
+  /* 4.0.30：汽水 —— 客户端档只有歌名/歌手，图得回汽水自己搜一版（搜索列表自带封面）。 */
+  qishui: async (cfg, kw) => {
+    const m = await import('./qishui.js');
+    if (!m || typeof m.qishuiSearch !== 'function') return [];
+    const r = await m.qishuiSearch(kw, { pagesize: 5 });
+    return ((r && r.list) || []).map((x) => ({ name: x.name, artist: x.artist, cover: String(x.cover || '') }));
+  },
 };
 
 export async function coverLookupTracks(cfg = {}, items = [], { limit = 30, conc = 1, gap = 0, priority = false } = {}) {

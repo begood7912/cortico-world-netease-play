@@ -43,6 +43,7 @@ export const kindOf = (client) => {
   const c = String(client || '');
   if (c === 'kugou-client' || c === 'mpv-kugou') return 'kugou';
   if (c === 'qq-client' || c === 'mpv-qq') return 'qq';
+  if (c === 'qishui-client' || c === 'mpv-qishui') return 'qishui';
   if (c === 'netease-client' || c === 'mpv-netease') return 'netease';
   return '';
 };

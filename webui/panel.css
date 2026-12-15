@@ -147,6 +147,7 @@
 .np-ctl-src2.ne, .npr-psrc2.ne { border-color: rgba(198, 47, 47, .35); color: #a83a34; }
 .np-ctl-src2.kg, .npr-psrc2.kg { border-color: rgba(44, 162, 240, .4); color: #1e7fb8; }
 .np-ctl-src2.qq, .npr-psrc2.qq { border-color: rgba(49, 194, 124, .4); color: #1a8f5a; }
+.np-ctl-src2.qs, .npr-psrc2.qs { border-color: rgba(240, 51, 74, .4); color: #c22b40; }
 .np-ctl-src2[hidden], .npr-psrc2[hidden] { display: none; }
 /* 识别源（0.1.37 用户口径：这首是从哪个识别源认出来的要标出来） */
 .np-ctl-via {
@@ -1217,7 +1218,7 @@
 .np-sr-chip:hover { border-color: var(--accent, #f97316); color: var(--accent, #f97316); }
 .np-sr-chip-x { margin-left: auto; border-style: dashed; }
 
-.np-sr-cols { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; align-items: start; }
+.np-sr-cols { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; align-items: start; }
 .np-sr-col {
   display: flex;
   flex-direction: column;
@@ -1400,6 +1401,7 @@
   --npr-ne: #c62f2f;
   --npr-kg: #2ca2f0;
   --npr-qq: #31c27c;
+  --npr-qs: #f0334a;
   --npr-side: #f7f8fa;
   --npr-line: #f1f2f4;
   --npr-zebra: #fafbfc;
@@ -1606,6 +1608,20 @@
 .npr .npr-schip-qq .npr-sic { background: #31c27c; }
 .npr .npr-srank { color: var(--npr-sub); font-size: 10.5px; }
 .npr .npr-cmct { font-size: 10.5px; color: var(--npr-sub); }
+/* 4.0.30（用户口径）：上一条标签写清「这是哪个榜的第几名」——
+   榜名给足宽度（最多占这一侧的 42%），太长就省略号，序号带榜长「第x/共y」。 */
+.npr .npr-cmboard {
+  max-width: 50%;
+  padding: 2px 7px;
+  border: 1px solid var(--npr-line, #e5e7eb);
+  border-radius: 999px;
+  background: #f7f8fa;
+  color: var(--npr-sub);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 11px;
+}
 .npr .npr-cmsep { display: inline-block; width: 5px; }
 /* 行里的歌名块改成按钮（原来整行一个按钮，现在左右分开点） */
 .npr .npr-crmain {
@@ -1710,7 +1726,8 @@
 /* 全网搜索：三栏并排卡片，一栏一家，栏头一条平台色（网易云红 / 酷狗蓝 / QQ 绿） */
 .npr-netcols {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-rows: repeat(2, minmax(0, 1fr));
   gap: 10px;
   padding: 10px 12px 12px;
   height: 100%;
@@ -1743,9 +1760,11 @@
 .npr-netcol.ne .npr-nethd i { background: var(--npr-ne); }
 .npr-netcol.kg .npr-nethd i { background: var(--npr-kg); }
 .npr-netcol.qq .npr-nethd i { background: var(--npr-qq); }
+.npr-netcol.qs .npr-nethd i { background: var(--npr-qs); }
 .npr-netcol.ne .npr-netnm { color: #a82828; }
 .npr-netcol.kg .npr-netnm { color: #1c7fbf; }
 .npr-netcol.qq .npr-netnm { color: #1f9a61; }
+.npr-netcol.qs .npr-netnm { color: #c22b40; }
 .npr-netnm { font-size: 12px; font-weight: 600; }
 .npr-netcnt {
   margin-left: auto;
@@ -1820,7 +1839,7 @@
 }
 .npr-nd { flex: 0 0 auto; font-size: 10.5px; color: var(--npr-sub); font-variant-numeric: tabular-nums; }
 @media (max-width: 661px) {
-  .npr-netcols { grid-template-columns: minmax(0, 1fr); }
+  .npr-netcols { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; }
   .npr-netcol { max-height: none; }
 }
 /* 搜索历史行（本地 / 全网各 10 条） */
@@ -1973,6 +1992,7 @@
 .npr-tag.ne { background: rgba(198, 47, 47, .78); }
 .npr-tag.kg { background: rgba(44, 162, 240, .8); }
 .npr-tag.qq { background: rgba(49, 194, 124, .8); }
+.npr-tag.qs { background: rgba(240, 51, 74, .85); }
 .npr-n, .npr-du, .npr-dt {
   flex: 0 0 62px;
   /* 横向 padding 跟表头 .npr-th 的 8px 保持一致 —— 右边缘才跟表头对得上 */
@@ -2140,6 +2160,7 @@
 .npr-psrc.ne { background: rgba(198, 47, 47, .1); color: #a83a34; }
 .npr-psrc.kg { background: rgba(44, 162, 240, .12); color: #1e7fb8; }
 .npr-psrc.qq { background: rgba(49, 194, 124, .13); color: #1a8f5a; }
+.npr-psrc.qs { background: rgba(240, 51, 74, .13); color: #c22b40; }
 .npr-psrc[hidden] { display: none; }
 /* 4.0.0：`.npr-psrc2` 的样式已与 `.np-ctl-src2` 合并到文件上部（同一组选择器），
    这里不再重复定义 —— 原来两处各写一份，改一处忘一处就是两条标签长得不一样。 */
@@ -2277,6 +2298,7 @@
 .npr-qtag.ne { background: rgba(198, 47, 47, .82); }
 .npr-qtag.kg { background: rgba(44, 162, 240, .85); }
 .npr-qtag.qq { background: rgba(49, 194, 124, .85); }
+.npr-qtag.qs { background: rgba(240, 51, 74, .9); }
 .npr-qar { font-size: 11.5px; color: var(--npr-sub); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .npr-qgo {
   flex: 0 0 auto;
@@ -2388,7 +2410,7 @@
 .np-ly-th-sw { flex: 0 0 auto; width: 16px; height: 16px; border-radius: 4px; border: 1px solid rgba(127,127,127,.45); }
 .np-ly-th-key { flex: 1 1 auto; min-width: 0; font-size: 11px; font-family: Consolas, "Cascadia Mono", monospace; color: #8a8f98; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .np-ly-th-more { flex: 0 0 auto; font-size: 11px; color: #8a8f98; }
-.np-ly-th-tray { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; padding: 4px 2px 8px; }
+.np-ly-th-tray { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; padding: 4px 2px 8px; }
 .np-ly-th-sc { display: flex; align-items: center; gap: 4px; min-width: 0; padding: 3px 5px; border-radius: 6px; border: 1px solid rgba(127,127,127,.22); cursor: pointer; font-size: 11px; }
 .np-ly-th-sc:hover { border-color: rgba(217,45,122,.5); }
 .np-ly-th-sc.on { border-color: rgba(217,45,122,.85); background: rgba(217,45,122,.12); }
@@ -2612,3 +2634,4 @@
   display: flex;
   align-items: center;
 }
+

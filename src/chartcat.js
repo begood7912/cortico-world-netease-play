@@ -17,6 +17,7 @@ import { DATA_DIR } from './store.js';
 import { chartOptions } from './charts.js';
 import { kugouChartOptions } from './kugoucharts.js';
 import { qqChartOptions } from './qqcharts.js';
+import { QISHUI_CHARTS, qishuiChartOptions } from './qishui.js';
 import { warmCatCovers } from './chartcovers.js';
 
 const FILE = join(DATA_DIR, 'chartcat.json');
@@ -24,7 +25,7 @@ const TTL_MS = 6 * 60 * 60 * 1000;
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Safari/537.36';
 const MOBILE_UA = 'Mozilla/5.0 (Linux; Android 10) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Mobile Safari/537.36';
 
-const SOURCE_LABEL = { netease: '网易云', kugou: '酷狗', qq: 'QQ 音乐' };
+const SOURCE_LABEL = { netease: '网易云', kugou: '酷狗', qq: 'QQ 音乐', qishui: '汽水音乐' };
 
 let mem = null;
 
@@ -179,6 +180,7 @@ const FALLBACK = {
   netease: () => chartOptions(),
   kugou: () => kugouChartOptions(),
   qq: () => qqChartOptions(),
+  qishui: () => qishuiChartOptions(),
 };
 
 const fallbackGroups = (key) => {
@@ -196,7 +198,20 @@ const fallbackGroups = (key) => {
 
 /* 4.0.23（用户口径 2026-12-09）：每个音源的「主力榜」排到目录第一位 ——
    网易云热歌榜、QQ 热歌榜、酷狗 TOP500。前端默认就选中这一张。 */
-const PIN_FIRST = { netease: '3778678', kugou: '8888', qq: '26' };
+const PIN_FIRST = { netease: '3778678', kugou: '8888', qq: '26', qishui: '7036274230471712007' };
+
+/** 汽水没有目录接口：4 个官方榜直接按静态表出（当期/周更写在 freq）。 */
+function qishuiCatalog() {
+  return QISHUI_CHARTS.map((c, i) => ({
+    id: c.id,
+    name: c.name,
+    cover: '',
+    freq: c.period === 'daily' ? '每日更新' : '每周更新',
+    count: 50,
+    play: 0,
+    group: i === 0 ? '官方榜' : '官方榜',
+  }));
+}
 
 /** 把主力榜从它所在分组里拎出来，插到第一个分组的最前面（全目录第一行） */
 const pinFirst = (key, groups) => {
@@ -235,7 +250,7 @@ const groupOf = (items) => {
 export function chartCatalogCached() {
   const c = readCache();
   const out = [];
-  for (const key of ['netease', 'kugou', 'qq']) {
+  for (const key of ['netease', 'kugou', 'qq', 'qishui']) {
     const one = c && c.sources && c.sources[key];
     out.push({
       key,
@@ -255,7 +270,7 @@ export async function chartCatalogLive({ force = false } = {}) {
   const now = Date.now();
   if (!force && c && now - Number(c.at || 0) < TTL_MS) {
     const out = [];
-    for (const key of ['netease', 'kugou', 'qq']) {
+    for (const key of ['netease', 'kugou', 'qq', 'qishui']) {
       const one = c.sources && c.sources[key];
       out.push({
         key,
@@ -270,7 +285,7 @@ export async function chartCatalogLive({ force = false } = {}) {
     return cat0;
   }
 
-  const fetchers = { netease: neteaseCatalog, kugou: kugouCatalog, qq: qqCatalog };
+  const fetchers = { netease: neteaseCatalog, kugou: kugouCatalog, qq: qqCatalog, qishui: qishuiCatalog };
   const results = await Promise.all(Object.entries(fetchers).map(async ([key, fn]) => {
     try {
       const items = await fn();
@@ -288,7 +303,7 @@ export async function chartCatalogLive({ force = false } = {}) {
 
   const out = {
     at: now,
-    sources: ['netease', 'kugou', 'qq'].map((key) => ({
+    sources: ['netease', 'kugou', 'qq', 'qishui'].map((key) => ({
       key,
       label: SOURCE_LABEL[key],
       live: sources[key].live,
@@ -300,3 +315,4 @@ export async function chartCatalogLive({ force = false } = {}) {
   void warmCatCovers(out);
   return out;
 }
+

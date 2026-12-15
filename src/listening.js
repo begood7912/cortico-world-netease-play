@@ -679,13 +679,14 @@ async function tick() {
       // 0.2.24：来源也跟当前这首歌走，不再只看所选后端。MPV 队列里混了酷狗歌时，
       // 听歌记录必须记成 mpv-kugou + 酷狗 ID，不能挂在网易云账下。
       const rawTrSource = strSource(tr && tr.source);
-      const src = (rawTrSource === 'kugou' || rawTrSource === 'netease' || rawTrSource === 'qq')
+      const src = (rawTrSource === 'kugou' || rawTrSource === 'netease' || rawTrSource === 'qq' || rawTrSource === 'qishui')
         ? rawTrSource
         : (needs ? needs.source : 'netease');
       const client = needs
         ? (needs.backend === 'mpv' && src === 'kugou' ? 'mpv-kugou'
           : needs.backend === 'mpv' && src === 'netease' ? 'mpv-netease'
             : needs.backend === 'mpv' && src === 'qq' ? 'mpv-qq'
+              : needs.backend === 'mpv' && src === 'qishui' ? 'mpv-qishui'
               : needs.id)
         : 'netease-client';
       const segId = (tr && tr.id) || pid || (src === 'netease' ? cachedId(title, artist) : '');
@@ -1058,6 +1059,7 @@ export const clientKindOf = (client) => {
   if (c === 'kugou-client' || c === 'mpv-kugou') return 'kugou';
   /* 0.2.79：QQ 客户端也记在 QQ 账下 */
   if (c === 'qq-client' || c === 'mpv-qq') return 'qq';
+  if (c === 'qishui-client' || c === 'mpv-qishui') return 'qishui';
   if (c === 'netease-client' || c === 'mpv-netease') return 'netease';
   return '';
 };

@@ -68,6 +68,12 @@ export const SOURCES = {
     test: { hash: (v) => HASH32.test(v) },
     fields: ['id', 'hash', 'albumId', 'mixSongId', 'highHash', 'sqHash'],
   },
+  qishui: {
+    label: '汽水',
+    need: ['id'],
+    test: { id: (v) => NUM.test(v) },
+    fields: ['id', 'qsId'],
+  },
   qq: {
     label: 'QQ',
     need: ['songmid', 'mediaMid'],
@@ -86,6 +92,8 @@ export const BACKEND_SOURCE = {
   'mpv-kugou': 'kugou',
   'qq-client': 'qq',
   'mpv-qq': 'qq',
+  'qishui-client': 'qishui',
+  'mpv-qishui': 'qishui',
 };
 
 /** 播放后端 → 音源；不认识的给空串（调用方据此报「不认识的播放后端」）。 */
@@ -154,7 +162,7 @@ export function deriveSong(s = {}, source = '') {
   const o = mergeOf(s);
   const src = str(source || o.source).toLowerCase();
   const idSource = str(o.idSource || o.source).toLowerCase();
-  const idSrcKnown = ['netease', 'kugou', 'qq'].includes(idSource);
+  const idSrcKnown = ['netease', 'kugou', 'qq', 'qishui'].includes(idSource);
 
   // 32 位 hex 的 id 无论哪家都当成酷狗 hash（旧行为，别丢）
   if (!o.hash && HASH32.test(str(o.id))) o.hash = str(o.id);
@@ -163,6 +171,10 @@ export function deriveSong(s = {}, source = '') {
     if (!o.mixSongId && NUM.test(str(o.id)) && (idSource === 'kugou' || !idSrcKnown)) {
       o.mixSongId = str(o.id);
     }
+  }
+  if (src === 'qishui') {
+    /* 汽水只有一个数字 track_id，id 与 qsId 同值 */
+    if (!o.qsId && NUM.test(str(o.id))) o.qsId = str(o.id);
   }
   if (src === 'qq') {
     if (!o.songmid && isMid(str(o.id))) o.songmid = str(o.id);
@@ -240,3 +252,4 @@ export function keyStateOf(source, s = {}) {
     missing: r.missing.join(','),
   };
 }
+

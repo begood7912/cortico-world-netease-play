@@ -17,6 +17,8 @@ import { clearQuiet } from './quiet.js';
 import { playerNeeds } from './playerpanel.js';
 import { playOnBackend } from './playerplay.js';
 import { fillTrackDuration } from './trackdb.js';
+import { mpvExists } from './mpvio.js';
+import { setActiveBackend, clearActiveBackend } from './activebackend.js';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 
@@ -53,14 +55,48 @@ export async function playSong(c, a, by = 'user') {
      0.2.62（用户口径）：失败提示框上的「换源」按钮直接指定后端，只允许 MPV 两档 ——
      换源就是立刻用 MPV 放，不拉客户端、不等打开。 */
   const forceRaw = String((a && a.forceBackend) || '').trim();
-  const force = ['mpv-netease', 'mpv-kugou', 'mpv-qq'].includes(forceRaw) ? forceRaw : '';
+  const force = ['mpv-netease', 'mpv-kugou', 'mpv-qq', 'mpv-qishui'].includes(forceRaw) ? forceRaw : '';
   /* 4.0.0（用户口径 2026-12-05）：分流从这一层就要带住 ——
      页面上点出来的歌（搜索页 / 记忆页 / 此刻页 / 队列）都是固定记录、有明确 ID，
      前端会带 `direct: true`：后面只按这个 ID 放，缺 ID 就直说缺，绝不再拿歌名去搜一版；
      只有 AI 报名字（没有 ID、也没有 direct）才走「搜歌 + 版本打分」那套。 */
   const direct = Boolean(a && a.direct === true);
   const needs = playerNeeds(c);
-  if (force) return playOnBackend(c, { ...a, title, artist, id, direct }, by, force);
+  /* 4.0.30（用户口径）：从「排行榜 / 搜索」点的歌，一律交给同源 MPV 放（前端带 forceBackend）。
+     播放器卡停在客户端时多做两件事：
+       ① 客户端正在放，先把它停掉再起 MPV —— 不然两路声音会叠在一起；
+       ② 放成之后由 MPV 接管状态栏与控制条（activebackend 里记一条临时接管档）。
+     机器上没有 MPV 就退回客户端自己投递：当前源的歌照常直投，别的源的按歌名搜一版再投。 */
+  if (force) {
+    let target = force;
+    const clientMode = needs.backend === 'client';
+    if (clientMode && !mpvExists()) {
+      logPlay({ title, artist, id, by, reason: 'mpv-missing', backend: needs.id });
+      /* 没装 MPV：退回客户端投递。当前源的歌照常直投；别的源的 ID 不能拿来直投
+         （数字 id 各家长得一样），一律丢掉 ID，让客户端按「歌名 + 歌手」搜一版。 */
+      const rowSrc = String((a && (a.source || a.trackSource)) || '').replace(/^mpv-/, '').replace(/-client$/, '').toLowerCase();
+      const clientSrc = String(needs.source || '').toLowerCase();
+      const cross = Boolean(rowSrc) && rowSrc !== clientSrc;
+      const src = cross
+        ? { ...a, id: '', songId: '', qsId: '', hash: '', highHash: '', sqHash: '', mixSongId: '', songmid: '', mediaMid: '', direct: false }
+        : a;
+      const r = await playOnBackend(c, { ...src, title, artist, id: cross ? '' : id, direct: cross ? false : direct }, by, needs.id);
+      if (r && r.ok) clearActiveBackend();
+      return r;
+    }
+    if (clientMode) {
+      try {
+        const pc = await import('./playerctl.js');
+        const st = await pc.ctlState(c);
+        if (st && st.playing === true) await pc.ctlDo(c, 'pause');
+      } catch { /* 停不下就照旧，MPV 是独立进程不会互相卡住 */ }
+    }
+    const r = await playOnBackend(c, { ...a, title, artist, id, direct }, by, target);
+    if (r && r.ok) setActiveBackend(target);
+    return r;
+  }
+  /* 不是页面指定的后端：照播放器卡走，把「临时接管」清掉 */
+  clearActiveBackend();
   if (needs.id !== 'netease-client') {
     return playOnBackend(c, { ...a, title, artist, id, direct }, by, needs.id);
   }

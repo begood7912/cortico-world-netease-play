@@ -79,6 +79,10 @@ export const SETTING_SCHEMA = Object.fromEntries([
   def('chainChartsKg', 'str', '8888,6666', { group: 'chain', affects: ['reco', 'chain'] }),
   /* 0.2.69（用户口径）：QQ 音乐那套榜也**另存一个键**，默认热歌 + 飙升（topid 26 / 62）。 */
   def('chainChartsQq', 'str', '26,62', { group: 'chain', affects: ['reco', 'chain'] }),
+  /* 4.0.30：汽水 4 个官方榜另存一个键（默认热歌 + 新歌）。 */
+  def('chainChartsQs', 'str', '7036274230471712007,7060812597884869927', { group: 'chain', affects: ['reco', 'chain'] }),
+  /* 4.0.30：MPV·汽水的音质档（无损/最高/320k/128k），单独一个键。 */
+  def('qishuiTier', 'str', '', { group: 'chain', affects: ['chain', 'cards'] }),
   /* 0.2.69：MPV·QQ 的音质档（320 / 128 / flac / ape），单独一个键。 */
   def('qqTier', 'str', '320', { group: 'chain', affects: ['chain', 'cards'] }),
   /* 0.1.36（用户口径）：播放器四选一 —— 歌从哪来（网易云/酷狗）× 谁来放（客户端/MPV）。
@@ -194,5 +198,6 @@ export function lintSchema(allowedFaces = []) {
   if (SETTING_KEYS.length !== Object.keys(SETTING_SCHEMA).length) problems.push('白名单数量与定义数量不一致');
   return problems;
 }
+
 
 

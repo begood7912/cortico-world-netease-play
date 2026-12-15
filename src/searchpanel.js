@@ -14,6 +14,7 @@
 import { neteaseSearch, neteaseCoverUrls } from './neteasepanel.js';
 import { kugouSearch } from './kugoupanel.js';
 import { qqSearch } from './qqpanel.js';
+import { qishuiSearch } from './qishui.js';
 
 const PAGE = 60;  // 三栏各自内部滚动（4.0.0），一屏放不下就往下滚，所以一次多取一些
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
@@ -121,6 +122,11 @@ const KG_FIELDS = (it) => ({
      这样才能「搜粤语歌」并只留粤语那几条。 */
   ...(it.lang ? { lang: str(it.lang) } : {}),
 });
+const QS_FIELDS = (it) => ({
+  id: str(it.id),
+  qsId: str(it.qsId || it.id),
+  cover: str(it.cover),
+});
 const QQ_FIELDS = (it) => ({
   songmid: str(it.songmid), mediaMid: str(it.mediaMid), songid: str(it.songid),
   albumMid: str(it.albumMid),
@@ -128,8 +134,16 @@ const QQ_FIELDS = (it) => ({
   cover: str(it.cover) || (it.albumMid ? `https://y.qq.com/music/photo_new/T002R300x300M000${it.albumMid}.jpg` : ''),
 });
 
-function tidy(list, key, mode, fields, vipOf) {
-  return sortByRelevance(list, key, mode).map((it) => ({
+function tidy(list, key, mode, fields, vipOf, dropUnrelated = false) {
+  let rows = sortByRelevance(list, key, mode);
+  /* 4.0.30（用户口径）：QQ 的检索会把「相关但不同名」的歌排在后面（搜《月照入心头》
+     后面全是《孤城》）。这一栏只留歌名/歌手真对得上的，一条都不剩时再退回原样，
+     宁可少显示，也不要让整栏看着像搜错了。 */
+  if (dropUnrelated) {
+    const hit = rows.filter((it) => (Number(it.rel) || 4) < 4);
+    if (hit.length) rows = hit;
+  }
+  return rows.map((it) => ({
     name: str(it.name),
     artist: str(it.artist || it.singer),
     album: str(it.album),
@@ -152,6 +166,7 @@ const VIP_NET = (it) => {
 };
 const VIP_KG = (it) => Number(it.fee) === 3;
 const VIP_QQ = (it) => it.needPay === true || Number(it.payplay) === 1;
+const VIP_QS = (it) => it.vip === true;
 
 /**
  * 三家并行搜。
@@ -172,16 +187,17 @@ export async function searchAll(cfg, { kw = '', page = 1 } = {}) {
     }
   };
 
-  const [ne0, kg0, qq0] = await Promise.allSettled([
+  const [ne0, kg0, qq0, qs0] = await Promise.allSettled([
     grab(neteaseSearch, 'netease'),
     grab(kugouSearch, 'kugou'),
     /* 0.2.89：QQ 搜索改成必须带登录凭据（musicu.fcg），不带只能拿到空列表或旧接口 500。 */
     grab(qqSearch, 'qq', { uin: cfg && cfg.qqUin, keyst: cfg && cfg.qqKeyst }),
+    grab(qishuiSearch, 'qishui'),
   ]).then((rs) => rs.map((r) => (r.status === 'fulfilled' ? r.value : { tag: '', ok: false, total: 0, list: [], error: '搜索失败' })));
 
   /* 搜的是歌手还是歌名：把「歌名里含这个词」和「歌手名里含这个词」比一下。
      搜歌名时标题命中占多数；搜歌手时几乎每条的歌手都命中、标题基本不含词。 */
-  const all = [...(ne0.list || []), ...(kg0.list || []), ...(qq0.list || [])];
+  const all = [...(ne0.list || []), ...(kg0.list || []), ...(qq0.list || []), ...(qs0.list || [])];
   let titleHit = 0;
   let artistHit = 0;
   for (const it of all) {
@@ -218,11 +234,17 @@ export async function searchAll(cfg, { kw = '', page = 1 } = {}) {
         error: kg0.error || '',
         list: tidy(kg0.list || [], key, mode, KG_FIELDS, VIP_KG),
       },
+      qishui: {
+        ok: qs0.ok && Boolean((qs0.list || []).length),
+        total: Number(qs0.total) || 0,
+        error: qs0.error || '',
+        list: tidy(qs0.list || [], key, mode, QS_FIELDS, VIP_QS),
+      },
       qq: {
         ok: qq0.ok && Boolean((qq0.list || []).length),
         total: Number(qq0.total) || 0,
         error: qq0.error || '',
-        list: tidy(qq0.list || [], key, mode, QQ_FIELDS, VIP_QQ),
+        list: tidy(qq0.list || [], key, mode, QQ_FIELDS, VIP_QQ, true),
       },
     },
   };
@@ -244,6 +266,7 @@ export async function searchOne(cfg, { kw = '', page = 1, src = '' } = {}) {
       fn: qqSearch, fields: QQ_FIELDS, vip: VIP_QQ,
       extra: { uin: cfg && cfg.qqUin, keyst: cfg && cfg.qqKeyst },
     },
+    qishui: { fn: qishuiSearch, fields: QS_FIELDS, vip: VIP_QS, extra: null },
   }[src];
   if (!spec) return { ok: false, kw: key, page: p, src, mode: 'title', error: '未知来源' };
 
@@ -275,7 +298,7 @@ export async function searchOne(cfg, { kw = '', page = 1, src = '' } = {}) {
       total: Number(got && got.total) || rows.length,
       error: rows.length ? '' : '没搜到',
       artistName: str(got && got.artistName),
-      list: tidy(rows, key, mode, spec.fields, spec.vip),
+      list: tidy(rows, key, mode, spec.fields, spec.vip, src === 'qq'),
     },
   };
 }
@@ -319,4 +342,5 @@ export function clearHistory(cfg, persist) {
   if (cfg && typeof cfg === 'object') cfg.searchHistory = [];
   return [];
 }
+
 

@@ -15,7 +15,9 @@ import { existsSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { detachOpts } from './detach.js';
 import { launchRecent, noteLaunch } from './launchgate.js';
-import { neteaseUrl, neteaseResolve, neteaseMetaById, kugouUrl, kugouClientUrl, altAcross, tierLadder, strictPair, rankCandidate, baseTitleOf } from './playlink.js';
+import { neteaseUrl, neteaseResolve, neteaseMetaById, kugouUrl, kugouClientUrl, altAcross, tierLadder, strictPair, rankCandidate, baseTitleOf, qishuiUrl, qishuiResolve } from './playlink.js';
+import { openInClient as qishuiOpenInClient, clientPresent as qishuiClientPresent, loginState as qishuiLoginState, trackDetail as qishuiTrackDetail } from './qishui.js';
+import { rememberCover, coverBatch } from './covers.js';
 import { qqSearch, qqVkey, qqTierOf, qqLoggedIn } from './qqpanel.js';
 import { rememberAlt, rememberBad, altLabel } from './songalts.js';
 import { resolveIdentity } from './identity.js';
@@ -823,6 +825,96 @@ export async function playOnce(cfg, s, by, backendId, opts = {}) {
       });
     }
 
+    if (backendId === 'qishui-client') {
+      /* 4.0.30：汽水客户端只能「深链起播」——它自己会把窗口前置，插件这边拿不到暂停/进度。
+         顺序：有数字 id 直接起播；没有就去汽水搜一版（严格对得上才放）。 */
+      let qid = /^\d{6,}$/.test(str(carried.id || carried.qsId)) ? str(carried.id || carried.qsId) : '';
+      let nm = title;
+      let ar = artist;
+      let pick = null;
+      if (!qid) {
+        const rq = await qishuiResolve({ name: title, artist });
+        if (!rq.ok || !rq.id) {
+          return finish({
+            ok: false,
+            error: direct ? '汽水没有这首歌' : (rq.error || `汽水没有《${title}》`),
+            candidates: rq.candidates || [], durationMs: Number(s.durMs) || 0, durationSource: 'qishui',
+          });
+        }
+        qid = str(rq.id);
+        nm = str(rq.name) || nm;
+        ar = str(rq.artist) || ar;
+        pick = { via: 'qishui-search', name: nm, artist: ar };
+      }
+      const dm = wantDur ? await fillTrackDuration(c, { source: 'qishui', id: qid, title: nm, artist: ar }, 5000) : 0;
+      /* 4.0.30：起播时顺手把详情里的封面记进索引 —— 客户端只能给歌名/歌手，
+         此刻页的图得靠这份「歌名|歌手 → 封面」找回来，不然客户端档就一直是空图。 */
+      try {
+        const det = await qishuiTrackDetail(qid);
+        /* trackDetail 是直接返回曲目对象（没有 ok 位），别按 ok 判。 */
+        if (det && det.cover) {
+          if (det.name) nm = str(det.name) || nm;
+          if (det.artist) ar = str(det.artist) || ar;
+          rememberCover(nm, ar, det.cover);
+          /* 顺手落到「封面」目录，此刻页只读盘就能出图（不然要等它自己联网取）。 */
+          try { await coverBatch(c, [det.cover], { priority: true }); } catch { /* 下不到就等联网补 */ }
+        }
+      } catch (e) { logPlay({ ev: 'qscover', id: qid, error: String((e && e.message) || e).slice(0, 160) }); /* 取不到封面不影响起播 */ }
+      const ro = await qishuiOpenInClient(qid);
+      if (!ro.ok) return finish({ ok: false, error: ro.error || '没能让汽水起播', pick, durationMs: dm, durationSource: 'qishui' });
+      return finish({ ok: true, title: nm, artist: ar, message: `已经交给汽水：${nm}`, sid: qid, pick, durationMs: dm, durationSource: 'qishui' });
+    }
+
+    if (backendId === 'mpv-qishui') {
+      /* 4.0.30：汽水 → 取链（客户端签名）→ spade 解密 → 本机代理 → MPV。
+         会员曲掉登录时只有 30 秒试听，这里按失败处理并说明「去客户端重新登录」。 */
+      let qsLogin = { loggedIn: false };
+      try {
+        if (qishuiClientPresent()) qsLogin = await qishuiLoginState();
+      } catch { /* 读不到登录态按未登录提示 */ }
+      const meta = await qishuiUrl(c, {
+        id: carried.id || carried.qsId, name: title, artist, durMs: Number(s.durMs) || 0,
+      }, 15000, { direct, tier: str(c && c.qishuiTier) });
+      if (!meta.ok) {
+        const dm = wantDur
+          ? await fillTrackDuration(c, { source: 'qishui', id: str(carried.id || carried.qsId), title, artist }, 5000)
+          : 0;
+        const loginish = !qsLogin.loggedIn;
+        return finish({
+          ok: false,
+          error: meta.error || '取不到汽水的直链',
+          message: loginish ? '汽水客户端没登录：会员曲只能试听，去汽水重新登录后再放' : '',
+          pick: meta.pick, candidates: meta.candidates,
+          durationMs: dm, durationSource: 'qishui',
+          state: loginish ? 'no-login' : '', needLogin: loginish,
+        });
+      }
+      const now = { title: meta.title || title, artist: meta.artist || artist, id: meta.id, qsId: meta.id, source: 'qishui', ...listOpts };
+      const r = enqueue ? await mpvio.enqueueUrl(meta.url, now) : await mpvio.playUrl(meta.url, now);
+      if (!r.ok) {
+        return finish({ ok: false, error: r.error || 'MPV 没放起来', reason: r.reason || '', durationMs: meta.durationMs || 0, durationSource: 'qishui' });
+      }
+      try {
+        putTrack({
+          source: 'qishui', id: meta.id, qsId: meta.id,
+          title: meta.title || title, artist: meta.artist || artist,
+          durationMs: Number(meta.durationMs) || 0,
+        });
+      } catch { /* 写不进去不影响这次播放 */ }
+      const dm = wantDur
+        ? await fillTrackDuration(c, {
+          source: 'qishui', id: meta.id, title: meta.title || title, artist: meta.artist || artist,
+          durationMs: Number(meta.durationMs) || 0,
+        }, 5000)
+        : 0;
+      return finish({
+        ok: true, title: meta.title || title, artist: meta.artist || artist,
+        message: `${enqueue ? `已加入队列：${meta.title || title}` : `MPV 正在放：${meta.title || title}`}${meta.quality ? `（${meta.quality}）` : ''}`,
+        sid: meta.id, pick: meta.pick, durationMs: dm, durationSource: 'qishui',
+        tier: meta.quality,
+      });
+    }
+
     if (backendId === 'mpv-netease') {
       // #41：ID 属于别家（带了 hash / MixSongID）就丢掉，按歌名+歌手搜；只有数字 id 才走快路径
       // 0.2.51：光看「有没有带 hash/MixSongID」不够 —— 只传了一个裸 id 时也要用曲库验一下它是谁的
@@ -968,10 +1060,10 @@ export async function playOnce(cfg, s, by, backendId, opts = {}) {
   return finish({ ok: false, error: `不认识的播放后端：${backendId || '(空)'}` });
 }
 
-const SRC_CN = { kugou: '酷狗', netease: '网易云', qq: 'QQ 音乐' };
+const SRC_CN = { kugou: '酷狗', netease: '网易云', qq: 'QQ 音乐', qishui: '汽水' };
 
 /** 这一档播放后端用的是哪一家的 ID 口径；客户端档不参与（它们不走这条 MPV 链路）。 */
-const LOCAL_SRC = { 'mpv-kugou': 'kugou', 'mpv-netease': 'netease', 'mpv-qq': 'qq' };
+const LOCAL_SRC = { 'mpv-kugou': 'kugou', 'mpv-netease': 'netease', 'mpv-qq': 'qq', 'mpv-qishui': 'qishui' };
 
 /** 歌名/歌手的宽松归一：只比「是不是同一首」，不管标点空格写法。 */
 const looseKey = (v) => str(v).toLowerCase().replace(/[\s\-_·,.，。、()（）[\]【】「」'"]/g, '');
@@ -1030,6 +1122,8 @@ const ALT_KINDS = {
   'mpv-netease': ['kugou'],
   'mpv-kugou': ['netease'],
   'mpv-qq': ['netease', 'kugou'],
+  /* 4.0.30：汽水取不到整首（掉登录/版权）时，先去网易云、再酷狗找整首 */
+  'mpv-qishui': ['netease', 'kugou'],
 };
 
 /**
@@ -1140,7 +1234,7 @@ export async function playOnBackend(cfg, s, by, backendId, opts = {}) {
   let alt = out.alt || (altP ? await altP : null);
   if (!alt) return out.previewOnly === true ? previewFallback(cfg, s, by, backendId, opts, out) : out;
 
-  const other = alt.kind === 'kugou' ? 'mpv-kugou' : 'mpv-netease';
+  const other = alt.kind === 'kugou' ? 'mpv-kugou' : alt.kind === 'qq' ? 'mpv-qq' : alt.kind === 'qishui' ? 'mpv-qishui' : 'mpv-netease';
   if (other === backendId) return out.previewOnly === true ? previewFallback(cfg, s, by, backendId, opts, out) : out;
 
   let r2 = null;
@@ -1235,4 +1329,5 @@ export async function resolveQueueUrl(cfg, item) {
   } catch { /* 取不到就当没有，窗口那边会跳过这首 */ }
   return '';
 }
+
 
