@@ -22,6 +22,9 @@ import { peekTake, generateTake } from './take.js';
 import { hearCardOn, takeBodyOn, composeHear } from './cards.js';
 import { peekLike, generateLike, readPersonaNote, rotateLike } from './like.js';
 import { peekComment, generateComment, commentTotal, commentSentence } from './comment.js';
+/* #93：本地文件没有源 —— 四源搜完再随机挑一家取评论。 */
+import { peekLocalComment, generateLocalComment } from './localcomment.js';
+import { isLocalPath } from './localplay.js';
 import { playerNeeds } from './playerpanel.js';
 import { ctlState, onTrackSwitch } from './playerctl.js';
 import { currentTrack } from './track.js';
@@ -259,6 +262,14 @@ export class NeteasePlayWorld {
             : 'Chart catalog for NetEase, Kugou and QQ: pick a chart, click a row to play it from that source.',
         },
         {
+          /* 4.0.34（用户口径）：网页版歌单页搬进 World，排在「排行榜」后面。 */
+          id: 'playlist',
+          title: zh ? '歌单' : 'Playlists',
+          description: zh
+            ? '网易云 / 酷狗 / QQ / 汽水四家歌单同屏搜索；点中间的歌单，左栏出现歌曲，可直接播放或整单入队。'
+            : 'Search playlists from NetEase, Kugou, QQ and Qishui on one screen; pick one to load its tracks on the left.',
+        },
+        {
           id: 'model',
           title: zh ? '模型' : 'Models',
           description: zh
@@ -317,11 +328,12 @@ export class NeteasePlayWorld {
   }
 
   tools() {
-    /* 4.0.50（用户口径 2026-12-10）：对外只留两个入口 —— netease_do / netease_help。
-       原来的 11 个 handler 仍全在 _allTools 里，由语义路由在内部调（声明从 11,796 字降到 553 字）。 */
+    /* 4.0.50（用户口径 2026-12-10）：默认只对外留 netease_do / netease_help。
+       2026-12-15（用户口径）：本地模型测试期，把内部 12 个动作也直接暴露，
+       让模型自己挑 play / chart / ctl / search，不再先猜一句话。 */
     if (!this._allTools) this._allTools = makeTools(this);
     if (!this._tools) this._tools = makeIntentTools(this, this._allTools);
-    return this._tools;
+    return [...this._allTools, ...this._tools];
   }
 
   /**
@@ -868,16 +880,25 @@ export class NeteasePlayWorld {
         const srcNow = playerNeeds(cc).source;
         let preMid = '';
         let preSid = '';
+        const cur = mpvCurrent() || null;
+        const localCur = !!(cur && isLocalPath(String(cur.url || '')));
         if (srcNow === 'qq') {
-          const cur = mpvCurrent() || null;
           preMid = String((cur && cur.songmid) || '');
           preSid = /^\d{4,}$/.test(String((cur && cur.songid) || '')) ? String(cur.songid) : '';
         }
-        generateComment({
-          title, artist, gen, source: srcNow,
-          withPic: cc.cardCommentPic === true && srcNow === 'kugou',
-          songmid: preMid, songid: preSid,
-        }).catch(() => { /* 失败照样到点再试 */ });
+        if (localCur) {
+          // #93：本地文件先让多源选源跑起来，到点播报时评论已经在了
+          generateLocalComment({
+            cfg: cc, title, artist, gen,
+            withPic: cc.cardCommentPic === true,
+          }).catch(() => { /* 失败照样到点再试 */ });
+        } else {
+          generateComment({
+            title, artist, gen, source: srcNow,
+            withPic: cc.cardCommentPic === true && srcNow === 'kugou',
+            songmid: preMid, songid: preSid,
+          }).catch(() => { /* 失败照样到点再试 */ });
+        }
       }
     });
     // 听歌次数采集器：常驻，每 10 秒读一次当前曲目，换曲时结算。
@@ -1056,11 +1077,17 @@ export class NeteasePlayWorld {
     let qqMid = '';
     /* 0.2.78：数字 songid 一起拿出来，评论能直查就不再回退搜索。 */
     let qqSid = '';
+    /* #93：本地文件没有源 —— 播报也走多源选源。 */
+    let localNow = false;
     if (needsC.backend === 'mpv') {
       const cur = mpvCurrent() || null;
       const curSrc = String((cur && cur.source) || '').trim().toLowerCase();
       if (curSrc === 'qq' || curSrc === 'kugou' || curSrc === 'netease') csrc = curSrc;
-      if (csrc === 'qq') {
+      if (cur && isLocalPath(String(cur.url || ''))) {
+        localNow = true;
+        csrc = 'netease';
+      }
+      if (!localNow && csrc === 'qq') {
         qqMid = String((cur && cur.songmid) || '');
         qqSid = /^\d{4,}$/.test(String((cur && cur.songid) || '')) ? String(cur.songid) : '';
       }
@@ -1089,11 +1116,21 @@ export class NeteasePlayWorld {
       } catch { /* 读不到就按空歌手 */ }
     }
 
-    let cm = peekComment(title, a, gen, csrc, picOnly);
-    if (!cm || !cm.text) {
-      const r = await generateComment({ title, artist: a, gen, source: csrc, withPic: picOnly, songmid: qqMid, songid: qqSid });
-      if (!r.ok) return r;
-      cm = { text: r.text, nick: r.nick };
+    let cm;
+    if (localNow) {
+      cm = peekLocalComment(title, a, gen);
+      if (!cm || !cm.text) {
+        const r = await generateLocalComment({ cfg: c, title, artist: a, gen, withPic: c.cardCommentPic === true });
+        if (!r.ok) return r;
+        cm = { text: r.text, nick: r.nick };
+      }
+    } else {
+      cm = peekComment(title, a, gen, csrc, picOnly);
+      if (!cm || !cm.text) {
+        const r = await generateComment({ title, artist: a, gen, source: csrc, withPic: picOnly, songmid: qqMid, songid: qqSid });
+        if (!r.ok) return r;
+        cm = { text: r.text, nick: r.nick };
+      }
     }
     const text = String(cm.text || '').trim();
     if (!text) return { ok: false, reason: 'empty' };
@@ -2388,3 +2425,5 @@ export class NeteasePlayWorld {
     // 没有常驻连接要断
   }
 }
+
+

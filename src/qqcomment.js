@@ -361,6 +361,48 @@ function serial(fn) {
   return run;
 }
 
+/**
+ * QQ「一批」可用热评（默认 10 条），给本地文件每次播放随机抽一条用。
+ * 只走明文接口，不打开浏览器抓 DOM 兜底（本地评论是后台预热，不值得为它起一次浏览器）。
+ */
+export async function qqCommentPool({ title, artist, songmid = '', songid = '', withPic = false, count = 10 } = {}) {
+  let mid = str(songmid);
+  let sid = str(songid);
+  if (!sid && mid) sid = await idFromMid(mid);
+  if (!sid) {
+    const hit = await findSongmid(title, artist);
+    if (hit) {
+      sid = str(hit.songid);
+      mid = mid || str(hit.songmid);
+    }
+  }
+  if (!sid) return { ok: false, reason: 'not-found', error: 'QQ 音乐搜不到这首歌' };
+  if (mid) rememberMid(mid, sid);
+
+  const got = await fetchHot(sid);
+  const seen = new Set();
+  let all = (Array.isArray(got.items) ? got.items : [])
+    .map((c) => ({
+      text: flatten(c.text),
+      likes: Math.max(0, Number(c.likes) || 0),
+      nick: str(c.nick),
+      hasPic: c.hasPic === true,
+      pic: str(c.pic),
+    }))
+    .filter((c) => usable(c.text))
+    .filter((c) => (seen.has(c.text) ? false : (seen.add(c.text), true)));
+  if (withPic) {
+    const withPics = all.filter((c) => c.hasPic);
+    if (withPics.length) all = withPics;
+  }
+  if (!all.length) return { ok: false, reason: 'no-comment', error: str(got.error) || '' };
+  const items = all
+    .sort((a, b) => b.likes - a.likes)
+    .slice(0, Math.max(1, Number(count) || 10))
+    .map((c) => ({ ...c, text: c.text.length > MAX_CHARS ? `${c.text.slice(0, MAX_CHARS - 2)}…` : c.text }));
+  return { ok: true, items, total: Number(got.cmtTotal) || 0, songId: sid, songmid: mid };
+}
+
 async function run({ title, artist, songmid = '', songid = '', withPic = false }) {
   let mid = str(songmid);
   let sid = str(songid);

@@ -114,8 +114,46 @@ function pickOne(j, withPic = false) {
   return { ...p, text: p.text.length > MAX_CHARS ? `${p.text.slice(0, MAX_CHARS - 2)}…` : p.text };
 }
 
-async function run({ title, artist, withPic = false }) {
+/**
+ * 酷狗「一批」可用热评（默认 10 条），给本地文件每次播放随机抽一条用。
+ * 勾了「只看带图」时有图优先，一张图都没有就退回纯文字（跟 run() 同口径）。
+ */
+export async function kgCommentPool({ title, artist, withPic = false, count = 10 } = {}) {
   const hit = await kugouResolve(title, artist);
+  if (!hit || !hit.ok || !hit.hash) return { ok: false, reason: 'not-found', error: (hit && hit.error) || '' };
+  let lastErr = '';
+  for (const rank of ['topliked', 'newest']) {
+    try {
+      const j = await page(hit.hash, rank);
+      const list = Array.isArray(j && j.list) ? j.list : [];
+      const seen = new Set();
+      let all = list
+        .map((c) => ({
+          text: flatten(c && c.content),
+          likes: Math.max(0, Number((c && c.like && c.like.likenum) || 0)),
+          nick: String((c && c.user_name) || '').trim(),
+          hasPic: hasPic(c),
+        }))
+        .filter((c) => usable(c.text))
+        .filter((c) => (seen.has(c.text) ? false : (seen.add(c.text), true)));
+      if (withPic) {
+        const withPics = all.filter((c) => c.hasPic);
+        if (withPics.length) all = withPics;
+      }
+      if (!all.length) { lastErr = withPic ? 'no-pic-comment' : 'no-comment'; continue; }
+      const items = all
+        .sort((a, b) => b.likes - a.likes)
+        .slice(0, Math.max(1, Number(count) || 10))
+        .map((c) => ({ ...c, text: c.text.length > MAX_CHARS ? `${c.text.slice(0, MAX_CHARS - 2)}…` : c.text }));
+      return { ok: true, items, total: Number((j && j.count) || 0), songId: hit.mixSongId };
+    } catch (e) {
+      lastErr = String((e && e.message) || e);
+    }
+  }
+  return { ok: false, reason: 'no-comment', error: lastErr };
+}
+
+async function run({ title, artist, withPic = false }) {  const hit = await kugouResolve(title, artist);
   if (!hit || !hit.ok || !hit.hash) return { ok: false, reason: 'not-found', error: (hit && hit.error) || '' };
   let lastErr = '';
   for (const rank of ['topliked', 'newest']) {

@@ -356,9 +356,54 @@ async function run({ title, artist }) {
   };
 }
 
+/**
+ * 取这首歌的「一批」可用热评（默认 10 条），给本地文件的「播一遍抽一条」用。
+ * 选版本的口径与 run() 完全一致：歌名+歌手 > 歌手 > 歌名，同一档里取留言最多的版本。
+ */
+export async function neteaseCommentPool({ title, artist, count = 10 } = {}) {
+  const cands = await findSongs(title, artist);
+  if (!cands.length) return { ok: false, reason: 'not-found' };
+  const strict = cands.filter((c) => c.nameHit && c.artistHit);
+  const byArtistOnly = cands.filter((c) => c.artistHit);
+  const named = cands.filter((c) => c.nameHit);
+  const pool = strict.length ? strict : (byArtistOnly.length ? byArtistOnly : named);
+
+  let best = null;
+  let lastErr = null;
+  for (const cand of pool) {
+    try {
+      const j = await api(`/api/v1/resource/comments/R_SO_4_${cand.id}?limit=30&offset=0`);
+      if (!j || (j.code && j.code !== 200)) { lastErr = `code ${j && j.code}`; continue; }
+      const total = Number(j.total) || 0;
+      const hot = Array.isArray(j.hotComments) ? j.hotComments : [];
+      const recent = Array.isArray(j.comments) ? j.comments : [];
+      const seen = new Set();
+      const items = [...hot, ...recent]
+        .map((c) => ({
+          text: flatten(c && c.content),
+          likes: Number.isFinite(c && c.likedCount) ? Math.max(0, c.likedCount) : 0,
+          nick: String((c && c.user && c.user.nickname) || '').trim(),
+        }))
+        .filter((c) => usable(c.text))
+        .filter((c) => (seen.has(c.text) ? false : (seen.add(c.text), true)))
+        .sort((a, b) => b.likes - a.likes)
+        .slice(0, Math.max(1, Number(count) || 10))
+        .map((c) => ({ ...c, text: c.text.length > MAX_CHARS ? `${c.text.slice(0, MAX_CHARS - 2)}…` : c.text }));
+      if (!items.length) { lastErr = 'no-comment'; continue; }
+      const rec = { total, items };
+      if (!best || total > best.total) best = rec;
+      if (total >= 5000) break;
+    } catch (e) {
+      lastErr = String((e && e.message) || e);
+      if (/冷却/.test(lastErr)) break;
+    }
+  }
+  if (!best) return { ok: false, reason: 'no-comment', error: lastErr || '' };
+  return { ok: true, items: best.items, total: best.total };
+}
+
 /** 读一首歌的一条热评。同一首歌并发调用会合并成一次。 */
-export function generateComment({ title, artist, gen = null, source = 'netease', withPic = false, songmid = '', songid = '' }) {
-  if (source === 'kugou') return generateKgComment({ title, artist, gen, withPic });
+export function generateComment({ title, artist, gen = null, source = 'netease', withPic = false, songmid = '', songid = '' }) {  if (source === 'kugou') return generateKgComment({ title, artist, gen, withPic });
   // 0.2.71：QQ 走「精彩评论」接口；0.2.78：有数字 songid 就直接查，songmid 也能就地换算，都没有才搜索。
   if (source === 'qq') return generateQqComment({ title, artist, gen, withPic, songmid, songid });
   const k = key(title, artist);

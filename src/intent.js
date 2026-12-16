@@ -33,7 +33,7 @@ export const CAPS = [
   },
   {
     id: 'play.artist', tool: 'netease_play', say: '放某位歌手的歌',
-    examples: ['放周杰伦的歌', '来几首陈奕迅的', '我想听他唱的歌', '放点五月天的', '来点张学友'],
+    examples: ['放周杰伦的歌', '来几首陈奕迅的', '我想听他唱的歌', '放点五月天的', '来点张学友', '我想听周杰伦的歌，从告白气球开始'],
   },
   {
     id: 'play.random_one', tool: 'netease_play', say: '随便来一首',
@@ -46,6 +46,16 @@ export const CAPS = [
   {
     id: 'play.batch', tool: 'netease_play', say: '一次放好几首',
     examples: ['放晴天和稻香', '把这几首都放上', '我要听这三首'],
+  },
+  {
+    id: 'playlist.hot', tool: 'netease_play', say: '直接放热门歌单',
+    examples: ['我想听点经典老歌', '来点老歌听听', '想听热歌', '放点热门歌',
+      '来点抖音热歌', '听点怀旧老歌', '不知道听什么，来点热门的', '放点流行热歌',
+      '找点经典老歌听听', '来点怀旧金曲'],
+  },
+  {
+    id: 'playlist.more', tool: 'netease_play', say: '把整张歌单都加进来',
+    examples: ['全部加进来', '剩下的也加上', '整张歌单都加上', '都加进来吧'],
   },
   {
     id: 'play.source_once', tool: 'netease_play', say: '这一首用某家放',
@@ -450,10 +460,18 @@ function numTok(s) {
   return CN_NUM[t[0]] || null;
 }
 
-/** 从一句话里抽歌名与歌手：「放周杰伦的七里香」「放《晴天》」 */
+/** 从一句话里抽歌名与歌手：「放周杰伦的七里香」「放《晴天》」
+ *
+ * 2026-12-15（用户现场「播放隐形的翅膀」放成了林俊杰的《翅膀》）：
+ * 「A的B」这一刀不能见「的」就切 —— 歌名本身常带「的」（隐形的翅膀 / 有形的翅膀 /
+ * 我的歌声里 / 你的答案）。这里只标一个 fromDe + full 原短语，
+ * 真到播放前再去搜一遍完整短语：搜得到同名歌就按整首放，搜不到才按「歌手 A / 歌名 B」。
+ */
 function extractSong(text) {
   let t = String(text).trim();
   let artist = '';
+  let fromDe = false;
+  let full = '';
   const book = t.match(/《([^》]{1,40})》/) || t.match(/「([^」]{1,40})」/) || t.match(/"([^"]{1,40})"/);
   if (book) {
     t = t.replace(book[0], ' ');
@@ -467,8 +485,9 @@ function extractSong(text) {
       .replace(/(吧|啊|呀|哦|呗|一下|这首歌|这首|的歌)$/g, '')
       .replace(/[，,。.！!？?]/g, ' ')
       .trim();
+    full = body.trim();
     const m = body.match(/([^\s的]{1,20})的([^\s的]{1,40})/);
-    if (m) { artist = m[1].trim(); body = m[2].trim(); }
+    if (m) { fromDe = true; artist = m[1].trim(); body = m[2].trim(); }
     else {
       // 「放周杰伦七里香」这种没「的」的：末尾 2~8 字当歌名，前面当歌手
       const compact = body.replace(/\s+/g, '');
@@ -483,16 +502,40 @@ function extractSong(text) {
   const name = String(t).replace(/\s+/g, ' ').trim().replace(/^(的)/, '')
     .replace(/^(一首|两首|三首|四首|五首|几首|那首|这首|首|个)/, '')
     .trim();
-  return { name: name.slice(0, 40), artist: artist.slice(0, 20) };
+  return { name: name.slice(0, 40), artist: artist.slice(0, 20), fromDe, full: fromDe ? full.slice(0, 60) : '' };
 }
+
+/* 4.0.31（用户口径 2026-12-16）：点名「某位歌手的歌」直接走这位歌手的歌单。
+   这里先把「好听 / 经典 / 热门 / 老歌」这类泛词挡掉，避免语义把类别误认成歌手名。 */
+const ARTIST_GENERIC = /^(好听|不错|经典|怀旧|流行|热门|热歌|老歌|新歌|好歌|歌曲|音乐|唱歌|情歌|抖音|网络|伤感|英文|粤语|华语|儿歌|纯音乐|轻音乐|排行榜|榜单|什么|哪些|一首|几首|点歌|歌单|他|她|我|你|大家|歌手|男歌手|女歌手)/i;
+
+function cleanArtistName(raw) {
+  let a = String(raw || '')
+    .replace(/[，,。.！!？?、]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/^(?:的|歌手|男歌手|女歌手)\s*/, '')
+    .replace(/^(?:一首|两首|几首|这首|那首)\s*/, '')
+    .replace(/\s*的$/, '')
+    .replace(/\s*(?:一首|两首|几首|这首|那首)$/, '')
+    .trim();
+  if (!a || a.length > 20) return '';
+  if (ARTIST_GENERIC.test(a.replace(/[^\u4e00-\u9fa5A-Za-z0-9·]/g, ''))) return '';
+  if (/^[0-9· .]+$/.test(a)) return '';
+  return a;
+}
+
 
 /** 抽「搜什么 / 查哪首」：只留歌名本身，把动词、语气、问句尾巴都剥掉 */
 function extractQuery(text) {
   let t = String(text).trim();
   t = t.replace(/^(你|帮我|给我|请|麻烦)+/, '');
   t = t.replace(/^(我|我的)(那首|这首)?/, '');
-  t = t.replace(/^(搜一下|搜搜看|搜搜|搜|查一下|查询|查查|查|找一下|找找|找|看看有没有|有没有)/, '');
-  t = t.replace(/(这首歌|那首歌|这首|那首|的歌|歌)/g, ' ');
+  t = t.replace(/^(搜一下|搜搜看|搜搜|搜索|搜|查一下|查询|查查|查|找一下|找找|找|看看有没有|有没有)/, '');
+  t = t.replace(/^一下/, '');
+  t = t.replace(/(这首歌|那首歌|这首|那首)$/g, ' ');
+  t = t.replace(/的歌$/g, ' ');
+  t = t.replace(/^有没有/, '');
   t = t.replace(/(有哪些版本|有几个版本|谁唱的|是什么歌|在不在|放它|放了|放吧|吧|呢|啊|吗)/g, ' ');
   t = t.replace(/(我听过没|听过没有|听过没|听过吗|听过几次|听了几次|点过几次|点了几次|点过多少|上次什么时候听的|什么时候听的)/g, ' ');
   t = t.replace(/^(榜上|榜里|榜单)/, '').replace(/(有个叫|有首叫|里面有|那首叫|叫)/, ' ');
@@ -564,12 +607,41 @@ function selectionIndex(t) {
 function hardRoute(text) {
   const t = String(text).replace(/\s+/g, ' ').trim();
   if (!t) return null;
-  const body = t.replace(/^(你|帮我|给我|请|麻烦)+/, '');
+  let body = t.replace(/^(你|帮我|给我|请|麻烦)+/, '')
+    .replace(/^(?:呃|嗯|啊|哎|额)[\s，,、]*/, '');
   const verb = /(放|播放|播|听|想听|我要听|点歌|点播|来一首|点一首|要听|来点)/.test(body);
+
+  /* 0f) 明确的「搜索 / 查找 / 找一下」先走搜索，别被下面的点歌、读榜规则抢走。
+     2026-12-16 实测：`搜索周杰伦` 被判成 play.artist、`找一下起风了` 被当成歌名、
+     `搜一下网易云热歌榜` 被读榜规则抢走且榜名带上「搜一下」。 */
+  const searchHead = body.match(/^(?:搜索|搜一下|搜搜看|搜搜|搜|查一下|查询|查查|查|找一下|找找|找)\s*(.*)$/);
+  if (searchHead) {
+    const tail = String(searchHead[1] || '').trim();
+    const wantPlay = /(放|播放|播|听|点歌|点播|来一首|点一首|要听)/.test(tail);
+    if (tail && !wantPlay) {
+      const q = extractQuery(body);
+      if (q) return { cap: 'search.query', args: { keyword: q } };
+    }
+  }
+
+  /* 0g) 播放动词 + 含「暂停 / 继续」的长歌名：整首按歌名放，别被控制意图吞掉。
+     2026-12-16 实测：`播放 Bo Xì Bo (暂停)` 被判成暂停；`播放风继续吹 (Remastered 2026)`
+     被判成继续放。控制词只认整句，歌名里出现时以播放动词为准。 */
+  const playTail = body.match(/^(?:播放|放|播|听)\s*(.+)$/);
+  if (playTail) {
+    const tail = playTail[1].trim();
+    const pureCtl = /^(暂停|暂停一下|先暂停|按下暂停|暂停播放|继续|继续放|接着放|下一首|上一首|切下一首|回上一首)$/;
+    if (tail.length >= 4 && /暂停|继续|下一首|上一首/.test(tail) && !pureCtl.test(tail)) {
+      return { cap: 'play.song', args: { songs: [{ name: tail }] } };
+    }
+  }
+
   /* 「换到酷狗放」「换音源」这类是换源，不是点歌；但「网易云日语榜」是读榜，放行 */
   if ((/酷狗|QQ\s*音乐|播放器|音源|源放|换到/.test(body) && !/榜/.test(body))
       || (/网易云/.test(body) && !/榜/.test(body))) return null;
   const V = '(?:放|播放|播|听|想听|我要听|点歌|点播|点一首|来一首|要听)';
+  /* ASR 常在动词后插入「呃/嗯」：播放呃网易云热歌榜 → 播放网易云热歌榜 */
+  body = body.replace(new RegExp('^(' + V + ')\\s*(?:呃|嗯|啊|哎|额)[\\s，,、]*'), '$1');
 
   /* 「放欧美榜首 Dua Lipa 的 Go Easy」：榜名只是定语，真名在后面 ——
      把「…榜上/…榜里」这一段剥掉再当点歌处理，别回落成「放第 1 名」。 */
@@ -583,11 +655,85 @@ function hardRoute(text) {
     }
   }
 
+  /* 0') 「上升很快 / 涨得最猛 / 新歌上榜 / 多平台同升」—— 这几句问的是变化，不是某个榜，
+     必须放在下面「带榜字就读榜」前面；否则「最近有什么新歌上榜」会被当成榜名。 */
+  if (/新歌.*(上榜|进榜|进前排|冲上来)|(最近|今天|现在).*新歌.*(上榜|进榜|冲)/.test(body) && !/新歌榜/.test(body)) {
+    return { cap: 'cross.newSongs', args: { kind: 'newSongs', win: winOf(body), lang: crossLangOf(body) } };
+  }
+  if (/(三|两|多)个?平台.*(涨|升)|全网.*(涨|升)|多平台.*(同升|一起涨)/.test(body)) {
+    return { cap: 'cross.crossUp', args: { kind: 'crossUp', win: winOf(body), lang: crossLangOf(body) } };
+  }
+  if (/(上升|涨|升|飙升|爬升).*(快|猛|多|最大|最高|最狠)|(快|猛|多|最大|最高|最狠).*(上升|涨|升)|排名.*上升|涨幅/.test(body)) {
+    return { cap: 'cross.risers', args: { kind: 'risers', win: winOf(body), lang: crossLangOf(body) } };
+  }
+  if (/(什么歌|哪些歌|哪首).*(最火|最热)|现在.*(最火|最热)/.test(body)) {
+    return { cap: 'cross.risers', args: { kind: 'risers', win: 'day', lang: crossLangOf(body) } };
+  }
+
   /* 0') 「和昨天/上周/这一小时比，涨得最猛的」—— 这是跨平台对比，不是读某个榜。
      带「榜」字的说法（「对比昨天的涨幅榜」）也归这里，别当成榜名去找。 */
   if (/对比|比昨天|昨天|上周|这?一小时|近一小/.test(body) && /涨|升|跌|掉|变化/.test(body)) {
     const win = /上周/.test(body) ? 'week' : /这?一小|近一小/.test(body) ? 'h' : 'day';
     return { cap: 'cross.risers', args: { kind: 'risers', win, lang: crossLangOf(body) } };
+  }
+
+  /* 0') 「全部加进来 / 剩下的也加上」——上一句刚放了热门歌单，这句只补尾巴。
+     必须放在点歌/读榜前面；它没有歌名，别让向量拆成单首。 */
+  if (t.length <= 18 && /(全部|整张|剩下|都).*(加进|加上|加|排上)/.test(body)
+      && !/榜|歌名|第\s*[0-9一二三四五六七八九十]/.test(body)) {
+    return { cap: 'playlist.more', args: { playlistMore: true } };
+  }
+
+  /* 0'') 没有具体歌名的热门歌单：「我想听点经典老歌 / 来点热歌 / 放点热门歌」。
+     只认句首就是类别，或「不知道听什么，来点热门的」；「周杰伦的老歌」仍走歌手点歌。
+     带「榜」的（热歌榜 / 经典老歌榜）留给读榜规则，不走这里。 */
+  /* 「放周杰伦的老歌」不是热门歌单，是点名歌手；把歌手摘出来走 play.artist。 */
+  const artistOld = body.match(new RegExp('^(?:我?想听|我要听|来点|来几首|放点|播放|放|播|听点|听|点播)\\s*(?:点|一些|几首)?\\s*([一-龥A-Za-z0-9·]{1,12})的(?:经典[的]?老歌|怀旧[的]?老歌|老歌)'));
+  if (artistOld && !/好听|经典|怀旧|流行|热门/.test(artistOld[1])) {
+    return { cap: 'play.artist', args: { artist: artistOld[1] } };
+  }
+
+  const artistStartTail = '\\s*(?:这首歌|这首|那首)?\\s*(?:开始|开始放|开始听|放起|听起)';
+  /* 2026-12-16：带「一首」的歌手点歌只放这一首，不打开整张歌单。
+     「我想听一首周杰伦的歌 / 播放一首周杰伦的歌 / 我想听周杰伦的一首歌」都走这里。
+     大模型没填 route 时由这条硬规则兜底，避免又退回整张歌手歌单。 */
+  const artistOneFrom = body.match(new RegExp('^(?:我?想听|我要听|来|来点|来一首|点一首|放|播放|播|听|点播)\\s*(?:一首|1首)\\s*([一-龥A-Za-z0-9·][一-龥A-Za-z0-9· .]{0,19}?)\\s*(?:的)?\\s*(?:歌(?:曲)?|歌单)?\\s*(?:[，,。]|\\s)*\\s*从\\s*(?:《|「)?([^》」,，。]{1,40})(?:》|」)?' + artistStartTail));
+  if (artistOneFrom) {
+    const artist = cleanArtistName(artistOneFrom[1]);
+    const song = String(artistOneFrom[2] || '').replace(/[《》「」]/g, '').trim();
+    if (artist && song) return { cap: 'play.song', args: { songs: [{ name: song, artist }] } };
+  }
+  const artistOne = body.match(new RegExp('^(?:我?想听|我要听|来|来点|来一首|点一首|放|播放|播|听|点播)\\s*(?:一首|1首)\\s*([一-龥A-Za-z0-9·][一-龥A-Za-z0-9· .]{0,19}?)\\s*的歌曲?$'))
+    || body.match(new RegExp('^(?:我?想听|我要听|来|来点|来一首|点一首|放|播放|播|听|点播)\\s*([一-龥A-Za-z0-9·][一-龥A-Za-z0-9· .]{1,19}?)\\s*的(?:一首歌|一首歌曲|一首曲子|1首歌)$'));
+  if (artistOne) {
+    const artist = cleanArtistName(artistOne[1]);
+    if (artist) return { cap: 'play.artist', args: { artist, one: true } };
+  }
+
+  /* 「我想听周杰伦的歌，从告白气球开始」：还是这位歌手的整张歌单，
+     但第一首要从点名的那首开始，不能当成单曲点播。 */
+  const artistStart = body.match(new RegExp('^(?:我?想听|我要听|来点|来几首|点几首|放点|播放|放|播|听点|听|点播|点一首|推荐|有没有|有什么|有哪些)\\s*(?:点|一些|几首)?\\s*([一-龥A-Za-z0-9·][一-龥A-Za-z0-9· .]{0,19}?)\\s*(?:唱)?的?(?:歌(?:曲)?|歌单)?\\s*(?:[，,。]|\\s)*\\s*从\\s*(?:《|「)?([^》」,，。]{1,40})(?:》|」)?' + artistStartTail))
+    /* AI 转述时可能把句首的「我想听」吃掉，只剩「周杰伦的歌，从告白气球开始」也要认。 */
+    || body.match(new RegExp('^([一-龥A-Za-z0-9·][一-龥A-Za-z0-9· .]{0,19}?)\\s*(?:唱)?的?(?:歌(?:曲)?|歌单)\\s*(?:[，,。]|\\s)*\\s*从\\s*(?:《|「)?([^》」，,。]{1,40})(?:》|」)?' + artistStartTail));
+  if (artistStart) {
+    const artist = cleanArtistName(artistStart[1]);
+    const startSong = String(artistStart[2] || '').replace(/[《》「」]/g, '').trim();
+    if (artist && startSong) return { cap: 'play.artist', args: { artist, startSong } };
+  }
+
+  /* 「我想听邓紫棋的歌 / 来几首陈奕迅的」：只点名歌手、没有具体歌名 ——
+     固定走歌手歌单，别交给向量猜成某一首歌。 */
+  const artistSong = body.match(new RegExp('^(?:我?想听|我要听|来点|来几首|点几首|放点|播放|放|播|听点|听|点播|点一首|推荐|有没有|有什么|有哪些)\\s*(?:点|一些|几首)?\\s*([一-龥A-Za-z0-9·][一-龥A-Za-z0-9· .]{0,19}?)\\s*(?:唱)?的歌曲?$'))
+    || body.match(new RegExp('^(?:我?想听|我要听|来点|来几首|点几首|放点|播放|放|播|听点|听|点播|点一首|推荐)\\s*(?:点|一些|几首)?\\s*([一-龥A-Za-z0-9·][一-龥A-Za-z0-9· .]{1,19}?)\\s*的$'));
+  const artistName = artistSong ? cleanArtistName(artistSong[1]) : '';
+  if (artistName) return { cap: 'play.artist', args: { artist: artistName } };
+
+  const hotCat = '经典[的]?老歌|怀旧[的]?老歌|怀旧金曲|经典金曲|老歌金曲|老歌|热歌|热门歌(?:曲)?|抖音热歌|网络热歌|流行热歌|热门音乐|热门(?:的)?(?:歌)?';
+  const hotLead = new RegExp('^(?:我?想听|我要听|来点|来几首|放点|播放|放|听点|听|点播|点一首|推荐(?:点|一些)?|有没有(?:什么)?|有什么|有哪些|来一些|找点|找几首|整点|搞点)\\s*(?:一首|几首|一些|点|些)?\\s*(?:好听[的]?|不错[的]?|经典的?|怀旧的?)?\\s*(' + hotCat + ')');
+  if (!/榜/.test(body) && (hotLead.test(body)
+      || /(不知道听什么|不知道听啥|没想好).{0,10}(热歌|热门|老歌)/.test(body)
+      || /(推荐|有没有|有什么).{0,8}(好听|不错).{0,8}(老歌|热歌|热门)/.test(body))) {
+    return { cap: 'playlist.hot', args: { hotPlaylist: { query: body, limit: 100 } } };
   }
 
   /* 0a) 「播放热歌榜前 10」「新歌榜前 10」：榜名 + 数量 → 整批排上（第一首起播，其余入队）。
@@ -605,6 +751,40 @@ function hardRoute(text) {
     if (n && n <= 30 && board && !/^(单|行|列|排|霸|上)$/.test(board)) {
       return { cap: 'chart.top', args: { view: 'top', board, play: true, take: n } };
     }
+  }
+
+  /* 0a2) 「播放网易云热歌榜第一名」：榜名 + 第 N 名 → 直接按榜上第 N 首放。
+     2026-12-15 现场：ASR 多出一个「呃」，整句被当成歌名，结果放成袁娅维的《呃》。 */
+  const boardRank = body.match(/([^\s，,。.]{1,14}榜)/);
+  const rankM = body.match(/第\s*([0-9]{1,2}|[一二三四五六七八九十]{1,3})\s*(名|首|个)/);
+  if (boardRank && rankM && verb && !/^(看|读|查|看看|瞧|浏览|了解)/.test(body)) {
+    const idx = numTok(rankM[1]);
+    const board = boardRank[1]
+      .replace(/^(播放|放|播|听|来|看看|看|读|打开|查|我想|要)/, '')
+      .replace(/(网易云|酷狗|QQ\s*音乐|QQ)/g, '')
+      .replace(/榜$/, '')
+      .replace(/^的/, '')
+      .trim();
+    if (idx && idx <= 30 && board && !/^(单|行|列|排|霸|上)$/.test(board)) {
+      const src = /酷狗/.test(body) ? 'kugou'
+        : /QQ/i.test(body) ? 'qq'
+          : /网易云/.test(body) ? 'netease' : '';
+      return {
+        cap: 'chart.top',
+        args: { view: 'top', board, play: true, index: idx, ...(src ? { source: src } : {}) },
+      };
+    }
+  }
+
+  /* 0a3) 只说「播放热歌 / 播放网易云热歌榜」没给名次：默认放榜上第一首。 */
+  const hotOnly = body.match(/^(?:播放|放|播|听)\s*((?:网易云|酷狗|QQ\s*音乐|QQ)\s*)?热歌(?:榜)?$/);
+  if (hotOnly && verb) {
+    const src = /酷狗/.test(hotOnly[1] || '') ? 'kugou'
+      : /QQ/i.test(hotOnly[1] || '') ? 'qq' : '';
+    return {
+      cap: 'chart.top',
+      args: { view: 'top', board: '热歌', play: true, index: 1, ...(src ? { source: src } : {}) },
+    };
   }
 
   /* 0b) 「随便 10 首英文歌 / 来 10 首日文歌」：按语种榜随机抽 N 首整批放。
@@ -673,6 +853,26 @@ function hardRoute(text) {
     }
   }
 
+  /* 1a) AI 口播/顿号列歌：播放 A、B、C —— 没书名号也要能拆成批量。
+     2026-12-16（用户口径）：AI 把几首歌直接丢进 netease_do 时，原话常常是
+     「播放 A、B、C」这种没有《》的形式；原来只认书名号，结果整串被当成一首歌。
+     带歌手的写法「歌名-歌手、歌名-歌手」也要认，横杠只在这一层拆，避免把歌名本身的横杠误切。
+     这里先按逗号/顿号拆；有书名号的仍交给下面那条，避免两种规则打架。 */
+  if (verb && !/几首|随便|推荐/.test(body) && !/[《「]/.test(body)) {
+    const listBody = body.replace(new RegExp('^' + V + '\\s*'), '');
+    const parts = listBody.split(/[、,，]/)
+      .map((x) => x.replace(/(都放|全放|全都放|放上|吧)$/g, '').trim())
+      .filter((x) => x && x.length <= 40 && !/^(都放|全放|全都放|放上|放|播|听)$/.test(x));
+    const uniq = [...new Set(parts)];
+    if (uniq.length >= 2) {
+      const songs = uniq.map((x) => {
+        const m = x.match(/^(.{1,40}?)\s*[-—－]\s*(.{1,20})$/);
+        return m ? { name: m[1].trim(), artist: m[2].trim() } : { name: x };
+      });
+      return { cap: 'play.song', args: { songs } };
+    }
+  }
+
   /* 1) 一次点了好几首：放《A》《B》《C》 / 「A」「B」都放。
      2026-12-11（用户口径）：ID 由后台的榜单缓存去对，模型这边只管把歌名原样交回来，
      所以这里只抽名字，不猜歌手、不猜 id；第一首起播，其余由 handler 排队。 */
@@ -713,7 +913,9 @@ function hardRoute(text) {
     /* 「放周杰伦的歌」不是一首具体的歌 → 交回向量走 play.artist */
     if (/^(歌|歌曲|音乐|曲子|作品|所有歌|全部的?歌|的歌)$/.test(name0)) return null;
     if (/^(放|播放|播|听|点|要)$/.test(artist0)) return null;
-    return { cap: 'play.song', args: { songs: [{ name: name0, artist: artist0 }] } };
+    /* 2026-12-15：这一刀可能是把歌名里的「的」切开了（隐形的翅膀 → 隐形 / 翅膀），
+       带上完整短语，播放前再去搜一遍同名歌。 */
+    return { cap: 'play.song', args: { songs: [{ name: name0, artist: artist0, fromDe: true, full: `${artist0}的${name0}` }] } };
   }
 
   /* 3) 「点歌 A B」「放 A B」：两段。
@@ -818,6 +1020,14 @@ function sourceOfHead(text) {
 function crossLangOf(t) {
   return /英文|英语|欧美|外语|日文|日语|韩文|韩语|西语|泰语|越南语|俄语/.test(String(t || '')) ? 'all' : 'zh';
 }
+/** 抽出来的歌 → netease_play 的 songs[] 参数（把「的」切分标记一起带过去，播放前还要复核）。 */
+function songArg(s) {
+  const o = { name: s.name };
+  if (s.artist) o.artist = s.artist;
+  if (s.fromDe) { o.fromDe = true; o.full = s.full; }
+  return o;
+}
+
 function buildArgs(capId, text, cfg) {
   const t = String(text || '');
   const idx = numAfter(t);
@@ -825,17 +1035,21 @@ function buildArgs(capId, text, cfg) {
     case 'play.song': {
       const s = extractSong(t);
       if (!s.name) return null;
-      return { songs: [s.artist ? { name: s.name, artist: s.artist } : { name: s.name }] };
+      return { songs: [songArg(s)] };
     }
     case 'play.artist': {
-      let a = t.replace(/^(你|帮我|给我|请)+/, '')
+      const startMatch = t.match(/从\s*[《「]?([^》」，,。]{1,40})[》」]?\s*(?:这首歌|这首|那首)?\s*(?:开始|开始放|开始听|放起|听起)/);
+      const startSong = startMatch ? String(startMatch[1] || '').trim() : '';
+      const head = t.replace(/[，,]?\s*从\s*[《「]?[^》」，,。]{1,40}[》」]?\s*(?:这首歌|这首|那首)?\s*(?:开始|开始放|开始听|放起|听起).*$/, '');
+      let a = head.replace(/^(你|帮我|给我|请)+/, '')
         .replace(/(播放|放|播|我想听|想听|听听|听|来几首|来点|点几首)/g, ' ')
         .replace(/(的歌|唱歌|吧|啊|一下|的歌呗|的歌来听)$/g, '')
         .replace(/[，,。.！!？?]/g, ' ')
         .trim();
       a = a.replace(/^的/, '').trim();
+      a = cleanArtistName(a);
       if (!a) return null;
-      return { artist: a.slice(0, 20) };
+      return { artist: a.slice(0, 20), ...(startSong ? { startSong } : {}) };
     }
     case 'play.random_one': return { random: true, count: 1 };
     case 'play.random_n': return { random: true, count: Math.max(1, Math.min(10, idx || 1)) };
@@ -844,20 +1058,28 @@ function buildArgs(capId, text, cfg) {
         .split(/[、,，和与]+/).map((x) => x.replace(/(播放|放|播|我想听|想听|听听|听|把|这几首|都放上|放上|的歌)/g, ' ').trim())
         .filter((x) => x && x.length >= 1);
       const songs = parts.map((p) => extractSong(p)).filter((s) => s.name);
-      return songs.length >= 2 ? { songs } : null;
+      return songs.length >= 2 ? { songs: songs.map(songArg) } : null;
     }
+    case 'playlist.hot': {
+      const query = /老歌|怀旧|经典/.test(t) ? '经典老歌'
+        : /抖音|短视频/.test(t) ? '抖音热歌'
+          : /热门/.test(t) && !/热歌/.test(t) ? '热门歌曲'
+            : '抖音热歌';
+      return { hotPlaylist: { query, limit: 100 } };
+    }
+    case 'playlist.more': return { playlistMore: true };
     case 'play.source_once': {
       const src = extractSource(t);
       const s = extractSong(t);
       if (!src || !s.name) return null;
-      return { songs: [s.artist ? { name: s.name, artist: s.artist } : { name: s.name }], source: src };
+      return { songs: [songArg(s)], source: src };
     }
     case 'chart.top': {
       /* 「看欧美榜」「网易云欧美榜」这种：去掉动词、平台名、结尾的「榜」，
          再交给 handler 按名字模糊匹配（它要的是关键词，不是全名） */
       const b = t.match(/([^\s，,。.]{1,14}榜)/);
       let board = b ? b[1]
-        .replace(/^(看|读|打开|查|看看|我要看|想看|来|放)/, '')
+        .replace(/^(播放|放|播|听|看|读|打开|查|看看|我要看|想看|来)/, '')
         .replace(/(网易云|酷狗|QQ\s*音乐|QQ)/g, '')
         .replace(/榜$/, '') : '';
       if (!board) {
@@ -1137,17 +1359,77 @@ function logRoute(rec) {
 /* ---------------- 对外：两个工具 ---------------- */
 export const DO_DECL = {
   name: 'netease_do',
-  description: '听歌助手。听歌的话都走这里，text 传原话',
+  description: '听歌助手。听歌的话都走这里，text 传纠错后的原话；能判断就带 route 和对应字段，不确定就只传 text。',
   parameters: {
     type: 'object',
     properties: {
-      text: { type: 'string', description: '用户原话' },
+      text: { type: 'string', description: '用户原话；只纠正语音识别错别字，保留动词、语序和「从…开始」等限定，不要改写或缩写' },
       now: { type: 'string', description: '可选：在放什么/第几秒' },
+      route: {
+        type: 'string',
+        enum: ['artist_all', 'artist_start', 'artist_one', 'song'],
+        description: '可选。由你判断后填：某歌手的歌=artist_all；某歌手的歌从某首开始=artist_start；'
+          + '某歌手的一首歌=artist_one；具体一首歌/某歌手的某首歌=song。拿不准不要填。',
+      },
+      artist: { type: 'string', description: '可选：route 对应的歌手名；必须是原句里出现的名字' },
+      song: { type: 'string', description: '可选：route=song 时具体歌名；必须是原句里出现的歌名' },
+      startSong: { type: 'string', description: '可选：route=artist_start 时从哪首开始；必须是原句里出现的歌名' },
     },
     required: ['text'],
   },
   tags: ['act'],
 };
+
+/* 大模型先判、后台复核：字段必须真的出现在原句里，冲突就整条作废，回退原路由。 */
+const PLAN_ROUTES = new Set(['artist_all', 'artist_start', 'artist_one', 'song']);
+const PLAN_FLAT = (s) => String(s || '').toLowerCase().replace(/[\s·.,，。:：'"“”《》「」()（）[\]【】\-_/]/g, '');
+const PLAN_HAS = (text, word) => !!word && PLAN_FLAT(text).includes(PLAN_FLAT(word));
+const PLAN_NAME = (s) => String(s || '').trim()
+  .replace(/^[《「]|[》」]$/g, '')
+  .replace(/^(?:一首|两首|几首|这首|那首)\s*/, '')
+  .replace(/\s*(?:一首|两首|几首|这首|那首)$/, '')
+  .trim();
+const PLAN_GENERIC_SONG = /^(歌|歌曲|音乐|曲子|歌单|一首歌|两首歌|几首歌|这首歌|那首歌)$/;
+
+function planFromArgs(args, text) {
+  const route = String((args && args.route) || '').trim();
+  if (!PLAN_ROUTES.has(route)) return null;
+  const artist = PLAN_NAME(args && args.artist);
+  const song = PLAN_NAME(args && args.song);
+  const startSong = PLAN_NAME(args && args.startSong);
+
+  if (route === 'artist_all' || route === 'artist_one') {
+    if (!artist || !PLAN_HAS(text, artist) || song || startSong) return null;
+    if (/一首|两首|几首|这首|那首|歌曲|歌单|的歌/.test(artist) || ARTIST_GENERIC.test(artist)) return null;
+    return {
+      hit: true, cap: 'play.artist', cluster: 'play.artist', tool: 'netease_play',
+      args: { artist, ...(route === 'artist_one' ? { one: true } : {}) },
+      score: 1, margin: 1, how: 'llm', top: [{ id: 'play.artist', score: 1 }],
+    };
+  }
+
+  if (route === 'artist_start') {
+    if (!artist || !startSong || !PLAN_HAS(text, artist) || !PLAN_HAS(text, startSong)) return null;
+    if (song || !/从|由/.test(text)) return null;
+    if (/一首|两首|几首|这首|那首|歌曲|歌单|的歌/.test(artist) || ARTIST_GENERIC.test(artist)) return null;
+    return {
+      hit: true, cap: 'play.artist', cluster: 'play.artist', tool: 'netease_play',
+      args: { artist, startSong },
+      score: 1, margin: 1, how: 'llm', top: [{ id: 'play.artist', score: 1 }],
+    };
+  }
+
+  if (route === 'song') {
+    if (!song || PLAN_GENERIC_SONG.test(song) || !PLAN_HAS(text, song) || startSong) return null;
+    if (artist && (!PLAN_HAS(text, artist) || /一首|两首|几首|这首|那首|歌曲|歌单|的歌/.test(artist))) return null;
+    return {
+      hit: true, cap: 'play.song', cluster: 'play.song', tool: 'netease_play',
+      args: { songs: [artist ? { name: song, artist } : { name: song }] },
+      score: 1, margin: 1, how: 'llm', top: [{ id: 'play.song', score: 1 }],
+    };
+  }
+  return null;
+}
 
 export const HELP_DECL = {
   name: 'netease_help',
@@ -1187,7 +1469,14 @@ export function makeIntentTools(world, allTools) {
     ...DO_DECL,
     handler: async (args) => {
       const text = String((args && args.text) || '').trim();
-      const r = await routeText(text, cfg(), allTools);
+      const plan = planFromArgs(args, text);
+      const r = plan || await routeText(text, cfg(), allTools);
+      if (plan) {
+        logRoute({ text, hit: true, how: 'llm', cap: plan.cap, route: String(args.route || ''), tool: plan.tool, args: plan.args });
+      } else if (args && args.route) {
+        /* 大模型填了 route 但字段对不上原句：复核不通过，按原路由走，不硬信。 */
+        logRoute({ text, hit: false, how: 'llm-reject', reason: 'route 字段复核不通过', cap: '', top: [] });
+      }
       if (!r.hit) {
         logRoute({ text, hit: false, reason: r.reason, cap: r.cap || '', top: (r.top || []).slice(0, 3).map((x) => `${x.id}:${x.score.toFixed(2)}`) });
         if (r.noOllama) return '本地向量服务没起来（Ollama 11434），这句话没法判断；先正常聊天，或者把 Ollama 起来再试。';

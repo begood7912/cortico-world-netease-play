@@ -98,7 +98,7 @@ if (!up) {
   console.log('    A. 装模型（完整能力，新说法也能判）：');
   console.log('       1) 装 Ollama，确认服务在 ' + base);
   console.log('       2) ollama pull bge-m3      # 1.2 GB，出标签 bge-m3:latest');
-  console.log('       3) node tools/warm-vec.mjs  # 163 条例句一次算完，约 2 秒');
+  console.log('       3) node tools/warm-vec.mjs  # 195 条例句一次算完，约 2 秒');
   console.log('    B. 不装模型（只拷缓存，老句子能判、新说法判不了）：');
   console.log('       把别的机器上的 data/intent-vec.json 复制到本机 data/ 即可');
 }
@@ -110,3 +110,5 @@ if (ready && up) console.log('全部就绪：重启一次宿主导入新声明�
 else if (ready) console.log('入口已就位，但向量模型没通：点歌类（书名号/点歌/放 X）照常能用，口语化新说法会判不出来。');
 else console.log('入口没换成功：先确认包已更新到新版，再重启宿主（旧进程里的旧声明不会自己刷新）。');
 console.log('');
+
+

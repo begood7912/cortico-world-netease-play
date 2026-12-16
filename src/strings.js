@@ -88,6 +88,8 @@ export const TEXT = {
   'set.vramMode.desc': {"zh": "「省显存」只把部分层塞进 GPU，显存约 1.1 GB，代价是一句话变慢；「纯 CPU」显存归零，更慢。句子质量实测没差别。", "en": "Trim VRAM by offloading fewer layers. Same sentences, just slower."},
   'set.chatModel.title': {"zh": "本机 · 小模型（三张卡都用它）", "en": "Local · Chat model"},
   'set.chatModel.desc': {"zh": "卡①②③ 共用这一个模型。留空 = 不使用。", "en": "One model shared by all three cards."},
+  'set.followLoadedModel.title': {"zh": "本机 · 跟随当前已加载模型", "en": "Local · Follow the loaded model"},
+  'set.followLoadedModel.desc': {"zh": "勾上后，每次生成本机句子前先看 Ollama 当前已加载的聊天模型：有就直接用，没有才回退下面的小模型；不勾则完全按下面的设置走。只影响聊天模型，向量模型不动。", "en": "When enabled, use whatever chat model Ollama currently has loaded; fall back to the chat model below only when none is loaded. Embedding model is unaffected."},
   'set.aiPlayPrompt.title': {"zh": "发给 AI 的前置语句（工具说明）", "en": "Prompt sent to the AI"},
   'set.aiPlayPrompt.desc': {"zh": "这段话每一轮都会贴着 netease_play 这个工具一起进 AI 的上下文：告诉它什么时候点歌、自己挑的歌要不要记账，以及放好以后该怎么说（「现在为你播放某某的《某某》」）。想改口吻、改回话句式、加自己的规矩，直接改这里；清空就回到程序默认那段（灰字就是默认原文）。", "en": "This text rides along with the netease_play tool every turn: when to play, how to mark self-picked songs, and what to say afterwards. Clear it to fall back to the default."},
   'set.quietStart.title': {"zh": "安静时间 · 开始", "en": "Quiet from"},

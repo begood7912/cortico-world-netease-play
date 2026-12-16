@@ -190,7 +190,8 @@ export async function playOnce(cfg, s, by, backendId, opts = {}) {
   let wantDur = s.needDuration === true;
   /* 0.2.20：MPV 队列保留策略随每次播放传下去，mpvio 不直接读配置。 */
   const listOpts = {
-    listMode: str(c.mpvListMode) || 'clear',
+    /* 4.0.36：歌单页单首点播显式 keep，播放全部首曲显式 clear；其余仍按设置。 */
+    listMode: (opts && opts.listMode) === 'keep' ? 'keep' : (opts && opts.listMode) === 'clear' ? 'clear' : (str(c.mpvListMode) || 'clear'),
     listLimit: Number(c.mpvListLimit) || 20,
     ...(insertOffset ? { insertOffset } : {}),
   };

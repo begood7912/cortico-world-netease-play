@@ -72,6 +72,8 @@ const TABS = [
   { id: 'now', label: '此刻', panel: 'now' },
   { id: 'rank', label: '记忆', panel: 'rank' },
   { id: 'search', label: '榜单', panel: 'search' },
+  /* 4.0.34（用户口径 2026-12-16）：先只做网页版歌单页；World 面板等这版验收后再挂。 */
+  { id: 'playlist', label: '歌单', panel: 'playlist' },
 ];
 const paneOf = {};
 let activeId = '';
@@ -141,7 +143,8 @@ async function boot() {
     if (!p || !p.ok) throw new Error('ping');
     showTip('');
     const hashTab = (location.hash || '').replace(/^#/, '');
-    const pathTab = location.pathname === '/search' ? 'search'
+    const pathTab = location.pathname === '/playlist' ? 'playlist'
+      : location.pathname === '/search' ? 'search'
       : location.pathname === '/rank' ? 'rank'
         : location.pathname === '/now' ? 'now' : '';
     const tab = activate(hashTab || pathTab || 'now');
@@ -182,6 +185,7 @@ const TABS_HTML = `
   <button class="npr-tab on" type="button" data-tab="now" id="tab-now">此刻</button>
   <button class="npr-tab" type="button" data-tab="rank" id="tab-rank">记忆</button>
   <button class="npr-tab" type="button" data-tab="search" id="tab-search">榜单</button>
+  <button class="npr-tab" type="button" data-tab="playlist" id="tab-playlist">歌单</button>
 </div>`;
 
 const htmlOf = (boot, title = '陪听') => `<!doctype html>

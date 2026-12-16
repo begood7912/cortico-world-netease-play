@@ -50,12 +50,91 @@ import { chartSourceOf, chartIdsOf } from './chart.js';
 /* 4.0.38：「现在建议听什么」走这条 —— 小时涨幅优先，没基线退回日涨幅 */
 import { pickHourRiser } from './chartrise.js';
 import { risePicks } from './risepick.js';
+import { pickHotPlaylist, pickArtistPlaylist, savePickPage } from './playlistpanel.js';
+import { rememberPlaylist } from './playlistlast.js';
 
 /**
  * 0.17.60（用户口径，A 方案）：她刚提议完的 30 秒内，用工具放的那首如果就是她提议的那首，
  * 算「他接受了她的提议」——接力接得上、歌单走推荐歌单；否则仍是「他自己叫她放的」(user-ask)。
  */
 export const OFFER_WINDOW_MS = 30_000;
+
+/* 热门歌单批次：记住上一次选中的歌单和还没入队的尾巴，供「全部加进来」续上。 */
+const HOT_BATCH_TTL = 2 * 60 * 60 * 1000;
+let HOT_BATCH = null;
+
+const hotPause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function queueHotRest(c, rest, backend) {
+  for (const s of rest) {
+    try {
+      await playOnBackend(c, { ...s, origin: 'db' }, 'ai', backend, { enqueue: true });
+    } catch { /* 一首取链失败不挡后面 */ }
+    await hotPause(120);
+  }
+}
+
+function hotPickLine(n, freeOnly, firstTitle) {
+  return `先默认加了 ${n} 首${freeOnly ? '免费歌' : ''}，第一首《${firstTitle}》已经开始放了。要整张全部加进来，再发一句「全部加进来」就行。`;
+}
+
+/* 4.0.31：热门歌单 / 歌手歌单共用同一条起播与入队链路。 */
+export async function startPlaylistPick(c, got) {
+  if (!got || !got.ok || !got.songs.length) {
+    return `${got && got.error ? got.error : '没挑到合适的歌单'}，换一句话再喊我一次。`;
+  }
+  /* 先把这次 AI 选择的搜索词、四家结果、已打开歌单和曲目写进页面快照，
+     再写「上次歌单」；这样页面轮询看到上次变了时，快照已经是对的，
+     搜索框会变成这次的关键词，左栏也直接跳到这张歌单。 */
+  try { await savePickPage(c, got); } catch { /* 快照失败不挡起播 */ }
+  rememberPlaylist({
+    src: got.src, id: got.playlistId, title: got.playlistTitle,
+    cover: got.playlistCover, creator: got.playlistCreator, count: got.playlistCount,
+    kw: got.kw,
+  });
+  const backend = `mpv-${got.src}`;
+  let first = null;
+  let firstTitle = '';
+  let usedIdx = 0;
+  for (let i = 0; i < Math.min(3, got.songs.length); i += 1) {
+    const oldMode = c.mpvListMode;
+    c.mpvListMode = 'clear';
+    try {
+      first = await playOnBackend(c, { ...got.songs[i], origin: 'db' }, 'ai', backend, { enqueue: false, listMode: 'clear' });
+    } finally {
+      c.mpvListMode = oldMode;
+    }
+    if (first && first.ok) {
+      usedIdx = i;
+      firstTitle = String(got.songs[i].name || got.songs[i].title || '');
+      break;
+    }
+  }
+  if (!first || !first.ok) {
+    return `第一首没放出来（${(first && first.message) || '取链失败'}），换一句话再喊我一次。`;
+  }
+  const picked = got.songs.slice();
+  const rest = got.rest.slice();
+  HOT_BATCH = {
+    at: Date.now(),
+    src: got.src,
+    backend,
+    playlistId: got.playlistId,
+    playlistTitle: got.playlistTitle,
+    total: got.total,
+    freeOnly: got.freeOnly,
+    firstTitle,
+    added: picked.length,
+    rest,
+  };
+  void queueHotRest(c, picked.slice(0, usedIdx).concat(picked.slice(usedIdx + 1)), backend);
+  const wantStart = String(got.startSong || '').trim();
+  const startLine = wantStart && got.startFound
+    ? `先默认加了 ${picked.length} 首，按你说的从《${firstTitle}》开始放。要整张全部加进来，再发一句「全部加进来」就行。`
+    : `${wantStart ? `这张歌单里没找到《${wantStart}》，` : ''}${hotPickLine(picked.length, got.freeOnly, firstTitle)}`;
+  return `这张歌单一共 ${got.total} 首。\n\n` + startLine;
+}
+
 
 /**
  * 纯函数：这一批歌是不是「她刚提议的那一首」。
@@ -119,7 +198,8 @@ const NAME_RULE = '【点歌定名】点歌前你必须先确认「正式歌名 
 const BATCH_RULE = '【批量回执】一次点两首及以上时，第一首正在播放，其余都进了队列。'
   + '回话必须先说第一首「现在为你播放{实际歌手}的《{第一首歌名}》」，'
   + '然后**必须**把队列里接下来的歌名逐首报出来（总共最多列 5 个歌名，超过就报「其余 N 首」）。'
-  + '不能只报第一首。推荐格式：「现在播放《A》；接下来排队：B、C、D、E。」';
+  + '不能只报第一首。推荐格式：「现在播放《A》；接下来排队：B、C、D、E。」'
+  + '**热门歌单（hotPlaylist）例外**：回执已经是两段，按工具返回的两段原样说，不要列排队歌名、不要合并成一段。';
 
 export const PLAY_DECL = {
   name: 'netease_play',
@@ -129,6 +209,9 @@ export const PLAY_DECL = {
     + '他说"放几首"但没给歌名时，你自己先挑好再调，并传 auto=true（歌是你选的，不记账）。'
     + '你自己主动挑的歌也必须传 auto=true。'
     + '一次可以给一到多首：多首时第一首起播、其余进 MPV 队列，按批量通道自动选版本（允许非原唱），不再逐首回候选。'
+    + '**他说「想听经典老歌 / 热歌 / 热门歌 / 抖音热歌」这种没点具体歌名的，用顶层 hotPlaylist:{query:"他说的那个类别"}**：'
+    + '插件自己挑一张热门歌单，默认随机 100 首、清空当前队列、第一首立刻起播；不要自己凑歌名，也不要走 random。'
+    + '播完回执照它给的两段原样说，不要合成一段。'
     + '批量回执最多列 5 个歌名，其余只报数量；原唱/翻唱只报数字。'
     + '他说出来的歌名经常是错的（同音字、只记得大意、语音听错）：**你必须先自己认准正式歌名**'
     + '（先用你手头的 DeepSeek/模型把名字定准，不要把这个判断交给插件）。名字拿不准就把两三种**你确认过的正式写法**放进 alt。'
@@ -141,9 +224,8 @@ export const PLAY_DECL = {
     + '按回执用 pet_ask 弹三选一让他挑（说清总共几个版本、是谁唱的），他挑完再用 name + artist 调一次就放；'
     + '**只有他点名了固定歌手（「放周杰伦的晴天」）才照旧直接放**，别自己替他选版本。'
     + '版本只有一个时插件会直接放，不会再来问你；只有两个版本时弹的是两选一（一、二），没有「全部都放」。'
-    + '**他点名了歌手、但没说歌名（「放周杰伦的歌」）**：songs 留空，把歌手填进顶层的 artist。'
-    + '插件会取这位歌手 5 首，按回执用 pet_ask 弹「一、A｜二、B｜全部都放」，选一首就用 name + artist 再调一次，'
-    + '选全部都放就把这 5 首当多首一次性调。'
+    + '**他点名了歌手、但没说歌名（「放周杰伦的歌」）**：songs 留空，把歌手填进顶层的 artist，插件直接打开这位歌手的歌单起播。'
+    + '他说「周杰伦的歌，从告白气球开始」时，再填 startSong:「告白气球」，插件会把这首排到歌单第一位起播。'
     + '**「随便来一首」**：songs 留空、random: true、count 不填或 1。插件现场取一首（按天气 / 今天听什么，没算好就现场算），'
     + '取到直接放，**不要再问他要不要放**。'
     + '**「随便来几首」**：同上但 count 填 5（或他说的数，1~5），插件给一批，第一首起播、其余排队，'
@@ -207,7 +289,12 @@ export const PLAY_DECL = {
       artist: {
         type: 'string',
         description: '他点名了歌手但没说歌名时填这里（「放周杰伦的歌」），songs 留空。'
-          + '插件取这位歌手 5 首，弹「一、A｜二、B｜全部都放」；不要拿它去替代 songs[].artist。',
+          + '插件会打开这位歌手的歌单直接起播；不要拿它去替代 songs[].artist。',
+      },
+      startSong: {
+        type: 'string',
+        description: '他说「周杰伦的歌，从告白气球开始」这种：artist 填周杰伦，startSong 填告白气球。'
+          + '插件会打开该歌手歌单，把这首排在第一位起播，其余仍按歌单排队。',
       },
       count: {
         type: 'integer',
@@ -239,6 +326,19 @@ export const PLAY_DECL = {
       random: {
         type: 'boolean',
         description: '随机播放请求：对方只说「随便放一首 / 随机播放」时传 true。会按「今天听点什么」第一首放，并打开接力点歌，不用再给 songs',
+      },
+      hotPlaylist: {
+        type: 'object',
+        description: '「想听经典老歌 / 热歌 / 热门歌 / 抖音热歌」这种没点具体歌名时用：插件自己挑热门歌单、随机 100 首、清空队列、第一首起播。',
+        properties: {
+          query: { type: 'string', description: '类别原话，例如「经典老歌」「热歌」「抖音热歌」' },
+          limit: { type: 'integer', description: '先加多少首，默认 100，最多 300' },
+        },
+        required: ['query'],
+      },
+      playlistMore: {
+        type: 'boolean',
+        description: '上一句 hotPlaylist 之后，对方说「全部加进来」时传 true：只补没入队的剩余曲目，不清空已排好的。',
       },
     },
     required: [],
@@ -794,28 +894,73 @@ export function makeTools(world) {
            歌都要取到、都要放；那个开关只管「顺带把接力打开、当她递的」这一层。 */
         let randomPick = false;
         const c = cfg();
+        /* 4.0.35（用户口径 2026-12-16）：没有具体歌名，只说「想听经典老歌 / 热歌 / 热门歌」——
+           直接挑一张热门歌单，默认随机 100 首，清空当前队列，第一首立刻起播。 */
+        if (args.hotPlaylist && typeof args.hotPlaylist === 'object') {
+          const want = String(args.hotPlaylist.query || '热门歌曲');
+          const limit = Math.max(1, Math.min(Number(args.hotPlaylist.limit) || 100, 300));
+          const got = await pickHotPlaylist(c, { query: want, limit });
+          return startPlaylistPick(c, got);
+        }
+        /* 「全部加进来」：只补上一次没入队的尾巴，不再清空已经排好的那 100 首。 */
+        if (args.playlistMore === true) {
+          const st = HOT_BATCH;
+          if (!st || Date.now() - st.at > HOT_BATCH_TTL) {
+            return '还没有正在播的热门歌单；先说一句「我想听经典老歌」或「来点热歌」再全部加。';
+          }
+          if (!st.rest.length) return '这张歌单已经全部加进来了。';
+          const rest = st.rest.slice();
+          st.rest = [];
+          void queueHotRest(c, rest, st.backend);
+          return `剩下的 ${rest.length} 首正在往队列里加，第一首还在放。`;
+        }
+
         /* 3.0.0（用户口径）：「放周杰伦的歌」—— 只点名了歌手、没说歌名。
            取他 5 首让他挑（一、二、全部都放），不直接放。 */
         const onlyArtist = String(args.artist || '').trim();
+        const startSong = String(args.startSong || '').trim();
         if (!songs.filter((x) => x && (x.name || x.title)).length && onlyArtist) {
-          let top = null;
-          try { top = await world.searchArtistTop({ artist: onlyArtist, limit: 5 }); } catch { top = null; }
-          if (!top || !top.ok || !top.items.length) {
-            return `没搜到${onlyArtist}的歌（三家都没对上），换个写法或者给首歌名。`;
+          /* 4.0.31（用户口径）：大模型判断「一首周杰伦的歌」时只放一首，
+             不打开整张歌单；取这位歌手的第一首直接起播。 */
+          if (args.one === true) {
+            let top = null;
+            try { top = await world.searchArtistTop({ artist: onlyArtist, limit: 5 }); } catch { top = null; }
+            if (!top || !top.ok || !top.items.length) {
+              return `没搜到${onlyArtist}的歌（三家都没对上），换个写法或者给首歌名。`;
+            }
+            const it = top.items[0];
+            songs = [{
+              name: it.name,
+              artist: it.artist || onlyArtist,
+              ...(it.id ? { id: String(it.id) } : {}),
+              ...(it.src ? { source: it.src } : {}),
+            }];
+          } else {
+            /* 4.0.31（用户口径 2026-12-16）：只点名歌手时，先找这位歌手的（原唱/热门/精选）歌单，
+               直接整单起播；找不到歌单才退回原来的「取 5 首让他挑」。 */
+            try {
+              const pl = await pickArtistPlaylist(c, { artist: onlyArtist, limit: 100, startSong });
+              if (pl && pl.ok && pl.songs && pl.songs.length) return startPlaylistPick(c, pl);
+            } catch { /* 歌单取不到就退回单曲挑选 */ }
+            let top = null;
+            try { top = await world.searchArtistTop({ artist: onlyArtist, limit: 5 }); } catch { top = null; }
+            if (!top || !top.ok || !top.items.length) {
+              return `没搜到${onlyArtist}的歌（三家都没对上），换个写法或者给首歌名。`;
+            }
+            const NAME = { netease: '网易云', kugou: '酷狗', qq: 'QQ' };
+            const rows = top.items.map((it, i) => `${i + 1}. 《${it.name}》`
+              + `${it.artist && it.artist !== onlyArtist ? ` — ${it.artist}` : ''}`
+              + `${NAME[it.src] ? `（${NAME[it.src]}）` : ''}`);
+            const heads = ['一', '二'];
+            const opts = top.items.slice(0, 2).map((it, i) => `${heads[i]}、《${it.name}》`).concat('全部都放');
+            return `找到了${onlyArtist}的 ${top.items.length} 首：\n${rows.join('\n')}\n照这个做：`
+              + `\n1）说一句：「找到了${onlyArtist}的 ${top.items.length} 首：`
+              + `${top.items.map((x) => `《${x.name}》`).join('、')}。」`
+              + `\n2）马上调 **pet_ask**：question「你想听哪首？」，options 就这三条：「${opts.join('」「')}」。`
+              + `\n3）选一 / 二 → 用 netease_play 带 name:「他选的那首」+ artist:「${onlyArtist}」再调一次（这次直接放）；`
+              + `选全部都放 → 同样用 netease_play，把这 ${top.items.length} 首按顺序放进 songs 一次调完（第 1 首起播，其余排队）。`
+              + `\n**别自己替他挑，也别把这 ${top.items.length} 首当歌单念一遍。**`;
           }
-          const NAME = { netease: '网易云', kugou: '酷狗', qq: 'QQ' };
-          const rows = top.items.map((it, i) => `${i + 1}. 《${it.name}》`
-            + `${it.artist && it.artist !== onlyArtist ? ` — ${it.artist}` : ''}`
-            + `${NAME[it.src] ? `（${NAME[it.src]}）` : ''}`);
-          const heads = ['一', '二'];
-          const opts = top.items.slice(0, 2).map((it, i) => `${heads[i]}、《${it.name}》`).concat('全部都放');
-          return `找到了${onlyArtist}的 ${top.items.length} 首：\n${rows.join('\n')}\n照这个做：`
-            + `\n1）说一句：「找到了${onlyArtist}的 ${top.items.length} 首：`
-            + `${top.items.map((x) => `《${x.name}》`).join('、')}。」`
-            + `\n2）马上调 **pet_ask**：question「你想听哪首？」，options 就这三条：「${opts.join('」「')}」。`
-            + `\n3）选一 / 二 → 用 netease_play 带 name:「他选的那首」+ artist:「${onlyArtist}」再调一次（这次直接放）；`
-            + `选全部都放 → 同样用 netease_play，把这 ${top.items.length} 首按顺序放进 songs 一次调完（第 1 首起播，其余排队）。`
-            + `\n**别自己替他挑，也别把这 ${top.items.length} 首当歌单念一遍。**`;
         }
         // 0.17.2：随机播放请求 —— 「随便来一首 / 随便来几首」，现场取，不等预热
         if (args.random === true || !songs.length) {
@@ -859,6 +1004,34 @@ export function makeTools(world) {
            playerplay 只在 by === 'user' 或 undefined 时才写点歌账本，这里给个自己的 by 就跳过了；
            听歌流水由采样器照常记，排名里还是看得到。 */
         const noCount = Boolean(args && args.noCount === true);
+        /* 2026-12-15（用户现场「播放隐形的翅膀」放成了《翅膀》/林俊杰）：
+           intent 那边把「A的B」切成「歌手 A / 歌名 B」，但歌名本身可能带「的」。
+           切过的一律先拿**完整短语**搜一遍：搜到同名歌（隐形的翅膀）就按这一首放；
+           搜不到（周杰伦的晴天）才保留「歌手 A / 歌名 B」的原判断。 */
+        if (!randomTakeover && songs.length === 1 && songs[0].fromDe === true && !String(songs[0].id || '').trim()) {
+          const full = String(songs[0].full || '').trim();
+          if (full) {
+            let v = null;
+            try { v = await world.searchVersions({ title: full, limit: 5 }); } catch { v = null; }
+            const hit = (v && v.ok && Array.isArray(v.items))
+              ? v.items.find((it) => it && sameKey(it.name, full))
+              : null;
+            if (hit) {
+              const src = String(hit.src || '');
+              const id = String(src === 'qq'
+                ? (hit.songmid || hit.id || '')
+                : src === 'kugou'
+                  ? (hit.mixSongId || hit.hash || hit.id || '')
+                  : (hit.id || ''));
+              songs = [{ name: hit.name || full, artist: hit.artist || '', id, source: src }];
+              if (src && !backendOverride) {
+                const curId = String(c.playerBackend || 'netease-client');
+                const curSrc = /-client$/.test(curId) ? sourceOfBackend(curId) : '';
+                backendOverride = curSrc === src ? curId : `mpv-${src}`;
+              }
+            }
+          }
+        }
         let backend = backendOverride || playerNeeds(c).id;
         /* 0.17.65：先认「这一次是不是接受她刚才的安静提议」。
            判据两样：这条提议还没作答、而且这次要放的就是她提议的那一首（单曲、歌名归一化比）。
@@ -1492,15 +1665,70 @@ export function makeTools(world) {
         }
         if (!flat.length) return '榜单目录还没取到（面板打开一次「排行榜」页就会落盘），过一会儿再试。';
 
-        const match = (list, kw) => list.filter((b) => b && b.name && String(b.name).includes(kw));
+        /* 2026-12-15：ASR 会把「热歌」听成「乐歌/恶歌」，硬规则又把整段当榜名传进来。
+           这里不再只做 includes，按「互相包含 + 最长公共子串 + 一字之差」给榜名打分，
+           让「乐歌热歌」「恶歌」都能落回「热歌」。 */
+        const strip = (s) => String(s || '')
+          .replace(/排行榜|榜单|榜|音乐|歌曲|歌单|的歌/g, '')
+          .trim();
+        const lcs = (a, b) => {
+          let best = 0;
+          for (let i = 0; i < a.length; i += 1) {
+            for (let j = 0; j < b.length; j += 1) {
+              let k = 0;
+              while (a[i + k] && b[j + k] && a[i + k] === b[j + k]) k += 1;
+              if (k > best) best = k;
+            }
+          }
+          return best;
+        };
+        const lev = (a, b) => {
+          const d = Array.from({ length: a.length + 1 }, (_, i) => [i]);
+          for (let j = 1; j <= b.length; j += 1) d[0][j] = j;
+          for (let i = 1; i <= a.length; i += 1) {
+            for (let j = 1; j <= b.length; j += 1) {
+              d[i][j] = Math.min(
+                d[i - 1][j] + 1,
+                d[i][j - 1] + 1,
+                d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1),
+              );
+            }
+          }
+          return d[a.length][b.length];
+        };
+        const boardScore = (kw, name) => {
+          const a = strip(kw);
+          const b = strip(name);
+          if (!a || !b) return 0;
+          if (a === b) return 10;
+          if (a.includes(b) || b.includes(a)) return 6 + Math.min(a.length, b.length);
+          const l = lcs(a, b);
+          let s = l >= 2 ? l : 0;
+          if (Math.abs(a.length - b.length) <= 1 && lev(a, b) <= 1) s = Math.max(s, 5);
+          return s;
+        };
         const resolve = (kw, preferSrc) => {
-          let cands = kw ? match(flat, kw) : [];
-          if (preferSrc) cands = cands.filter((b) => b.source === preferSrc);
-          if (!cands.length) cands = kw ? match(flat, kw) : [];
-          if (!cands.length) return null;
-          cands.sort((a, b) => (b.source === home) - (a.source === home)
-            || (/热歌/.test(b.name) ? 1 : 0) - (/热歌/.test(a.name) ? 1 : 0));
-          return cands[0];
+          if (!kw) return null;
+          let pool = flat;
+          if (preferSrc) {
+            const own = flat.filter((b) => b.source === preferSrc);
+            if (own.length) pool = own;
+          }
+          let best = null;
+          let bestScore = 0;
+          for (const b of pool) {
+            const s = boardScore(kw, b.name);
+            if (!s) continue;
+            const tie = best && s === bestScore
+              ? ((b.source === home) - (best.source === home))
+                || ((/热歌/.test(b.name) ? 1 : 0) - (/热歌/.test(best.name) ? 1 : 0))
+              : 0;
+            if (s > bestScore || (s === bestScore && tie > 0)) {
+              best = b;
+              bestScore = s;
+            }
+          }
+          return bestScore >= 2 ? best : null;
         };
 
         /* ② 找要读的榜：给了 board 就那一个；没给就读「播放器卡里选中的那三个榜」 */

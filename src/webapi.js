@@ -154,9 +154,10 @@ async function handle(req, res) {
   }
   /* 首页：本机浏览器直接打开 http://127.0.0.1:58123/ 就是「陪听」网页版 ——
      4.0.26（用户口径）：一张网页、顶部三颗标签（此刻 / 记忆 / 榜单），
-     老地址 /rank、/search、/now 都指向同一张，只是落到对应标签。 */
+     4.0.34：加第四颗「歌单」；老地址 /rank、/search、/now 都指向同一张，只是落到对应标签。 */
   if (url.pathname === '/' || url.pathname === '/index.html'
     || url.pathname === '/rank' || url.pathname === '/now'
+    || url.pathname === '/playlist'
     || url.pathname === '/search' || url.pathname === '/search.html') {
     try {
       const html = readFileSync(PAGE, 'utf8');
@@ -211,7 +212,7 @@ async function handle(req, res) {
     res.end(hit.buf);
     return;
   }
-  if (url.pathname === '/api/ping') {    send(res, 200, { ok: true, world: 'netease-play', web: 'tabs', tabs: ['now', 'rank', 'search'], port: boundPort, ver: ver() });
+  if (url.pathname === '/api/ping') {    send(res, 200, { ok: true, world: 'netease-play', web: 'tabs', tabs: ['now', 'rank', 'search', 'playlist'], port: boundPort, ver: ver() });
     return;
   }
   /* 4.0.33（用户口径「主题色从『当前歌词』那一格取」）：网页跟歌词窗一个色。

@@ -61,6 +61,8 @@ export async function playSong(c, a, by = 'user') {
      前端会带 `direct: true`：后面只按这个 ID 放，缺 ID 就直说缺，绝不再拿歌名去搜一版；
      只有 AI 报名字（没有 ID、也没有 direct）才走「搜歌 + 版本打分」那套。 */
   const direct = Boolean(a && a.direct === true);
+  /* 4.0.36：歌单页显式指定队列动作 —— 单首 keep（不冲掉旧队列），播放全部首曲 clear。 */
+  const playOpts = a && a.listMode ? { listMode: String(a.listMode) } : {};
   const needs = playerNeeds(c);
   /* 4.0.30（用户口径）：从「排行榜 / 搜索」点的歌，一律交给同源 MPV 放（前端带 forceBackend）。
      播放器卡停在客户端时多做两件事：
@@ -80,7 +82,7 @@ export async function playSong(c, a, by = 'user') {
       const src = cross
         ? { ...a, id: '', songId: '', qsId: '', hash: '', highHash: '', sqHash: '', mixSongId: '', songmid: '', mediaMid: '', direct: false }
         : a;
-      const r = await playOnBackend(c, { ...src, title, artist, id: cross ? '' : id, direct: cross ? false : direct }, by, needs.id);
+      const r = await playOnBackend(c, { ...src, title, artist, id: cross ? '' : id, direct: cross ? false : direct }, by, needs.id, playOpts);
       if (r && r.ok) clearActiveBackend();
       return r;
     }
@@ -91,14 +93,14 @@ export async function playSong(c, a, by = 'user') {
         if (st && st.playing === true) await pc.ctlDo(c, 'pause');
       } catch { /* 停不下就照旧，MPV 是独立进程不会互相卡住 */ }
     }
-    const r = await playOnBackend(c, { ...a, title, artist, id, direct }, by, target);
+    const r = await playOnBackend(c, { ...a, title, artist, id, direct }, by, target, playOpts);
     if (r && r.ok) setActiveBackend(target);
     return r;
   }
   /* 不是页面指定的后端：照播放器卡走，把「临时接管」清掉 */
   clearActiveBackend();
   if (needs.id !== 'netease-client') {
-    return playOnBackend(c, { ...a, title, artist, id, direct }, by, needs.id);
+    return playOnBackend(c, { ...a, title, artist, id, direct }, by, needs.id, playOpts);
   }
 
   // 0.0.1.6.34：客户端没开就别往里冲了 —— 原来会先跑 5 秒快路径超时、再起 python 抓一次 cookie，

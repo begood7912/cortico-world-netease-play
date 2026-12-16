@@ -87,7 +87,7 @@ package.json      World 声明（kind=world, api=6, webUiClient=webui/panel.js�
 describe.json     工具/事件自描述（扩展市场 / 宿主自检用，不参与运行；由 _gen_describe.mjs 生成）
 ENV_PROMPT.md     用法提示词模板（103 字，由宿主渲染）
 src/              宿主侧代码：L1 接口 / L2 业务 / L3 服务 / L4 基础
-  intent.js       两个语义入口 + 硬规则/向量路由（41 项能力、163 条例句）
+  intent.js       两个语义入口 + 硬规则/向量路由（43 项能力、195 条例句）
   lastsongs.js    列歌结果登记（10 分钟），让“放第一首/放某首”直接按榜单 id 取
   envprompt.js    启动时把宿主那份 worlds\netease-play\ENV_PROMPT.md 副本强制替换成包内这份
   manifest.js     分层总表（新增模块必须在这里登记，_t_manifest.mjs 会查）
@@ -172,4 +172,6 @@ node local\_scratch\_t_schema.mjs            # 设置项 schema
 `_t_source.mjs` 默认不碰 `data/`；要在本包目录里跑「设置页切换」那一段，设 `NCM_TEST_LIVE=1`。
 
 发布流程（含这些命令的完整顺序）见 `PUBLISH.md`。
+
+
 

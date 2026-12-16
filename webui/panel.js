@@ -1251,6 +1251,24 @@ export default {
           if (cs.includes('qq')) return 'qq';
           return 'qishui';
         };
+        /* 4.0.36（用户口径）：记忆表在「听歌」前面加一列音源。
+           一首歌可能被多家放过，按 durByClient 里最后一次播放时间取「最近那家」；
+           没有时间就用客户端集合的第一家，再不行退回记录自身的 source。 */
+        const playSrcOf = (x) => {
+          const d = (x && x.durByClient) || {};
+          let latest = '';
+          let at = '';
+          for (const k of DUR_SRC) {
+            const v = d[k];
+            if (!v) continue;
+            const t = String(v.at || '');
+            if (!latest || t > at) { latest = k; at = t; }
+          }
+          if (latest) return latest;
+          const cs = srcsOf(x);
+          return ({ ne: 'netease', kg: 'kugou', qq: 'qq', qs: 'qishui' }[cs[0]] || '') || sourceOf(x);
+        };
+        const playSrcLabel = (x) => (DUR_TAG[playSrcOf(x)] || '');
         /* 这一栏的源手上有没有能直放的 ID（规则照抄后端 playerplay 的判定）：
            网易云认数字 songId；酷狗只认 32 位 hash；QQ 认 songmid。
            没有就别标 direct —— 让后端按歌名去那一家搜一版，总比回「缺 ID」强。 */
@@ -1329,6 +1347,8 @@ export default {
           for (const k of Object.keys(navBtns)) navBtns[k].b.classList.toggle('on', k === nav && view === 'list');
         };
 
+        const navRecord = navItem('record', zh ? '播放记录' : 'Play history',
+          ic(['M12 3.8a8.2 8.2 0 110 16.4 8.2 8.2 0 010-16.4', 'M12 7.6V12l3 2']));
         const navCount = navItem('count', zh ? '点击' : 'Requests',
           ic(['M12 4v10', 'M8 10l4 4 4-4', 'M5 20h14']));
         const navListen = navItem('listen', zh ? '最近播放' : 'Recent',
@@ -1389,9 +1409,11 @@ export default {
         const thead = el('div', 'npr-thead');
         const thNum = el('span', 'npr-th', '#');
         const thMid = el('span', 'npr-th', zh ? '歌名 / 歌手' : 'Title / Artist');
+        const thS = el('span', 'npr-th r npr-ths', zh ? '音源' : 'Source');
         const thN = el('span', 'npr-th r npr-thn', '');
         const thD = el('span', 'npr-th r npr-thk', '');
         const thT = el('span', 'npr-th r npr-tht', '');
+        thead.classList.add('with-src');
         /* 网页版才有这三列（网易云 / 酷狗 / QQ），点列头就按那一端看时长。
            面板那边这三颗一直藏着，只留中间那一个「时长」。 */
         const thD3 = DUR_SRC.map((k) => {
@@ -1400,8 +1422,8 @@ export default {
           s.title = zh ? `这一列是 ${DUR_TAG[k]} 记到的时长` : `${DUR_TAG[k]} durations`;
           return s;
         });
-        if (isWeb) thead.append(thNum, thMid, thN, thD, ...thD3, thT);
-        else thead.append(thNum, thMid, thN, thD, thT);
+        if (isWeb) thead.append(thNum, thMid, thS, thN, thD, ...thD3, thT);
+        else thead.append(thNum, thMid, thS, thN, thD, thT);
         const listBox = el('div', 'npr-list');
         /* 列表出竖向滚动条时，行内容的可用宽度会比表头窄一条滚动条 ——
            不把这个差补到表头右侧，越靠右的列歪得越多（用户 2026-12-05 提的「标签没对齐」）。 */
@@ -1721,6 +1743,9 @@ export default {
             mid.append(tg);
           }
           row.append(mid);
+          /* 4.0.36：音源列（放在「听歌」次数前面）。 */
+          row.classList.add('with-src');
+          row.append(el('span', `npr-src ${opts.srcKind || ''}`, opts.srcLabel || '—'));
           const nSpan = el('span', 'npr-n', opts.n == null ? '' : String(opts.n));
           row.append(nSpan);
           const dSpan = el('span', 'npr-du', opts.d || '');
@@ -1931,6 +1956,11 @@ export default {
               mb: f.mb, at: f.at, file: f.file, sec: f.sec,
             }));
           }
+          if (nav === 'record') {
+            /* 4.0.36（用户口径）：「播放记录」按时间倒序，跟「最近播放」按次数排区分开。 */
+            return songs().slice().sort((a, b) => String(b.lastListenAt || b.lastAt || '')
+              .localeCompare(String(a.lastListenAt || a.lastAt || '')));
+          }
           if (nav === 'count') return reqs();
           let list = songs();
           if (NAV_SRC[nav]) list = list.filter((x) => srcsOf(x).includes(nav));
@@ -1938,6 +1968,7 @@ export default {
         };
 
         const TITLES = {
+          record: zh ? '播放记录' : 'Play history',
           count: zh ? '点击' : 'Requests',
           listen: zh ? '最近播放' : 'Recently played',
           local: zh ? '本地和下载' : 'Local & downloads',
@@ -2216,6 +2247,7 @@ export default {
               : 'From local listening log';
           }
           if (nav === 'count') navBtns.count.em.textContent = String(reqs().length);
+          if (nav === 'record') navBtns.record.em.textContent = String(songs().length);
           if (nav === 'listen') navBtns.listen.em.textContent = String(songs().length);
           navBtns.local.em.textContent = String((localList && localList.list && localList.list.length) || 0);
           for (const k of ['ne', 'kg', 'qq', 'qs']) {
@@ -2262,6 +2294,8 @@ export default {
                 n: x.mb ? `${Number(x.mb).toFixed(1)} MB` : '',
                 d: x.ext || '',
                 at: x.at ? md(new Date(x.at).toISOString()) : '',
+                srcLabel: zh ? '本地' : 'Local',
+                srcKind: 'local',
                 onClick: () => void playLocalFile(x),
               }));
               return;
@@ -2274,6 +2308,8 @@ export default {
                 ? DUR_SRC.map((k) => { const s = durSec(x, k); return s ? fmtClock(s) : ''; })
                 : null,
               at: md(x.lastListenAt || x.lastAt),
+              srcLabel: playSrcLabel(x),
+              srcKind: playSrcOf(x),
               /* 在网易云 / 酷狗 / QQ 某一栏里点歌 → 就用那一栏的源放（含 forceBackend） */
               ...(navSrc ? { onClick: () => void play(x, navSrc) } : {}),
             }));
@@ -8616,6 +8652,8 @@ ctl.append(srcRow, btnRow, altRow, volWrap, progWrap);
               ? '模型从哪来、用哪个、显存怎么省，以及用哪种方式出声。这一块改完第一次调用会重新加载模型，会多等几秒。'
               : 'Where the model comes from, which one to use, and how she speaks.',
             items: [
+              /* 4.0.31（用户口径 2026-12-15）：「跟随当前已加载模型」放到这张卡最上面第一条。 */
+              { key: 'followLoadedModel', kind: 'bool' },
               { key: 'modelSource', kind: 'select' },
               { key: 'ollamaUrl', kind: 'line' },
               { key: 'embedModel', kind: 'select' },
@@ -9465,17 +9503,763 @@ ctl.append(srcRow, btnRow, altRow, volWrap, progWrap);
         void reload();
       },
     },
+    playlist: {
+      /**
+       * 4.0.34（用户口径 2026-12-16）：网页版「歌单」页。
+       *   左栏：搜索固定在左上；搜索下面默认是空的，点歌单后在这里显示那一单的歌曲。
+       *   中栏：四宫格，四家各占一格、同屏显示；点歌单不会把这里刷掉，歌单名字和卡片都留着。
+       *   右栏：正在播放 / 本单概览 / 接下来。
+       *
+       * 这一版只挂网页（_build_web.mjs 的 TABS 里点得到）；宿主 world 的页签还没加，
+       * 用户口径「先就做网页的，做好以后再弄到 world」。
+       */
+      mount(ctx) {
+        const zh = String(ctx.language ?? 'zh').toLowerCase().startsWith('zh');
+        const root = ctx.root;
+        const el = (tag, cls, txt) => {
+          const n = document.createElement(tag);
+          if (cls) n.className = cls;
+          if (txt != null) n.textContent = String(txt);
+          return n;
+        };
+        const NAME = { netease: '网易云', kugou: '酷狗', qq: 'QQ 音乐', qishui: '汽水' };
+        const COLOR = { netease: 'ne', kugou: 'kg', qq: 'qq', qishui: 'qs' };
+        const ORDER = ['netease', 'kugou', 'qq', 'qishui'];
+        const FB = { netease: 'mpv-netease', kugou: 'mpv-kugou', qq: 'mpv-qq', qishui: 'mpv-qishui' };
+
+        let state = {
+          kw: '',
+          cols: {},
+          loading: false,
+          opened: null,
+          tracks: null,
+          searches: [],
+          busy: false,
+          now: null,
+          nowIndex: -1,
+          nowStatus: '',
+          lastKey: '',
+          lastPending: false,
+          scrollKey: '',
+        };
+
+        const fmt = (n) => {
+          const x = Number(n) || 0;
+          if (x >= 100000000) return `${(x / 100000000).toFixed(1)} 亿`;
+          if (x >= 10000) return `${(x / 10000).toFixed(1)} 万`;
+          return String(x);
+        };
+        const mmss = (sec) => {
+          const n = Math.max(0, Math.round(Number(sec) || 0));
+          return `${Math.floor(n / 60)}:${String(n % 60).padStart(2, '0')}`;
+        };
+        const longDur = (sec) => {
+          const n = Math.max(0, Math.round(Number(sec) || 0));
+          if (n >= 3600) return `${(n / 3600).toFixed(1)} 小时`;
+          return `${Math.max(1, Math.round(n / 60))} 分钟`;
+        };
+        const isWeb = !!(ctx && ctx.web);
+        const coverData = new Map();
+        const coverPending = new Map();
+        const coverQueue = [];
+        let coverBusy = false;
+        const flushCovers = async () => {
+          if (isWeb || coverBusy || !coverQueue.length) return;
+          coverBusy = true;
+          const batch = coverQueue.splice(0, 40);
+          try {
+            const r = await ctx.invoke('coverData', [{ urls: batch, limit: 40 }]);
+            const by = (r && r.byUrl) || {};
+            for (const u of batch) {
+              const d = by[u];
+              const imgs = coverPending.get(u) || [];
+              coverPending.delete(u);
+              if (!d) continue;
+              coverData.set(u, d);
+              for (const img of imgs) {
+                if (!img.isConnected) continue;
+                img.src = String(d);
+                img.style.display = '';
+              }
+            }
+          } catch { /* 取不到就继续留色块 */ }
+          coverBusy = false;
+          if (coverQueue.length) void flushCovers();
+        };
+        const applyCover = (img, url) => {
+          const u = String(url || '');
+          if (!u) { img.remove(); return; }
+          if (isWeb) { img.src = u; return; }
+          const hit = coverData.get(u);
+          if (hit) { img.src = String(hit); return; }
+          let list = coverPending.get(u);
+          if (!list) { list = []; coverPending.set(u, list); }
+          list.push(img);
+          if (!coverQueue.includes(u)) coverQueue.push(u);
+          void flushCovers();
+        };
+        const coverBox = (url, text, cls) => {
+          const box = el('div', cls || 'pl-cover');
+          box.textContent = String(text || '♪').slice(0, 1);
+          if (url) {
+            const img = el('img');
+            img.loading = 'lazy';
+            img.alt = '';
+            applyCover(img, url);
+            img.onerror = () => { img.remove(); };
+            box.append(img);
+          }
+          return box;
+        };
+        const tag = (src) => el('span', `pl-src-tag ${COLOR[src] || ''}`, NAME[src] || src);
+        const emptyBox = (text, bad) => el('div', 'pl-empty' + (bad ? ' bad' : ''), text);
+
+        /* ---------- 三栏：左搜索/歌曲 · 中四宫格 · 右正在播放 ---------- */
+        const wrap = el('div', 'npr pl-wrap');
+        const left = el('div', 'pl-left');
+        const grid = el('div', 'pl-grid');
+        const side = el('div', 'pl-side');
+
+        const toolbar = el('div', 'pl-toolbar');
+        const search = el('div', 'pl-search');
+        const input = el('input', 'pl-input');
+        input.type = 'search';
+        input.placeholder = zh ? '搜歌单，比如 周杰伦 / 睡前 / 粤语' : 'Search playlists';
+        input.autocomplete = 'off';
+        const btn = el('button', 'pl-btn', zh ? '搜' : 'Search');
+        btn.type = 'button';
+        const hist = el('div', 'pl-history');
+        hist.hidden = true;
+        hist.setAttribute('role', 'listbox');
+        search.append(input, btn, hist);
+        toolbar.append(search);
+
+        const leftBody = el('div', 'pl-left-body');
+        const view = el('div', 'pl-lv');
+        leftBody.append(view);
+        left.append(toolbar, leftBody);
+
+        /* ---------- 右栏：正在播放 / 本单概览 ---------- */
+        const sideHead = el('div', 'pl-side-h', zh ? '正在播放' : 'NOW PLAYING');
+        const nowCard = el('div', 'pl-now-card');
+        const nowTop = el('div', 'pl-now-top');
+        const nowCover = el('div', 'pl-now-cover');
+        const nowMeta = el('div', 'pl-now-meta');
+        const nowTitle = el('p', 'pl-now-title', zh ? '还没点歌' : 'Nothing yet');
+        const nowArtist = el('p', 'pl-now-artist', zh ? '点任意一首歌' : 'pick a track');
+        const nowState = el('p', 'pl-now-state', zh ? '等待点歌' : 'Idle');
+        nowMeta.append(nowTitle, nowArtist, nowState);
+        nowTop.append(nowCover, nowMeta);
+        nowCard.append(nowTop);
+
+        const sep1 = el('div', 'pl-side-sep');
+        const statsHead = el('div', 'pl-side-h', zh ? '本单概览' : 'PLAYLIST');
+        const stats = el('div', 'pl-stats');
+        const sideTip = el('p', 'pl-side-tip', zh
+          ? '歌单一直在中间；点一首歌，左栏才换成这一单的歌曲。'
+          : 'Playlists stay in the middle; click one to load tracks on the left.');
+        /* 队列那一块不要了：右栏只留正在播放和本单概览 */
+        side.append(sideHead, nowCard, sep1, statsHead, stats, sideTip);
+
+        wrap.append(left, grid, side);
+        ctx.root.append(wrap);
+
+        /* 窗口变窄时右栏会消失，整体挪到左栏：搜索 → 正在播放/本单概览 → 歌曲 */
+        let sideInline = false;
+        const placeSide = () => {
+          const narrow = wrap.clientWidth > 0 && wrap.clientWidth <= 1100;
+          if (narrow === sideInline) return;
+          sideInline = narrow;
+          if (narrow) {
+            leftBody.before(side);
+            side.classList.add('inline');
+            wrap.classList.add('pl-narrow');
+          } else {
+            wrap.append(side);
+            side.classList.remove('inline');
+            wrap.classList.remove('pl-narrow');
+          }
+        };
+        placeSide();
+        const sideRo = new ResizeObserver(() => {
+          if (!wrap.isConnected) { sideRo.disconnect(); return; }
+          placeSide();
+        });
+        sideRo.observe(wrap);
+
+        const cellHead = (src, extra) => {
+          const head = el('div', 'pl-cell-head');
+          head.append(tag(src));
+          head.append(el('span', 'pl-cell-name', NAME[src]));
+          if (extra) head.append(extra);
+          return head;
+        };
+
+        const cellList = (src) => {
+          const col = state.cols[src] || {};
+          const list = Array.isArray(col.list) ? col.list : [];
+          const cell = el('div', 'pl-cell');
+          cell.dataset.src = src;
+          cell.append(cellHead(src, el('span', 'pl-cell-n', `${fmt(col.total || list.length)} 个`)));
+          const cellBody = el('div', 'pl-cell-body');
+          if (state.loading && !list.length) {
+            cellBody.append(emptyBox(zh ? '正在搜这一家…' : 'Searching…'));
+          } else if (!list.length) {
+            cellBody.append(emptyBox(col.error || (state.kw ? (zh ? '没搜到歌单' : 'No playlists') : (zh ? '先搜关键词' : 'Search first')), !!col.error));
+          } else {
+            for (const p of list) {
+              const card = el('button', 'pl-card');
+              card.type = 'button';
+              card.dataset.src = src;
+              card.dataset.id = String(p.id || '');
+              if (state.opened && state.opened.src === src && String(state.opened.id) === String(p.id)) card.classList.add('on');
+              card.append(coverBox(p.cover, '♪', 'pl-cover pl-gcover'));
+              const b = el('div', 'pl-card-body');
+              b.append(el('div', 'pl-card-title', p.title));
+              const meta = [p.creator, `${Number(p.count) || 0} 首`];
+              if (p.playCount) meta.push(`${zh ? '播放' : 'Plays'} ${fmt(p.playCount)}`);
+              b.append(el('div', 'pl-card-meta', meta.filter(Boolean).join(' · ')));
+              if (p.desc) b.append(el('div', 'pl-card-desc', p.desc));
+              card.append(b);
+              card.addEventListener('click', () => void openPlaylist(src, p));
+              cellBody.append(card);
+            }
+          }
+          cell.append(cellBody);
+          return cell;
+        };
+
+        const leftView = () => {
+          const o = state.opened;
+          const tr = state.tracks;
+          if (!o) {
+            const box = el('div', 'pl-lv-empty');
+            box.append(el('div', 'pl-lv-empty-i', '♪'));
+            box.append(el('p', 'pl-lv-empty-t', zh ? '点中间的歌单' : 'Pick a playlist'));
+            box.append(el('p', 'pl-lv-empty-s', zh ? '这里显示那一单的歌曲' : 'Tracks will show here'));
+            return box;
+          }
+          const pane = el('div', 'pl-lv-inner');
+          const head = el('div', 'pl-lv-head');
+          head.append(tag(o.src), el('h2', 'pl-lv-title', o.title || '—'));
+          const close = el('button', 'pl-lv-close', '×');
+          close.type = 'button';
+          close.title = zh ? '清掉歌曲' : 'Clear';
+          close.addEventListener('click', clearView);
+          head.append(close);
+          pane.append(head);
+
+          const list = (tr && Array.isArray(tr.list)) ? tr.list : [];
+          const sub = el('div', 'pl-lv-sub');
+          const meta = el('span', 'pl-lv-sub-t', [o.creator, `${Number(o.count) || list.length || 0} 首`].filter(Boolean).join(' · '));
+          const all = el('button', 'pl-lv-all', zh ? '▶ 全部' : '▶ All');
+          all.type = 'button';
+          all.addEventListener('click', () => void playAll(all));
+          sub.append(meta, all);
+          pane.append(sub);
+
+          const tracks = el('div', 'pl-lv-tracks');
+          if (!tr) {
+            tracks.append(emptyBox(zh ? '正在取曲目…' : 'Loading tracks…'));
+          } else if (tr.ok === false) {
+            tracks.append(emptyBox(tr.error || (zh ? '取歌单失败' : 'Failed'), true));
+          } else if (!list.length) {
+            tracks.append(emptyBox(zh ? '这个歌单是空的' : 'Empty playlist'));
+          } else {
+            list.forEach((it, i) => {
+              const row = el('button', 'pl-lvrow');
+              row.type = 'button';
+              row.dataset.idx = String(i);
+              if (state.now && state.now.src === o.src && state.nowIndex === i) row.classList.add('on');
+              row.append(el('span', 'pl-lvidx', String(i + 1)));
+              const m = el('div', 'pl-lvmain');
+              const line = el('div', 'pl-lvname-line');
+              line.append(el('span', 'pl-lvname', it.name || it.title || '—'));
+              if (it.vip) line.append(el('span', 'pl-vip', 'VIP'));
+              m.append(line);
+              m.append(el('div', 'pl-lvartist', it.artist || ''));
+              row.append(m);
+              row.append(el('span', 'pl-lvdur', mmss(it.duration)));
+              row.append(el('span', 'pl-lvgo', '▶'));
+              row.addEventListener('click', () => void playOne(it, i));
+              tracks.append(row);
+            });
+          }
+          pane.append(tracks);
+          return pane;
+        };
+
+        const markActive = () => {
+          view.querySelectorAll('.pl-lvrow').forEach((row) => {
+            const same = state.now && state.opened && state.now.src === state.opened.src && Number(row.dataset.idx) === state.nowIndex;
+            row.classList.toggle('on', !!same);
+          });
+          /* 4.0.31（用户口径）：歌单歌曲列表自动定位到正在播的那首；
+             同一首不重复滚，免得每 3 秒把用户手动翻走的位置抢回来。 */
+          const row = view.querySelector('.pl-lvrow.on');
+          if (!row) return;
+          const sk = `${state.opened ? `${state.opened.src || ''}|${state.opened.id || ''}` : ''}|${state.nowIndex}|${String((state.now && state.now.src) || '')}`;
+          if (sk === state.scrollKey) return;
+          state.scrollKey = sk;
+          const box = row.closest('.pl-lv-tracks');
+          if (!box) { row.scrollIntoView({ block: 'center' }); return; }
+          const rr = row.getBoundingClientRect();
+          const br = box.getBoundingClientRect();
+          if (rr.top >= br.top && rr.bottom <= br.bottom) return;
+          box.scrollTop += (rr.top - br.top) - Math.max(0, (box.clientHeight - rr.height) / 2);
+        };
+
+        const paintGrid = () => {
+          grid.replaceChildren();
+          for (const src of ORDER) grid.append(cellList(src));
+        };
+
+        const paintLeft = () => {
+          state.scrollKey = '';
+          view.replaceChildren(leftView());
+          markActive();
+        };
+
+        const paintSide = () => {
+          const o = state.opened;
+          const list = (state.tracks && Array.isArray(state.tracks.list)) ? state.tracks.list : [];
+          const n = state.now;
+          nowCover.replaceChildren(coverBox(n && n.cover, n ? (n.name || n.title) : '♪', 'pl-cover pl-side-cover'));
+          if (n) {
+            nowTitle.textContent = n.name || n.title || '—';
+            nowArtist.textContent = [n.artist, n.album, NAME[n.src] || ''].filter(Boolean).join(' · ');
+          } else {
+            nowTitle.textContent = zh ? '还没点歌' : 'Nothing yet';
+            nowArtist.textContent = o ? (zh ? `《${o.title}》里挑一首` : 'Pick a track') : (zh ? '点任意一首歌' : 'Pick a track');
+          }
+          nowState.textContent = state.nowStatus || (zh ? '等待点歌' : 'Idle');
+          nowState.className = 'pl-now-state' + (state.nowStatus && /没|失败|bad/i.test(state.nowStatus) ? ' bad' : (n ? ' ok' : ''));
+
+          stats.replaceChildren();
+          const stat = (k, v) => {
+            const row = el('div', 'pl-stat');
+            row.append(el('span', 'pl-stat-k', k), el('span', 'pl-stat-v', v));
+            stats.append(row);
+          };
+          if (o && state.tracks && state.tracks.ok !== false && list.length) {
+            const total = list.reduce((s, x) => s + (Number(x.duration) || 0), 0);
+            const vip = list.filter((x) => x.vip).length;
+            stat(zh ? '曲目' : 'Tracks', `${list.length} 首`);
+            stat(zh ? '总时长' : 'Length', longDur(total));
+            stat('VIP', vip ? `${vip} 首` : (zh ? '无' : 'None'));
+            stat(zh ? '音源' : 'Source', NAME[o.src] || o.src || '—');
+          } else {
+            stat(zh ? '曲目' : 'Tracks', '—');
+            stat(zh ? '总时长' : 'Length', '—');
+            stat(zh ? '音源' : 'Source', o ? (NAME[o.src] || '—') : '—');
+          }
+        };
+
+        const paint = () => {
+          paintGrid();
+          paintLeft();
+          paintSide();
+        };
+
+        /* 4.0.31：AI 播了新的歌单时，页面不能只换左栏 —— 搜索词和四宫格也要跟着换。
+           后端先把快照写入，再写「上次歌单」；这里只在上次变了时读一次快照。 */
+        const openedKey = (x) => (x ? `${String(x.src || '')}|${String(x.id || '')}` : '');
+        async function syncFromLast() {
+          let last = null;
+          try {
+            const lr = await ctx.invoke('last', []);
+            last = (lr && lr.last) || null;
+          } catch { return; }
+          if (!last) return;
+          const key = `${openedKey(last)}|${String(last.kw || '')}`;
+          if (key === state.lastKey && !state.lastPending) return;
+          state.lastPending = true;
+          let page = null;
+          try {
+            const pg = await ctx.invoke('page', []);
+            page = (pg && pg.page) || null;
+          } catch { page = null; }
+          if (page && page.opened && openedKey(page.opened) === openedKey(last)) {
+            state.kw = String(page.kw || last.kw || state.kw || '');
+            if (input) input.value = state.kw;
+            state.searches = Array.isArray(page.searches) ? page.searches : state.searches;
+            state.cols = page.cols || {};
+            state.opened = { ...page.opened };
+            state.tracks = page.tracks || null;
+            state.lastKey = key;
+            state.lastPending = false;
+            paintGrid();
+            paintLeft();
+            paintSide();
+            return;
+          }
+          /* 快照还没写到位：先把左栏按上次歌单打开，下一次轮询再补搜索词和四宫格。 */
+          if (last.kw) {
+            state.kw = String(last.kw);
+            if (input) input.value = state.kw;
+          }
+          if (!state.opened || openedKey(state.opened) !== openedKey(last)) {
+            await openPlaylist(last.src, {
+              id: last.id, title: last.title, creator: last.creator,
+              cover: last.cover, count: last.count,
+            });
+          }
+          /* 保持 pending，等快照落盘后再整页对齐；不能提前记 lastKey，否则永远补不上搜索词。 */
+        }
+
+        /* 4.0.31（用户口径）：重启/离开页面回来，右栏也要认出当前真正在放的歌。 */
+        let nowBusy = false;
+        async function refreshNow() {
+          if (nowBusy) return;
+          nowBusy = true;
+          try {
+            await syncFromLast();
+            const r = await ctx.invoke('ctlState', []);
+            const title = String((r && r.title) || '').trim();
+            if (!r || !title) {
+              if (state.now) {
+                state.now = null;
+                state.nowIndex = -1;
+                state.nowStatus = '';
+                paintSide();
+                markActive();
+              }
+              return;
+            }
+            const list = (state.opened && state.tracks && Array.isArray(state.tracks.list)) ? state.tracks.list : [];
+            const wantId = String((r && r.trackId) || '');
+            const wantHash = String((r && r.trackHash) || '');
+            let idx = -1;
+            if (state.opened && list.length && (!r.trackSource || r.trackSource === state.opened.src)) {
+              idx = list.findIndex((it) => {
+                const ids = [it.id, it.songId, it.hash, it.mixSongId].map((x) => String(x || '')).filter(Boolean);
+                if (wantId && ids.includes(wantId)) return true;
+                if (wantHash && ids.includes(wantHash)) return true;
+                return String(it.name || it.title || '') === title
+                  && (!r.artist || String(it.artist || '') === String(r.artist || ''));
+              });
+            }
+            const cur = idx >= 0 ? list[idx] : null;
+            const qNow = r.queue && r.queueIndex >= 0 ? r.queue[r.queueIndex] : null;
+            state.now = {
+              ...(cur || {}),
+              name: title,
+              artist: String((r && r.artist) || (cur && cur.artist) || ''),
+              src: String((r && r.trackSource) || (state.opened && state.opened.src) || ''),
+              cover: (cur && cur.cover) || (qNow && qNow.cover) || '',
+            };
+            state.nowIndex = idx;
+            const srcName = NAME[state.now.src] || '';
+            state.nowStatus = [
+              r.playing ? (zh ? '正在播放' : 'Playing') : (zh ? '已暂停' : 'Paused'),
+              srcName,
+              idx >= 0 && state.opened ? `《${state.opened.title}》` : '',
+            ].filter(Boolean).join(' · ');
+            paintSide();
+            markActive();
+          } catch {
+            /* 读不到播放器状态就保持页面原样 */
+          } finally {
+            nowBusy = false;
+          }
+        }
+
+        /* 4.0.31（用户口径）：点搜索框才展开最近 5 次搜索，不在页面上常驻占地方。 */
+        const hideHistory = () => { hist.hidden = true; };
+        const renderHistory = () => {
+          hist.replaceChildren();
+          hist.append(el('div', 'pl-history-h', zh ? '最近搜索' : 'Recent searches'));
+          if (!state.searches.length) {
+            hist.append(el('div', 'pl-history-empty', zh ? '还没有搜索记录' : 'No searches yet'));
+            return;
+          }
+          for (const it of state.searches.slice(0, 5)) {
+            const row = el('button', 'pl-history-row');
+            row.type = 'button';
+            row.append(el('span', 'pl-history-k', it.kw));
+            row.addEventListener('click', () => {
+              input.value = it.kw;
+              hideHistory();
+              void doSearch(it.kw);
+            });
+            hist.append(row);
+          }
+        };
+        const showHistory = () => {
+          renderHistory();
+          hist.hidden = false;
+        };
+        input.addEventListener('focus', showHistory);
+        input.addEventListener('click', showHistory);
+        input.addEventListener('keydown', (e) => {
+          if (e.key === 'Escape') hideHistory();
+        });
+        document.addEventListener('click', (e) => {
+          if (!search.contains(e.target)) hideHistory();
+        });
+
+        async function doSearch(kw, opts) {
+          const key = String(kw || '').trim();
+          if (!key) {
+            toast(zh ? '先打一个歌单关键词' : 'Type a keyword first', 'bad');
+            return;
+          }
+          /* 首次打开还没有搜索快照时，自动补一次「热门」；此时不要冲掉刚还原的歌单。 */
+          const keepOpen = !!(opts && opts.keepOpen);
+          const oldOpened = state.opened;
+          const oldTracks = state.tracks;
+          hideHistory();
+          state.kw = key;
+          state.loading = true;
+          state.cols = {};
+          if (!keepOpen) {
+            state.opened = null;
+            state.tracks = null;
+          }
+          paint();
+          try {
+            const r = await ctx.invoke('search', [{ kw: key, src: 'all', page: 1 }]);
+            state.cols = (r && r.cols) || {};
+            /* 4.0.31：搜索结果落快照；下次进页直接读，不再重搜。 */
+            try {
+              const saved = await ctx.invoke('savePage', [{
+                kw: key, cols: state.cols,
+                opened: keepOpen ? oldOpened : null,
+                tracks: keepOpen ? oldTracks : null,
+              }]);
+              if (saved && saved.page && Array.isArray(saved.page.searches)) state.searches = saved.page.searches;
+            } catch { /* 存不下也不影响这次结果 */ }
+          } catch (e) {
+            state.cols = {};
+            toast(String((e && e.message) || e), 'bad');
+          } finally {
+            state.loading = false;
+            paint();
+          }
+        }
+
+        async function savePageNow(patch) {
+          try {
+            const saved = await ctx.invoke('savePage', [{
+              kw: state.kw, cols: state.cols, opened: state.opened, tracks: state.tracks,
+              ...(patch || {}),
+            }]);
+            if (saved && saved.page && Array.isArray(saved.page.searches)) state.searches = saved.page.searches;
+          } catch { /* 快照失败不挡当前操作 */ }
+        }
+
+        async function openPlaylist(src, p, opts) {
+          state.opened = { ...p, src };
+          state.tracks = null;
+          paintGrid();
+          paintLeft();
+          paintSide();
+          const cached = opts && opts.tracks;
+          if (cached) {
+            state.tracks = cached;
+          } else {
+            try {
+              const r = await ctx.invoke('tracks', [{ src, id: p.id }]);
+              state.tracks = r || { ok: false, error: '取歌单失败' };
+              if (r && r.cover && !state.opened.cover) state.opened.cover = r.cover;
+              if (r && r.title && !state.opened.title) state.opened.title = r.title;
+              if (r && r.total && !state.opened.count) state.opened.count = r.total;
+            } catch (e) {
+              state.tracks = { ok: false, error: String((e && e.message) || e) };
+            }
+          }
+          rememberOpened();
+          void savePageNow();
+          paintGrid();
+          paintLeft();
+          paintSide();
+        }
+
+        /* 4.0.36：上次点开/播放的歌单记到后端（AI 热门歌单也写这份），下次开页先还原。 */
+        function rememberOpened() {
+          const o = state.opened;
+          if (!o || !o.src || !o.id || !o.title) return;
+          try {
+            void ctx.invoke('remember', [{
+              src: o.src, id: o.id, title: o.title,
+              creator: o.creator, cover: o.cover, count: o.count,
+              kw: state.kw,
+            }]);
+          } catch { /* 记不住也不影响当前操作 */ }
+        }
+
+        function clearView() {
+          state.opened = null;
+          state.tracks = null;
+          paintGrid();
+          paintLeft();
+          paintSide();
+        }
+
+        async function playOne(it, idx) {
+          const o = state.opened;
+          if (state.busy || !o || !it) return;
+          const src = o.src;
+          state.busy = true;
+          state.now = { ...it, src };
+          state.nowIndex = Number.isInteger(idx) ? idx : -1;
+          state.nowStatus = zh ? '正在发送播放…' : 'Playing…';
+          markActive();
+          paintSide();
+          rememberOpened();
+          try {
+            const args = playArgsOf(it, {
+              name: it.name || it.title,
+              title: it.name || it.title,
+              source: src,
+              forceBackend: FB[src],
+              direct: true,
+              localFile: false,
+              origin: 'db',
+              cover: it.cover,
+              /* 4.0.36：单首点播不清空已有播放列表，只把这首接上去再跳过去。 */
+              listMode: 'keep',
+            });
+            const r = await ctx.invoke('play', [args]);
+            state.nowStatus = r && r.ok ? (zh ? `正在播放 · ${NAME[src]}` : `Playing · ${NAME[src]}`) : (zh ? '没放成' : 'Failed');
+            showPlayResult(r, (m, a2) => ctx.invoke(m, a2), zh, r && r.ok ? `MPV · ${NAME[src]}` : '', src);
+          } catch (e) {
+            state.nowStatus = zh ? '没放成' : 'Failed';
+            toast(String((e && e.message) || e), 'bad');
+          } finally {
+            state.busy = false;
+            paintSide();
+          }
+        }
+
+        async function playAll(btnAll) {
+          const o = state.opened;
+          if (!o || state.busy) return;
+          state.busy = true;
+          if (btnAll) btnAll.disabled = true;
+          const list = (state.tracks && Array.isArray(state.tracks.list)) ? state.tracks.list : [];
+          const firstTrack = list[0] || null;
+          if (firstTrack) {
+            state.now = { ...firstTrack, src: o.src };
+            state.nowIndex = 0;
+            state.nowStatus = zh ? '正在起播并排队…' : 'Starting…';
+            markActive();
+            paintSide();
+          }
+          rememberOpened();
+          try {
+            const r = await ctx.invoke('playAll', [{ src: o.src, id: o.id, limit: 500 }]);
+            if (r && r.ok) state.nowStatus = zh ? `正在播放 · ${NAME[o.src]}，其余排队中` : 'Playing, queueing…';
+            else state.nowStatus = (r && (r.message || r.error)) || (zh ? '没放成' : 'Failed');
+            toast((r && (r.message || r.error)) || (r && r.ok ? '已开始' : '没放成'), r && r.ok ? '' : 'bad');
+          } catch (e) {
+            state.nowStatus = zh ? '没放成' : 'Failed';
+            toast(String((e && e.message) || e), 'bad');
+          } finally {
+            state.busy = false;
+            if (btnAll) btnAll.disabled = false;
+            paintSide();
+          }
+        }
+
+        btn.addEventListener('click', () => void doSearch(input.value));
+        input.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            void doSearch(input.value);
+          }
+        });
+
+        paint();
+        /* 4.0.31（用户口径）：打开页面先读快照，不自动重搜、不重拉曲目。
+           页面快照里有上次搜索的四宫格和上次点开的歌单；若 AI 又播了别的歌单，
+           以「上次播放的歌单」为准把它换回来。首次没有任何快照时才默认搜一次热门。 */
+        void (async () => {
+          let page = null;
+          let last = null;
+          try {
+            const [pg, lr] = await Promise.all([
+              ctx.invoke('page', []),
+              ctx.invoke('last', []),
+            ]);
+            page = (pg && pg.page) || null;
+            last = (lr && lr.last) || null;
+          } catch { /* 读不到快照就当首次打开 */ }
+          if (last) state.lastKey = `${String(last.src || '')}|${String(last.id || '')}|${String(last.kw || '')}`;
+          state.lastPending = false;
+
+          if (page) {
+            state.searches = Array.isArray(page.searches) ? page.searches : [];
+            if (page.kw) {
+              state.kw = page.kw;
+              input.value = page.kw;
+            }
+            state.cols = page.cols || {};
+          }
+
+          const same = (a, b) => !!a && !!b
+            && String(a.src || '') === String(b.src || '')
+            && String(a.id || '') === String(b.id || '');
+          let opened = page && page.opened ? page.opened : null;
+          let cachedTracks = null;
+
+          /* 4.0.31（用户口径）：AI 或手动只要动过歌单，刷新后整页跟着最后一次走。
+             页面快照与上次歌单对上时，搜索词、四宫格、曲目一次全换，避免只换左栏。 */
+          if (last && page && page.opened && same(page.opened, last)) {
+            opened = page.opened;
+            cachedTracks = page.tracks || null;
+            state.kw = String(page.kw || last.kw || '');
+            if (input) input.value = state.kw;
+            state.searches = Array.isArray(page.searches) ? page.searches : state.searches;
+            state.cols = page.cols || {};
+          } else if (last && !same(opened, last)) {
+            opened = last;
+            state.kw = String(last.kw || '');
+            if (input) input.value = state.kw;
+            state.cols = {};
+            state.searches = [];
+          } else if (page && page.tracks) {
+            cachedTracks = page.tracks;
+          }
+
+          if (opened) {
+            if (cachedTracks) {
+              state.opened = { ...opened };
+              state.tracks = cachedTracks;
+              paintGrid();
+              paintLeft();
+              paintSide();
+            } else {
+              await openPlaylist(opened.src, {
+                id: opened.id, title: opened.title, creator: opened.creator,
+                cover: opened.cover, count: opened.count,
+              });
+            }
+          } else {
+            paint();
+          }
+
+          if (!state.kw) {
+            input.value = '热门';
+            void doSearch('热门', { keepOpen: true });
+          }
+
+          void refreshNow();
+        })();
+
+        if (ctx.interval) {
+          ctx.interval(() => {
+            if (!wrap.isConnected) return;
+            void refreshNow();
+          }, 3000);
+        }
+        /* 4.0.31（用户口径）：离开页面再回来，不等 3 秒轮询，立刻按最后一次歌单对齐。 */
+        document.addEventListener('visibilitychange', () => {
+          if (!document.hidden) void refreshNow();
+        });
+        window.addEventListener('focus', () => void refreshNow());
+      },
+    },
   },
 };
-
-
-
-
-
-
-
-
-
-
-
 

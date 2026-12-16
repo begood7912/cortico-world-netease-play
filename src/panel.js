@@ -29,6 +29,8 @@ import { peekTake, peekFail, generateTake, peekFailError } from './take.js';
 import { hearCardOn, likedRowOn, takeBodyOn } from './cards.js';
 import { peekLike, peekLikeFail, generateLike, readPersonaNote, peekLikeFailError, rotateLike } from './like.js';
 import { peekComment, peekCommentFail, generateComment, peekCommentTotal, commentTotal, commentCountLabel } from './comment.js';
+/* #93：本地文件的评论 —— 先多源搜，有源的直接取，多家都有随机挑一家。 */
+import { peekLocalComment, peekLocalCommentFail, isLocalCommentPending, generateLocalComment, localCommentTotal } from './localcomment.js';
 import { carryIds } from './playspec.js';
 import { peekReply, peekReplyFailError, generateReply } from './her-reply.js';
 import { peekRecommend, peekRecommendStale, peekRecommendFail, generateRecommend, invalidateRecommend } from './recommend.js';
@@ -51,6 +53,12 @@ import { compareSnap, ensureSnap, snapStatus, snapshotAllCharts } from './charts
 /* 4.0.24（用户口径 2026-12-10）：跨平台变化 —— 三源同升 / 今日涨幅 / 新歌 / 还可以听。
    同步轮结束自动算一份落盘，这里只读。 */
 import { digestView, recomputeDigest, readDigest } from './crossup.js';
+/* 4.0.34（用户口径 2026-12-16）：歌单页 —— 四源搜歌单 / 看曲目 / 整单排队。 */
+import { searchPlaylists, playlistTracks, trackPlayArgs, pickArtistPlaylist, pickHotPlaylist } from './playlistpanel.js';
+import { startPlaylistPick } from './tools.js';
+/* 4.0.36（用户口径 2026-12-16）：记住上次点开/播放的歌单（AI 热门歌单也写这一份）。 */
+import { readLastPlaylist, rememberPlaylist } from './playlistlast.js';
+import { readPlaylistPage, savePlaylistPage } from './playlistcache.js';
 /* 3.0.5：此刻页进度条后面那个「下载」—— 直链下载 + ID3/FLAC 标签（把云主机 np_dl.mjs 搬进 src）。
    3.0.6：加「下载目录」设置与系统选目录对话框。 */
 import { dlStart, dlStatus, dlOpen, dlDirOf } from './download.js';
@@ -730,16 +738,18 @@ async function nowSnapshot(cfg, ctx, fresh = true) {
   let qqMid = '';
   /* 0.2.78：QQ 数字 songid —— 评论/留言数有它直查，省掉换算与搜索（用户口径「先用 ID 去查」）。 */
   let qqSid = '';
+  /* #93：本地文件没有源，卡④ 改走 localcomment（四源搜完再取）。 */
+  let localNow = false;
   if (needsNow.backend === 'mpv') {
     const cur = mpvCurrent() || null;
     const curSrc = String((cur && cur.source) || '').trim().toLowerCase();
     if (curSrc === 'qq' || curSrc === 'kugou' || curSrc === 'netease') csrc = curSrc;
-    /* 4.0.33（用户口径「本地的评论就没了」）：本地文件（下好的 MP3/FLAC）只剩一个来源标记，
-       没有那家的 songid/songmid，照来源去查评论区经常搜不到（QQ 那侧偶发搜不到就空白半小时）。
-       这类一律按「歌名+歌手」去网易云找，覆盖面最大，评论也不再整卡空白。 */
     /* 4.0.33：判据跟面板那个「MPV · 本地」标签同一个 —— 队列里这条 URL 是不是本机路径。
        （localFile 只有 playerctl 的输出里有，mpvio 的队列项没这个字段，照它判永远不成立。） */
-    if (cur && isLocalPath(String(cur.url || ''))) csrc = 'netease';
+    if (cur && isLocalPath(String(cur.url || ''))) {
+      localNow = true;
+      csrc = 'netease'; // 留言数/兜底用的占位，真正的源由 localcomment 搜出来
+    }
     if (csrc === 'qq') {
       qqMid = String((cur && cur.songmid) || '');
       qqSid = /^\d{4,}$/.test(String((cur && cur.songid) || '')) ? String(cur.songid) : '';
@@ -813,16 +823,27 @@ async function nowSnapshot(cfg, ctx, fresh = true) {
      数字先读缓存，没有就让后台补一次（不 await，快照不能卡）。 */
   let liked = '';
   if (playing && title && likedRowOn(c)) {
-    const n = peekCommentTotal(title, artist, csrc);
-    const lbl = commentCountLabel(n);
-    if (lbl) liked = `${artist ? `${artist} ` : ''}《${title}》 · ${lbl}`;
-    else if (csrc) {
-      /* 网易云匿名搜歌基本搜不到原唱（《告白气球》只回翻唱版），有正在放的 songId 就一定带上。
-         0.2.78：QQ 同理 —— 队列里带数字 songid 就直接查，没带才让 qqcomment 去换算/搜。 */
-      const sidNum = csrc === 'netease'
-        ? String((ctlNow && ctlNow.trackId) || '')
-        : (csrc === 'qq' ? qqSid : '');
-      commentTotal({ title, artist, source: csrc, songmid: qqMid, songid: sidNum }).catch(() => { /* 下次刷新再显示 */ });
+    if (localNow) {
+      /* 本地文件：评论与留言数都在 localcomment 那份缓存里，源是它搜出来随机的。 */
+      const hit = peekLocalComment(title, artist);
+      const n = localCommentTotal(title, artist);
+      const lbl = commentCountLabel(n);
+      if (lbl) liked = `${artist ? `${artist} ` : ''}《${title}》 · ${lbl}`;
+      else if (!hit && !peekLocalCommentFail(title, artist)) {
+        generateLocalComment({ cfg: c, title, artist, withPic: c.cardCommentPic === true }).catch(() => { /* 下次刷新再显示 */ });
+      }
+    } else {
+      const n = peekCommentTotal(title, artist, csrc);
+      const lbl = commentCountLabel(n);
+      if (lbl) liked = `${artist ? `${artist} ` : ''}《${title}》 · ${lbl}`;
+      else if (csrc) {
+        /* 网易云匿名搜歌基本搜不到原唱（《告白气球》只回翻唱版），有正在放的 songId 就一定带上。
+           0.2.78：QQ 同理 —— 队列里带数字 songid 就直接查，没带才让 qqcomment 去换算/搜。 */
+        const sidNum = csrc === 'netease'
+          ? String((ctlNow && ctlNow.trackId) || '')
+          : (csrc === 'qq' ? qqSid : '');
+        commentTotal({ title, artist, source: csrc, songmid: qqMid, songid: sidNum }).catch(() => { /* 下次刷新再显示 */ });
+      }
     }
   }
 
@@ -949,6 +970,21 @@ async function nowSnapshot(cfg, ctx, fresh = true) {
     /* 别人怎么说 —— 评论区热评，不需要模型，也不依赖客户端（纯 HTTP） */
     if (!cardComment) {
       commentState = 'off';
+    } else if (localNow) {
+      /* #93：本地文件 —— 多源搜完随机挑一家，评论正文与源一起缓存。 */
+      const hit = peekLocalComment(title, artist, gen);
+      if (hit) {
+        comment = hit;
+        commentState = 'ready';
+      } else {
+        const failed = peekLocalCommentFail(title, artist);
+        if (failed) {
+          commentState = failed;
+        } else {
+          commentState = 'pending';
+          generateLocalComment({ cfg: c, title, artist, gen, withPic: c.cardCommentPic === true }).catch(() => { /* 失败会落到负缓存 */ });
+        }
+      }
     } else if (switched) {
       commentState = 'pending';
       generateComment({ title, artist, gen, source: csrc, withPic: commentPic, songmid: qqMid, songid: qqSid }).catch(() => { /* 失败会落到负缓存 */ });
@@ -1629,16 +1665,20 @@ export async function panelInvoke(cfg, panel, method, args, ctx, worldIn) {
     const src = String((a && a.src) || '');
     /* 点哪一栏就用哪一栏的后端：网易云→mpv-netease、酷狗→mpv-kugou、QQ→mpv-qq。 */
     const backend = src === 'qq' ? 'mpv-qq' : (src === 'kugou' ? 'mpv-kugou' : 'mpv-netease');
-    const r = await playTrack(c, {
+    const one = {
       ...a,
       title: String((a && (a.name || a.title)) || ''),
       source: backend,
       forceBackend: backend,
       /* 4.0.27：AI 从搜索结果里替你挑的这一条也是具体一版 —— 本地同名文件别顶上来。 */
       localFile: false,
-      /* 同搜索页：只记播放、不进点歌账本（他不是在"点歌"，是在搜索里挑了个版本）。 */
       noCount: true,
-    }, 'search');
+    };
+    /* 2026-12-16：批量第二首起要真的 append 进队列。原来 enqueue 没往下传，
+       每次 pickSearchPlay 都走 replace，几首连点会一路顶掉当前播放。 */
+    const r = (a && a.enqueue === true)
+      ? await playOnBackend(c, one, 'search', backend, { enqueue: true })
+      : await playTrack(c, one, 'search');
     if (worldIn) worldIn._aiPick = null;
     return r;
   }
@@ -1674,6 +1714,101 @@ export async function panelInvoke(cfg, panel, method, args, ctx, worldIn) {
       count: items.length,
       message: `先放第 1 首《${items[0].name || ''}》，剩下 ${items.length - 1} 首正在按顺序排进 MPV 队列。`,
     };
+  }
+
+  if (panel === 'playlist') {
+    /* 4.0.34（用户口径 2026-12-16）：网页版「歌单」页。
+       四源搜歌单，点开看曲目，点某首按那一家的 ID 直放；「播放全部」第一首立刻起播，
+       其余在后台按顺序 append 进队列，不把这次 invoke 挂十几秒。 */
+    if (method === 'search') return searchPlaylists(c, { kw: a.kw, src: a.src, page: a.page });
+    if (method === 'tracks') return playlistTracks(c, { src: a.src, id: a.id });
+    /* 4.0.36：歌单页开页先问上次点开/播放的那张；点开和播放各记一次（AI 热门歌单在 tools.js 也记）。 */
+    if (method === 'last') return { ok: true, last: readLastPlaylist() };
+    if (method === 'remember') return { ok: true, last: rememberPlaylist(a) };
+    if (method === 'page') return { ok: true, page: readPlaylistPage() };
+    if (method === 'savePage') return { ok: true, page: savePlaylistPage(a) };
+    if (method === 'play') return playTrack(c, a, panel, { coverMode: 'sync' });
+    if (method === 'ctl') {
+      const r = await ctlDo(c, String(a.action || ''), a);
+      return { ...r, ctl: await ctlState(c) };
+    }
+    if (method === 'ctlState') return ctlState(c);
+    /* 软件页签连不上外网封面：四宫格封面也走同一套 dataURL 代理 */
+    if (method === 'coverData') {
+      const urls = Array.isArray(a && a.urls) ? a.urls : [];
+      const byUrl = await coverDataUrls(urls, { limit: Number(a && a.limit) || 40 });
+      return { ok: true, byUrl };
+    }
+    if (method === 'hotPlay') {
+      const query = String((a && a.query) || '抖音热歌');
+      const got = await pickHotPlaylist(c, {
+        query,
+        limit: Math.max(1, Math.min(Number(a.limit) || 100, 300)),
+      });
+      if (!got || !got.ok) return { ok: false, message: (got && got.error) || '没挑到合适的热门歌单' };
+      const message = await startPlaylistPick(c, got);
+      return {
+        ok: true,
+        message,
+        src: got.src,
+        playlistTitle: got.playlistTitle,
+        total: got.total,
+        count: got.songs.length,
+        first: got.songs[0] && got.songs[0].name,
+      };
+    }
+    if (method === 'artistPlay') {
+      const artist = String((a && a.artist) || '').trim();
+      if (!artist) return { ok: false, message: '没给歌手名' };
+      const got = await pickArtistPlaylist(c, {
+        artist,
+        limit: Math.max(1, Math.min(Number(a.limit) || 100, 500)),
+        startSong: String((a && a.startSong) || '').trim(),
+      });
+      if (!got || !got.ok) return { ok: false, message: (got && got.error) || '没挑到合适的歌手歌单' };
+      const message = await startPlaylistPick(c, got);
+      return {
+        ok: true,
+        message,
+        src: got.src,
+        playlistTitle: got.playlistTitle,
+        total: got.total,
+        count: got.songs.length,
+        first: got.songs[0] && got.songs[0].name,
+      };
+    }
+    if (method === 'playAll') {
+      const src = String(a.src || '');
+      const got = await playlistTracks(c, { src, id: a.id });
+      if (!got || got.ok === false) return { ok: false, message: (got && got.error) || '这个歌单没取到曲目' };
+      const list = (got.list || []).filter((x) => x && (x.name || x.title))
+        .slice(0, Math.max(1, Math.min(Number(a.limit) || 300, 500)));
+      if (!list.length) return { ok: false, message: '这个歌单是空的' };
+
+      const oneOf = (item) => trackPlayArgs(item, src);
+      /* 4.0.36：播放全部要清空旧队列再从头排；单首点播走 keep，见前端 playOne / playSong。 */
+      const first = await playTrack(c, { ...oneOf(list[0]), listMode: 'clear' }, panel, { coverMode: 'sync' });
+      if (!first || first.ok === false) {
+        return { ok: false, message: (first && (first.message || first.error)) || '第一首没放成' };
+      }
+      const backend = oneOf(list[0]).forceBackend;
+      const total = list.length;
+      void (async () => {
+        for (let i = 1; i < total; i += 1) {
+          try {
+            await playOnBackend(c, oneOf(list[i]), 'playlist', backend, { enqueue: true });
+          } catch { /* 单首失败跳过，别把后面的队列断掉 */ }
+          await new Promise((r2) => setTimeout(r2, 120));
+        }
+      })();
+      return {
+        ok: true,
+        count: total,
+        first: list[0].name || list[0].title,
+        message: `先放第 1 首《${list[0].name || list[0].title}》，其余 ${total - 1} 首正在按顺序排进队列。`,
+      };
+    }
+    return { ok: false, error: `playlist 没有 ${String(method)} 这个方法` };
   }
 
   if (panel === 'search') {
@@ -2258,5 +2393,6 @@ export async function panelInvoke(cfg, panel, method, args, ctx, worldIn) {
 }
 
 // 0.17.30：weatherNow 挪到 src/qweather.js（此刻页的天气推荐也用它）
+
 
 

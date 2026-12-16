@@ -129,6 +129,9 @@ export const SETTING_SCHEMA = Object.fromEntries([
   def('embedModel', 'str', '', { group: 'store', affects: ['reco'] }),
   def('vramMode', 'str', 'eco', { group: 'store', affects: ['cards', 'reco'] }),
   def('chatModel', 'str', '', { group: 'store', affects: ['cards'] }),
+  /* 4.0.31：勾上后每次生成本机句子前先看 Ollama 当前已加载的聊天模型，
+     有就直接用，没有才回退上面的 chatModel + vramMode。默认关，老机器行为不变。 */
+  def('followLoadedModel', 'bool', false, { group: 'store', affects: ['cards'] }),
   def('ttsUrl', 'str', 'http://127.0.0.1:9880', { group: 'store', affects: ['voice'] }),
   /* 0.1.02（用户口径）：出声不再只有 GPT-SoVITS 一条路。'gpt' = 本机 HTTP 服务（原行为），
      'windows' = 系统自带 System.Speech（不要任何服务，音质看装没装中文语音包）。

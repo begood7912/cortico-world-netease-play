@@ -464,8 +464,10 @@ export function readSnap(source, id) {
 }
 
 /**
- * 面板点开一个榜时用：盘上有新鲜的快照（1 小时内）就直接给，
- * 没有再当场取一次并落盘（force=true 就是点「刷新」）。
+ * 面板点开一个榜时用：盘上有快照就直接给，**读的时候不再查时间** ——
+ * 新鲜度只交给每小时的整轮同步；只有盘上没有这份快照（或 force=true 手动刷新）
+ * 才当场取一次并落盘。以前这里按 1 小时 TTL 再判一次，宿主重启把定时器相位
+ * 打乱后会留出一个空档：榜还在盘上、但刚过 1 小时，读一次就要现场拉整榜。
  */
 export async function ensureSnap(source, board, { force = false } = {}) {
   const id = String(board && board.id || '');
@@ -473,8 +475,7 @@ export async function ensureSnap(source, board, { force = false } = {}) {
   const old = readJson(fileOf(source, id));
   /* v1（4.0.23 早一版）没存封面 c / 付费标记 v / 各家原始字段 x，当过期处理，重取一次 */
   const hasCoverField = Boolean(old && Array.isArray(old.items) && old.items[0] && 'c' in old.items[0] && 'v' in old.items[0] && 'x' in old.items[0]);
-  if (!force && old && Array.isArray(old.items) && old.items.length && hasCoverField
-      && Date.now() - Number(old.at || 0) < TTL_MS) return old;
+  if (!force && old && Array.isArray(old.items) && old.items.length && hasCoverField) return old;
   const items = await FETCH[source](id);
   return saveSnap(source, { id, name: (board && board.name) || '', cover: (board && board.cover) || '', freq: (board && board.freq) || '' }, items);
 }

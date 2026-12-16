@@ -58,6 +58,61 @@ export function vramPlan(cfg) {
 const DEFAULT_URL = 'http://127.0.0.1:11434';
 
 /**
+ * 4.0.31：跟随「当前已加载模型」。
+ *
+ * 8 GB 卡上 Ollama 通常只留一个聊天模型；别人（或本地路由）已经加载了 7B/4B-4k 时，
+ * 陪听再按设置里的 4B 发请求会把对方踢掉、来回重载。勾了 followLoadedModel 后，
+ * 每次生成前先看 /api/ps，有已加载的聊天模型就直接用，且**不传 num_ctx / num_gpu**，
+ * 尽量复用对方正在跑的 runner；没有才回退设置里的 chatModel + vramMode。
+ *
+ * 只影响聊天模型，bge-m3 向量模型照旧。探测缓存 4 秒，失败静默回退，不挡正常聊天。
+ */
+const FOLLOW_PROBE_MS = 4000;
+let followProbe = { at: 0, model: '', context: 0 };
+let lastFollowedModel = '';
+
+function isFollowLoaded(cfg) {
+  return Boolean(cfg && cfg.followLoadedModel === true);
+}
+
+function looksLikeEmbed(name) {
+  return /bge|embed|e5|gte|nomic|mxbai|jina/i.test(String(name || ''));
+}
+
+async function probeLoadedChatModel(url) {
+  const now = Date.now();
+  if (now - followProbe.at < FOLLOW_PROBE_MS) return followProbe.model;
+  const base = String(url || DEFAULT_URL).trim().replace(/\/+$/, '') || DEFAULT_URL;
+  try {
+    const res = await fetch(`${base}/api/ps`, { signal: AbortSignal.timeout(800) });
+    if (!res.ok) {
+      followProbe = { at: now, model: '', context: 0 };
+      return '';
+    }
+    const j = await res.json();
+    const list = Array.isArray(j && j.models) ? j.models : [];
+    const cached = readCache();
+    const pick = list
+      .filter((m) => {
+        const name = String((m && (m.name || m.model)) || '');
+        if (!name) return false;
+        const ctx = Number(m && m.context_length) || 0;
+        if (ctx && ctx < 2048) return false;
+        if (looksLikeEmbed(name)) return false;
+        if (cached.models.some((x) => x.kind === 'embed' && x.name === name)) return false;
+        return true;
+      })
+      .sort((a, b) => (Number(b && b.size_vram) || 0) - (Number(a && a.size_vram) || 0))[0];
+    const model = pick ? String(pick.name || pick.model || '') : '';
+    followProbe = { at: now, model, context: Number((pick && pick.context_length) || 0) };
+    return model;
+  } catch {
+    followProbe = { at: now, model: '', context: 0 };
+    return '';
+  }
+}
+
+/**
  * 云端（OpenAI 兼容）通道。
  *
  * 存在理由：本机上能跑的小模型，中文语感和指令遵循没法两全 —— 实测七个模型
@@ -95,6 +150,7 @@ export function hasCloudConfig(cfg) {
 export function modelMode(cfg) {
   const src = String((cfg && cfg.modelSource) || 'local').trim() || 'local';
   if (src === 'cloud') return hasCloudConfig(cfg) ? 'cloud' : 'none';
+  if (isFollowLoaded(cfg)) return 'local';
   return String((cfg && cfg.chatModel) || '').trim() ? 'local' : 'none';
 }
 
@@ -107,7 +163,10 @@ export function openaiReady(cfg) {
 export function modelLabel(cfg) {
   const m = modelMode(cfg);
   if (m === 'cloud') return cloudModelName(cfg);
-  if (m === 'local') return String((cfg && cfg.chatModel) || '').trim();
+  if (m === 'local') {
+    if (isFollowLoaded(cfg) && lastFollowedModel) return lastFollowedModel;
+    return String((cfg && cfg.chatModel) || '').trim() || (isFollowLoaded(cfg) ? '跟随已加载模型' : '');
+  }
   return '';
 }
 
@@ -126,6 +185,8 @@ export function chatModelPresent(cfg) {
   if (m === 'none') return false;
   if (m === 'cloud') return true;
   const want = String((cfg && cfg.chatModel) || '').trim();
+  /* 跟随模式：以运行时 /api/ps 为准，配置里的模型装没装都不拦。 */
+  if (isFollowLoaded(cfg)) return true;
   if (!want) return false;
   const c = readCache();
   if (!c.models.length) return true;
@@ -236,8 +297,24 @@ export async function chatAny(cfg, messages, opts = {}) {
       timeoutMs: opts.timeoutMs || 30000,
     });
   }
+  /* 跟随模式：先用 /api/ps 里已加载的那个聊天模型；没有才按设置走。 */
+  if (isFollowLoaded(cfg)) {
+    const loaded = await probeLoadedChatModel(cfg.ollamaUrl);
+    if (loaded) {
+      lastFollowedModel = loaded;
+      return chat(cfg && cfg.ollamaUrl, loaded, messages, {
+        ...opts,
+        /* 不传 num_ctx / num_gpu，尽量复用对方正在跑的 runner，别触发重载。 */
+        numCtx: null,
+        numGpu: undefined,
+      });
+    }
+  }
+  lastFollowedModel = '';
+  const fallback = String((cfg && cfg.chatModel) || '').trim();
+  if (!fallback) throw new Error('跟随模式没有已加载的聊天模型，且设置里没有可回退的模型');
   const plan = vramPlan(cfg);
-  return chat(cfg && cfg.ollamaUrl, String((cfg && cfg.chatModel) || '').trim(), messages, {
+  return chat(cfg && cfg.ollamaUrl, fallback, messages, {
     ...opts,
     numCtx: plan.numCtx,
     numGpu: plan.numGpu,
@@ -582,6 +659,14 @@ export async function chat(url, model, messages, { temperature = 0.6, numPredict
 }
 
 async function chatOnce(base, model, messages, { temperature, numPredict, numCtx, numGpu, timeoutMs }) {
+  const options = {
+    temperature,
+    num_predict: numPredict,
+  };
+  /* numCtx / numGpu 传 null / undefined 时**不写进 options**：
+     跟随已加载模型时靠这一点复用对方的 runner，避免 Ollama 按另一套参数重载。 */
+  if (numCtx !== null && numCtx !== undefined) options.num_ctx = numCtx;
+  if (numGpu !== undefined) options.num_gpu = numGpu;
   const res = await fetch(`${base}/api/chat`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
@@ -590,12 +675,7 @@ async function chatOnce(base, model, messages, { temperature, numPredict, numCtx
       messages,
       stream: false,
       think: false,
-      options: {
-        temperature,
-        num_predict: numPredict,
-        num_ctx: numCtx,
-        ...(numGpu === undefined ? {} : { num_gpu: numGpu }),
-      },
+      options,
     }),
     signal: AbortSignal.timeout(timeoutMs),
   });

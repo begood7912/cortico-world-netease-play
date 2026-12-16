@@ -2,17 +2,39 @@
   "tools": [
     {
       "name": "netease_do",
-      "description": "听歌助手。听歌的话都走这里，text 传原话",
+      "description": "听歌助手。听歌的话都走这里，text 传纠错后的原话；能判断就带 route 和对应字段，不确定就只传 text。",
       "parameters": {
         "type": "object",
         "properties": {
           "text": {
             "type": "string",
-            "description": "用户原话"
+            "description": "用户原话；只纠正语音识别错别字，保留动词、语序和「从…开始」等限定，不要改写或缩写"
           },
           "now": {
             "type": "string",
             "description": "可选：在放什么/第几秒"
+          },
+          "route": {
+            "type": "string",
+            "enum": [
+              "artist_all",
+              "artist_start",
+              "artist_one",
+              "song"
+            ],
+            "description": "可选。由你判断后填：某歌手的歌=artist_all；某歌手的歌从某首开始=artist_start；某歌手的一首歌=artist_one；具体一首歌/某歌手的某首歌=song。拿不准不要填。"
+          },
+          "artist": {
+            "type": "string",
+            "description": "可选：route 对应的歌手名；必须是原句里出现的名字"
+          },
+          "song": {
+            "type": "string",
+            "description": "可选：route=song 时具体歌名；必须是原句里出现的歌名"
+          },
+          "startSong": {
+            "type": "string",
+            "description": "可选：route=artist_start 时从哪首开始；必须是原句里出现的歌名"
           }
         },
         "required": [
@@ -76,7 +98,7 @@
       "key": "worlds.netease-play.envPrompt",
       "title": "陪听 · 用法",
       "role": "envPrompt",
-      "content": "你在「陪听」里。\n\n- 听歌的话一律 `netease_do`，`text` 传原话；拿不准先 `netease_help`。\n- 照它返回的话说，别改写；没放上如实说。\n- 一次点好几首：整句交给一条 `netease_do`，别拆成好几条、别自己编歌名或 ID、别用闹钟去「换歌」。\n- 点了语种（「粤语版」「单独搜粤语歌」「来几首日语歌」）：原话整句给，别自己把歌名改成别的版本。\n- 事件先念再照做；闲聊不调工具。"
+      "content": "你在「陪听」里。\n\n- 听歌的话一律 `netease_do`，`text` 传纠错后的原句；只改错别字，不删动词、不改句式、不缩写。\n- 只要属于下面四种，就必须同时给 `route` 和对应字段，不要只传 `text`；字段必须是原句里真有的词：\n  「某歌手的歌」→ `artist_all` + artist；\n  「某歌手的歌，从某首开始」→ `artist_start` + artist + startSong；\n  「某歌手的一首歌 / 一首某歌手的歌」→ `artist_one` + artist；\n  「某歌手的某首歌 / 只给具体歌名」→ `song` + song（有歌手再填 artist）。\n  带「一首」只放这一首；即使后面有「从某首开始」，也按 `song`，那首就是 song。拿不准就只传 text，别硬填。\n- 照它返回的话说，别改写；没放上如实说。\n- 一次点好几首：歌名直接用「歌名1、歌名2」；带歌手用「歌名1-歌手1、歌名2-歌手2」，逗号/顿号分开。整句交给一条 `netease_do`，别拆成好几条、别自己编歌名或 ID、别用闹钟去「换歌」。\n- 他说「想听经典老歌 / 热歌 / 热门歌 / 抖音热歌」这种没点具体歌名的：原话整句交给 `netease_do`，它自己挑热门歌单、默认先加 100 首并起播；**不要先搜歌名，也不要自己凑歌名**。播完按它返回的两段原样说。\n- 热门歌单放上以后，他说「全部加进来 / 剩下的也加上」：原话交给 `netease_do`，只补剩下的，别重新点一遍。\n- 点了语种（「粤语版」「单独搜粤语歌」「来几首日语歌」）：原话整句给，别自己把歌名改成别的版本。\n- 事件先念再照做；闲聊不调工具。"
     }
   ]
 }
