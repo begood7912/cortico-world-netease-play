@@ -62,12 +62,15 @@ const DEFAULT_URL = 'http://127.0.0.1:11434';
  *
  * 8 GB 卡上 Ollama 通常只留一个聊天模型；别人（或本地路由）已经加载了 7B/4B-4k 时，
  * 陪听再按设置里的 4B 发请求会把对方踢掉、来回重载。勾了 followLoadedModel 后，
- * 每次生成前先看 /api/ps，有已加载的聊天模型就直接用，且**不传 num_ctx / num_gpu**，
- * 尽量复用对方正在跑的 runner；没有才回退设置里的 chatModel + vramMode。
+ * 每次生成前先看 /api/ps，有已加载的聊天模型就直接用；但必须把它的 num_ctx 一起带上，
+ * 否则 Ollama 会按默认 32k 重载。超过 4k 的 runner 不跟，避免 32k 把 8G 显存顶满。
  *
  * 只影响聊天模型，bge-m3 向量模型照旧。探测缓存 4 秒，失败静默回退，不挡正常聊天。
  */
 const FOLLOW_PROBE_MS = 4000;
+/** 跟随上限：超过 4k 的 runner 不复用。8G 卡上 32k 的 KV 就要 4.6G，
+ *  跟随它会把显存顶到 7G 以上；宁可按自己的 eco/4k 重载一次。 */
+const FOLLOW_MAX_CTX = 4096;
 let followProbe = { at: 0, model: '', context: 0 };
 let lastFollowedModel = '';
 
@@ -98,6 +101,10 @@ async function probeLoadedChatModel(url) {
         if (!name) return false;
         const ctx = Number(m && m.context_length) || 0;
         if (ctx && ctx < 2048) return false;
+        /* 上下文太大就不要跟：32k 的 KV cache 在 8G 卡上会吃掉 4.6G。 */
+        if (ctx && ctx > FOLLOW_MAX_CTX) return false;
+        /* /api/ps 没给上下文长度就不赌，按自己的设置走。 */
+        if (!ctx) return false;
         if (looksLikeEmbed(name)) return false;
         if (cached.models.some((x) => x.kind === 'embed' && x.name === name)) return false;
         return true;
@@ -304,8 +311,10 @@ export async function chatAny(cfg, messages, opts = {}) {
       lastFollowedModel = loaded;
       return chat(cfg && cfg.ollamaUrl, loaded, messages, {
         ...opts,
-        /* 不传 num_ctx / num_gpu，尽量复用对方正在跑的 runner，别触发重载。 */
-        numCtx: null,
+        /* 必须带上对方 runner 的实际上下文。早先这里传 null（不写 num_ctx），
+           Ollama 0.40 会按默认 32k 重载：明明跟着一个 4k runner，反而把它顶成 32k。
+           带上 num_ctx 才能真复用，4k 还是 4k。 */
+        numCtx: followProbe.context,
         numGpu: undefined,
       });
     }
