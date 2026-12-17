@@ -14,6 +14,7 @@ import { kugouVipCookie } from './kugoupanel.js';
 import { cookieHeader } from './qishui.js';
 import { accountOf } from './acctgate.js';
 import { savePlaylistPage } from './playlistcache.js';
+import { hotLabel, labelRule, genreOf } from './genre.js';
 import { randomUUID } from 'node:crypto';
 
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
@@ -477,11 +478,12 @@ const HOT_VIP_ORDER = ['qq', 'netease', 'kugou', 'qishui'];
 /* 全都没会员：先在网易、酷狗里比免费曲目，QQ 只做最后兜底；汽水不做免费兜底。 */
 
 function hotQueryOf(q) {
-  const s = str(q);
-  if (/老歌|怀旧|经典/.test(s)) return '经典老歌';
-  if (/抖音|短视频/.test(s)) return '抖音热歌';
-  if (/热歌|热门/.test(s)) return '抖音热歌';
-  return '热门歌曲';
+  /* 4.0.33：曲风是一级，经典/最新只是二级。genre.js 里统一认，避免这里再写死「经典→老歌」。
+     认不出的主体（吴语、评弹、沪语…）原样当搜索词，不再一律塞回「热门歌曲」。 */
+  const label = hotLabel(str(q));
+  if (label) return label;
+  const raw = str(q).trim().replace(/[。！？!?，,]/g, '').slice(0, 20);
+  return raw || '热门歌曲';
 }
 
 function hotShuffle(arr) {
@@ -505,34 +507,59 @@ async function hotAccount(cfg, src) {
   }
 }
 
-/** 同一关键词下，标题更贴题、播放量更高的排前面。 */
-function hotBestOf(list, query) {
-  const terms = query === '经典老歌' ? ['经典', '老歌']
-    : query === '抖音热歌' ? ['抖音', '热歌']
-      : ['热门', '歌曲'];
+function hotRanked(list, query) {
+  const rule = labelRule(query);
+  const raw = str(query);
+  const generic = !rule && (raw === '热门歌曲' || raw === '抖音热歌');
+  const terms = rule ? rule.terms : generic ? ['热门', '歌曲'] : [raw];
+  const need = rule ? rule.need
+    : generic ? null
+      : new RegExp(raw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+  const avoid = rule ? rule.avoid : null;
   const score = (p) => {
     const title = str(p && p.title);
+    if (need && !need.test(title)) return -1e9;
     const hit = terms.reduce((n, t) => n + (title.includes(t) ? 1 : 0), 0);
     const play = Number(p && p.playCount) || 0;
     /* 标题命中优先，其次播放量；播放量取对数，避免一个 10 亿的标题党压掉贴题歌单。 */
-    return hit * 100 + Math.log10(play + 1);
+    let s = hit * 100 + Math.log10(play + 1);
+    /* 戏曲别被「古风戏曲 / 戏腔流行」冒充；这种降权但仍可用，避免真没货时硬失败。 */
+    if (avoid && avoid.test(title)) s -= 60;
+    return s;
   };
-  return list.slice().sort((a, b) => score(b) - score(a))[0] || null;
+  return list.slice()
+    .map((p) => ({ p, s: score(p) }))
+    .filter((x) => x.s > -1e8)
+    .sort((a, b) => b.s - a.s)
+    .map((x) => x.p);
+}
+
+/** 戏曲最容易踩坑：标题写「戏曲」，里面全是古风流行。抽查曲目名/歌手/专辑，
+ *  至少三成带戏曲特征才认；不够就换下一张候选，别拿流行歌冒充。 */
+const OPERA_TRACK_RE = /剧|戏|腔|唱段|选段|折子|梆子|皮黄|昆曲|京剧|越剧|黄梅|评剧|豫剧|秦腔|川剧|粤剧/;
+function looksOpera(list) {
+  if (!Array.isArray(list) || !list.length) return false;
+  const hit = list.filter((x) => OPERA_TRACK_RE.test(`${str(x && x.name)}${str(x && x.artist)}${str(x && x.album)}`)).length;
+  return hit >= Math.max(3, Math.ceil(list.length * 0.3));
 }
 
 async function hotCandidate(cfg, src, query) {
   const r = await searchPlaylists(cfg, { kw: query, src, page: 1 });
   const list = (r && r.cols && r.cols[src] && r.cols[src].list) || [];
-  const pick = hotBestOf(list, query);
-  if (!pick) return null;
-  const t = await playlistTracks(cfg, { src, id: pick.id });
-  if (!t || !t.ok || !(t.list || []).length) return null;
-  return {
-    src,
-    playlist: pick,
-    tracks: t.list,
-    total: Number(t.total) || Number(pick.count) || t.list.length,
-  };
+  const rule = labelRule(query);
+  const picks = hotRanked(list, query).slice(0, rule && rule.genre === '戏曲' ? 4 : 1);
+  for (const pick of picks) {
+    const t = await playlistTracks(cfg, { src, id: pick.id });
+    if (!t || !t.ok || !(t.list || []).length) continue;
+    if (rule && rule.genre === '戏曲' && !looksOpera(t.list)) continue;
+    return {
+      src,
+      playlist: pick,
+      tracks: t.list,
+      total: Number(t.total) || Number(pick.count) || t.list.length,
+    };
+  }
+  return null;
 }
 
 function hotResult(cand, limit, freeOnly, kw = '', startSong = '') {
@@ -720,6 +747,28 @@ export async function pickHotPlaylist(cfg, { query = '', limit = 100 } = {}) {
   if (best) return hotResult(best.cand, lim, true, q);
 
   return { ok: false, error: '这几个源都没取到可播放的免费歌单' };
+}
+
+/**
+ * 4.0.33：大模型只标了「要一批歌」，主体词可能是曲风（戏曲）、方言（吴语、评弹）、
+ * 也可能是歌手。这里做第二级分派：
+ *   · 已登记的曲风 → 走曲风歌单；
+ *   · 没登记的主体 → 先按歌手找歌单（找得到说明确实有这张单），找不到再按这个词搜歌单；
+ *   · 带「从某首开始」时只对歌手生效，曲风歌单不硬拆。
+ */
+export async function pickSubjectPlaylist(cfg, { subject = '', flavor = '', start = '' } = {}) {
+  const s = str(subject).trim().slice(0, 20);
+  if (!s) return { ok: false, error: '没听清想听哪一类' };
+  const g = genreOf(s);
+  if (g) {
+    const query = flavor ? (hotLabel(`${flavor}${s}`) || s) : s;
+    return pickHotPlaylist(cfg, { query, limit: 100 });
+  }
+  try {
+    const ar = await pickArtistPlaylist(cfg, { artist: s, limit: 100, startSong: start });
+    if (ar && ar.ok) return ar;
+  } catch { /* 不是歌手就往下走 */ }
+  return pickHotPlaylist(cfg, { query: s, limit: 100 });
 }
 
 /** AI 播完歌单后，把「搜什么 + 四家结果 + 已打开歌单 + 曲目」写进歌单页快照，

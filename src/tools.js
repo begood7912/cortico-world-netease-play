@@ -50,7 +50,7 @@ import { chartSourceOf, chartIdsOf } from './chart.js';
 /* 4.0.38：「现在建议听什么」走这条 —— 小时涨幅优先，没基线退回日涨幅 */
 import { pickHourRiser } from './chartrise.js';
 import { risePicks } from './risepick.js';
-import { pickHotPlaylist, pickArtistPlaylist, savePickPage } from './playlistpanel.js';
+import { pickHotPlaylist, pickArtistPlaylist, pickSubjectPlaylist, savePickPage } from './playlistpanel.js';
 import { rememberPlaylist } from './playlistlast.js';
 
 /**
@@ -209,8 +209,9 @@ export const PLAY_DECL = {
     + '他说"放几首"但没给歌名时，你自己先挑好再调，并传 auto=true（歌是你选的，不记账）。'
     + '你自己主动挑的歌也必须传 auto=true。'
     + '一次可以给一到多首：多首时第一首起播、其余进 MPV 队列，按批量通道自动选版本（允许非原唱），不再逐首回候选。'
-    + '**他说「想听经典老歌 / 热歌 / 热门歌 / 抖音热歌」这种没点具体歌名的，用顶层 hotPlaylist:{query:"他说的那个类别"}**：'
-    + '插件自己挑一张热门歌单，默认随机 100 首、清空当前队列、第一首立刻起播；不要自己凑歌名，也不要走 random。'
+    + '**他说「想听经典老歌 / 热歌 / 戏曲 / 经典戏曲 / 最新戏曲 / DJ / 经典DJ / 翻唱 / 民谣 / 摇滚」这种没点具体歌名的，用顶层 hotPlaylist:{query:"他说的那个类别"}**：'
+    + '曲风是一级，经典/最新只是二级口味（如「经典戏曲」=戏曲里的经典，不是经典老歌）。'
+    + '插件自己挑对应曲风的歌单，默认随机 100 首、清空当前队列、第一首立刻起播；不要自己凑歌名，也不要走 random。'
     + '播完回执照它给的两段原样说，不要合成一段。'
     + '批量回执最多列 5 个歌名，其余只报数量；原唱/翻唱只报数字。'
     + '他说出来的歌名经常是错的（同音字、只记得大意、语音听错）：**你必须先自己认准正式歌名**'
@@ -329,9 +330,9 @@ export const PLAY_DECL = {
       },
       hotPlaylist: {
         type: 'object',
-        description: '「想听经典老歌 / 热歌 / 热门歌 / 抖音热歌」这种没点具体歌名时用：插件自己挑热门歌单、随机 100 首、清空队列、第一首起播。',
+        description: '「想听经典老歌 / 热歌 / 戏曲 / 经典戏曲 / 最新戏曲 / DJ / 翻唱 / 民谣」这种没点具体歌名时用：插件按曲风挑歌单、随机 100 首、清空队列、第一首起播。',
         properties: {
-          query: { type: 'string', description: '类别原话，例如「经典老歌」「热歌」「抖音热歌」' },
+          query: { type: 'string', description: '类别原话，例如「戏曲」「经典戏曲」「最新戏曲」「经典DJ」「经典老歌」「抖音热歌」' },
           limit: { type: 'integer', description: '先加多少首，默认 100，最多 300' },
         },
         required: ['query'],
@@ -896,6 +897,19 @@ export function makeTools(world) {
         const c = cfg();
         /* 4.0.35（用户口径 2026-12-16）：没有具体歌名，只说「想听经典老歌 / 热歌 / 热门歌」——
            直接挑一张热门歌单，默认随机 100 首，清空当前队列，第一首立刻起播。 */
+        /* 4.0.33：大模型第一级只标了「要一批歌」+ 主体词。后台二级分派：
+           已登记的曲风走曲风歌单，没登记的主体先按歌手找、再按这个词搜歌单（吴语/评弹也能走）。 */
+        if (args.playlistSubject && typeof args.playlistSubject === 'object') {
+          const subject = String(args.playlistSubject.subject || '').trim();
+          const flavor = String(args.playlistSubject.flavor || '').trim();
+          const start = String(args.playlistSubject.start || '').trim();
+          const limit = Math.max(1, Math.min(Number(args.limit) || 100, 300));
+          const got = await pickSubjectPlaylist(c, { subject, flavor, start });
+          if (!got || !got.ok) {
+            return `没找到「${subject}」的歌单，换个说法或者说一首具体的歌名。`;
+          }
+          return startPlaylistPick(c, got);
+        }
         if (args.hotPlaylist && typeof args.hotPlaylist === 'object') {
           const want = String(args.hotPlaylist.query || '热门歌曲');
           const limit = Math.max(1, Math.min(Number(args.hotPlaylist.limit) || 100, 300));

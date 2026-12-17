@@ -15,6 +15,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DATA_DIR } from './store.js';
 import { findListing } from './lastsongs.js';
+import { hotLabel, GENRE_ALT, FLAVOR_ALT } from './genre.js';
 
 const VEC_FILE = join(DATA_DIR, 'intent-vec.json');
 const LOG_FILE = join(DATA_DIR, 'intent.log');
@@ -51,7 +52,10 @@ export const CAPS = [
     id: 'playlist.hot', tool: 'netease_play', say: '直接放热门歌单',
     examples: ['我想听点经典老歌', '来点老歌听听', '想听热歌', '放点热门歌',
       '来点抖音热歌', '听点怀旧老歌', '不知道听什么，来点热门的', '放点流行热歌',
-      '找点经典老歌听听', '来点怀旧金曲'],
+      '找点经典老歌听听', '来点怀旧金曲',
+      '我想听戏曲', '来点经典戏曲', '想听最新戏曲', '放点民谣', '来点摇滚',
+      '想听经典DJ歌曲', '来点最新DJ舞曲', '放点DJ热歌',
+      '我想听经典翻唱歌单', '给我来点经典翻唱'],
   },
   {
     id: 'playlist.more', tool: 'netease_play', say: '把整张歌单都加进来',
@@ -684,6 +688,32 @@ function hardRoute(text) {
     return { cap: 'playlist.more', args: { playlistMore: true } };
   }
 
+  /* 0'') 曲风是一级，经典 / 最新只是二级修饰（4.0.33，用户口径 2026-12-17）。
+     以前「经典」权限太高：说「经典戏曲」也落到「经典老歌」；「放点DJ热歌」还会被当成歌名。
+     现在先认句首的曲风（戏曲 / DJ / 翻唱 / 老歌 / 热歌 / 民谣…），再由参数层把口味并进去：
+       我想听戏曲 → 戏曲；我想听经典戏曲 → 经典戏曲；我想听最新戏曲 → 最新戏曲。
+     只认句首「动词 + 形容词 + 曲风」；「播放周杰伦的告白气球DJ版」这种点名到具体歌的句首
+     不是曲风，仍走单曲，不被这里抢。 */
+  const genreLead = body.match(new RegExp(
+    '^(?:我?想听|我要听|来点|来几首|来一些|放点|放一首|播放|放|播|听点|听|点播|点一首|找点|找几首|整点|搞点|推荐(?:点|一些)?)'
+    + '\\s*(?:一首|几首|一些|点|些)?\\s*'
+    + '(?:好听|不错|' + FLAVOR_ALT + '|的|歌曲|音乐|曲风|类|这种)*\\s*'
+    + '(' + GENRE_ALT + ')', 'i'));
+  if (genreLead && !/榜/.test(body) && !/培训|教学|教程|怎么做|怎么弄/.test(body)) {
+    const query = hotLabel(body);
+    if (query) return { cap: 'playlist.hot', args: { hotPlaylist: { query, limit: 100 } } };
+  }
+  /* 只在句首说口味、没点曲风：「我想听经典 / 经典歌曲」→ 老歌；「最新歌曲」→ 热歌。
+     仍然要求口味就在动词后面，别把「周杰伦的经典歌曲」按歌单放。 */
+  const flavorLead = body.match(new RegExp(
+    '^(?:我?想听|我要听|来点|来几首|来一些|放点|放一首|播放|放|播|听点|听|点播|点一首|找点|找几首|整点|搞点|推荐(?:点|一些)?)'
+    + '\\s*(?:一首|几首|一些|点|些)?\\s*(?:好听|不错|的)*\\s*'
+    + '(' + FLAVOR_ALT + ')\\s*(?:歌曲|音乐|歌|歌单|曲)?\\s*$', 'i'));
+  if (flavorLead && !/榜/.test(body)) {
+    const query = hotLabel(body);
+    if (query) return { cap: 'playlist.hot', args: { hotPlaylist: { query, limit: 100 } } };
+  }
+
   /* 0'') 没有具体歌名的热门歌单：「我想听点经典老歌 / 来点热歌 / 放点热门歌」。
      只认句首就是类别，或「不知道听什么，来点热门的」；「周杰伦的老歌」仍走歌手点歌。
      带「榜」的（热歌榜 / 经典老歌榜）留给读榜规则，不走这里。 */
@@ -691,6 +721,17 @@ function hardRoute(text) {
   const artistOld = body.match(new RegExp('^(?:我?想听|我要听|来点|来几首|放点|播放|放|播|听点|听|点播)\\s*(?:点|一些|几首)?\\s*([一-龥A-Za-z0-9·]{1,12})的(?:经典[的]?老歌|怀旧[的]?老歌|老歌)'));
   if (artistOld && !/好听|经典|怀旧|流行|热门/.test(artistOld[1])) {
     return { cap: 'play.artist', args: { artist: artistOld[1] } };
+  }
+  /* 「周杰伦的经典歌曲 / 陈奕迅的怀旧金曲」：口味是二级，主体还是这位歌手 → 走他的歌单，
+     不能被后面的单曲兜底当成一首叫《经典歌曲》的歌。 */
+  const artistFlavor = body.match(new RegExp(
+    '^(?:我?想听|我要听|来点|来几首|放点|播放|放|播|听点|听|点播|点一首)\\s*(?:点|一些|几首)?\\s*'
+    + '([一-龥A-Za-z0-9·][一-龥A-Za-z0-9· .]{0,19}?)\\s*的\\s*(' + FLAVOR_ALT + ')\\s*(?:歌曲|歌|曲|金曲)?$', 'i'));
+  if (artistFlavor) {
+    const artist = cleanArtistName(artistFlavor[1]);
+    if (artist && !/^(经典|怀旧|最新|新歌|老歌|热歌|热门)$/.test(artist)) {
+      return { cap: 'play.artist', args: { artist } };
+    }
   }
 
   const artistStartTail = '\\s*(?:这首歌|这首|那首)?\\s*(?:开始|开始放|开始听|放起|听起)';
@@ -1061,10 +1102,11 @@ function buildArgs(capId, text, cfg) {
       return songs.length >= 2 ? { songs: songs.map(songArg) } : null;
     }
     case 'playlist.hot': {
-      const query = /老歌|怀旧|经典/.test(t) ? '经典老歌'
-        : /抖音|短视频/.test(t) ? '抖音热歌'
-          : /热门/.test(t) && !/热歌/.test(t) ? '热门歌曲'
-            : '抖音热歌';
+      /* 曲风优先、口味其次：戏曲 / 经典戏曲 / 最新戏曲 / 经典DJ / 经典翻唱…
+         「经典」「最新」不再单独决定歌单类型。 */
+      const label = hotLabel(t);
+      if (label) return { hotPlaylist: { query: label, limit: 100 } };
+      const query = /抖音|短视频/.test(t) ? '抖音热歌' : '热门歌曲';
       return { hotPlaylist: { query, limit: 100 } };
     }
     case 'playlist.more': return { playlistMore: true };
@@ -1208,6 +1250,63 @@ const capOf = (id) => CAPS.find((c) => c.id === id);
 export async function routeText(text, cfg, allTools) {
   const t = String(text || '').trim();
   if (!t) return { hit: false, reason: '空话' };
+
+  /* 0) 大模型的第一级标记：只分「单曲 / 歌单」，字段直接来自纠正后的原话。
+     标记在，就不再跑硬规则和向量，后台按 kind 确定性地走。 */
+  const mk = takeMark(t);
+  if (mk) {
+    const p = mk.parts;
+    if (mk.kind === 'S' && (p[0] || p[1])) {
+      return {
+        hit: true,
+        cap: 'play.song',
+        cluster: 'play.song',
+        tool: 'netease_play',
+        args: p[0]
+          ? { songs: [{ name: p[0], ...(p[1] ? { artist: p[1] } : {}) }] }
+          : { artist: p[1], one: true },
+        score: 1,
+        margin: 1,
+        how: 'mark',
+        top: [{ id: 'play.song', score: 1 }],
+      };
+    }
+    if (mk.kind === 'B') {
+      const items = String(p[0] || '').split(/[;；]/).map((seg) => {
+        const [name, artist] = String(seg).split('|').map((x) => String(x || '').trim());
+        return name ? { name, ...(artist ? { artist } : {}) } : null;
+      }).filter(Boolean).slice(0, 20);
+      if (items.length) {
+        return {
+          hit: true,
+          cap: 'play.batch',
+          cluster: 'play.song',
+          tool: 'netease_play',
+          args: { songs: items },
+          score: 1,
+          margin: 1,
+          how: 'mark',
+          top: [{ id: 'play.batch', score: 1 }],
+        };
+      }
+    }
+    if (mk.kind === 'P' && p[0]) {
+      return {
+        hit: true,
+        cap: 'playlist.hot',
+        cluster: 'playlist.hot',
+        tool: 'netease_play',
+        args: {
+          playlistSubject: { subject: p[0], flavor: p[1] || '', start: p[2] || '' },
+          text: mk.body,
+        },
+        score: 1,
+        margin: 1,
+        how: 'mark',
+        top: [{ id: 'playlist.hot', score: 1 }],
+      };
+    }
+  }
 
   /* 0) 「三首都放 / 这三首都排上」——没点名，但「都 + 首」指的是上一句列的歌。
      2026-12-11 现场：他说「三首都放」，ASR 听成「三首都话」，SELECTION_RE 不认，
@@ -1359,17 +1458,23 @@ function logRoute(rec) {
 /* ---------------- 对外：两个工具 ---------------- */
 export const DO_DECL = {
   name: 'netease_do',
-  description: '听歌助手。听歌的话都走这里，text 传纠错后的原话；能判断就带 route 和对应字段，不确定就只传 text。',
+  description: '听歌助手。**先把语音错字、同音字改成正确写法，再判断这句话要的是「单曲」还是「歌单」**；'
+    + 'text 第一行写标记，第二行起写纠正后的原话。\n'
+    + '单曲标记：[S]歌名|歌手（歌手可空，如 [S]告白气球|周杰伦、[S]起风了|）\n'
+    + '多首标记：[B]歌名1|歌手1;歌名2|歌手2;…（一次 2 首以上用它，最多 20 首，按播放顺序写）\n'
+    + '歌单标记：[P]主体|口味|起点（后两项可空，如 [P]吴语|、[P]经典戏曲|、[P]周杰伦||告白气球）\n'
+    + '「主体」可以是曲风、方言、歌手、热歌、老歌；越小众的曲风/方言越要走歌单，例如吴语、评弹、沪语。\n'
+    + '歌单标记只判到「要一批歌」这一层，具体挑哪张歌单、哪个音源、加多少首由后台决定，你不要填。\n'
+    + '纠正只改错别字和同音字，保留动词、语序和「从…开始」这类限定；拿不准就别写标记，只传纠正后的原话。',
   parameters: {
     type: 'object',
     properties: {
-      text: { type: 'string', description: '用户原话；只纠正语音识别错别字，保留动词、语序和「从…开始」等限定，不要改写或缩写' },
+      text: { type: 'string', description: '第一行是标记（[S]… 或 [P]…），第二行起是纠正错别字后的用户原话；判断不了就不写标记，只传原话' },
       now: { type: 'string', description: '可选：在放什么/第几秒' },
       route: {
         type: 'string',
-        enum: ['artist_all', 'artist_start', 'artist_one', 'song'],
-        description: '可选。由你判断后填：某歌手的歌=artist_all；某歌手的歌从某首开始=artist_start；'
-          + '某歌手的一首歌=artist_one；具体一首歌/某歌手的某首歌=song。拿不准不要填。',
+        enum: ['artist_all', 'artist_start', 'artist_one', 'song', 'playlist'],
+        description: '可选。有标记时不用填；没有标记时按你判断填：整批歌/歌手歌单/曲风/方言=playlist，具体一首歌=song，其余细分用 artist_all / artist_start / artist_one。',
       },
       artist: { type: 'string', description: '可选：route 对应的歌手名；必须是原句里出现的名字' },
       song: { type: 'string', description: '可选：route=song 时具体歌名；必须是原句里出现的歌名' },
@@ -1379,6 +1484,21 @@ export const DO_DECL = {
   },
   tags: ['act'],
 };
+
+/* 第一级标记：模型只判「单曲 / 歌单」，后台按标记直接分派，不再猜语义。
+   第一行 [S]歌名|歌手 或 [P]主体|口味|起点；第二行起是纠正后的原话。 */
+function takeMark(text) {
+  const raw = String(text || '');
+  const lines = raw.split(/\r?\n/);
+  const head = String(lines[0] || '').trim();
+  const m = head.match(/^\[(S|P|B)\]\s*(.*)$/i);
+  if (!m) return null;
+  const kind = m[1].toUpperCase();
+  /* B 里面用 ; 分隔每首，不能按 | 切散。 */
+  const parts = kind === 'B' ? [String(m[2] || '')] : String(m[2] || '').split('|').map((x) => x.trim());
+  const body = lines.slice(1).join('\n').trim();
+  return { kind, parts, body, raw: body || raw };
+}
 
 /* 大模型先判、后台复核：字段必须真的出现在原句里，冲突就整条作废，回退原路由。 */
 const PLAN_ROUTES = new Set(['artist_all', 'artist_start', 'artist_one', 'song']);
@@ -1469,7 +1589,8 @@ export function makeIntentTools(world, allTools) {
     ...DO_DECL,
     handler: async (args) => {
       const text = String((args && args.text) || '').trim();
-      const plan = planFromArgs(args, text);
+      /* 有第一级标记时，标记优先：route 字段再填也别把标记判的结果盖掉。 */
+      const plan = takeMark(text) ? null : planFromArgs(args, text);
       const r = plan || await routeText(text, cfg(), allTools);
       if (plan) {
         logRoute({ text, hit: true, how: 'llm', cap: plan.cap, route: String(args.route || ''), tool: plan.tool, args: plan.args });
