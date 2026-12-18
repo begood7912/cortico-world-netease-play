@@ -481,7 +481,8 @@ function hotQueryOf(q) {
   /* 4.0.33：曲风是一级，经典/最新只是二级。genre.js 里统一认，避免这里再写死「经典→老歌」。
      认不出的主体（吴语、评弹、沪语…）原样当搜索词，不再一律塞回「热门歌曲」。 */
   const label = hotLabel(str(q));
-  if (label) return label;
+  /* 4.0.33：各平台标题更常用「英文歌」；「英语歌」原词会漏掉一大批大歌单，统一按英文搜。 */
+  if (label) return label.replace(/英语歌/g, '英文歌').replace(/英语/g, '英文');
   const raw = str(q).trim().replace(/[。！？!?，,]/g, '').slice(0, 20);
   return raw || '热门歌曲';
 }
@@ -516,13 +517,22 @@ function hotRanked(list, query) {
     : generic ? null
       : new RegExp(raw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
   const avoid = rule ? rule.avoid : null;
+  /* 4.0.33：经典/最新只是二级口味，能加分但不作硬门槛；没有带口味的歌单时照样按一级曲风/语言选。 */
+  const flavorWant = rule && rule.flavor === '经典' ? /经典|怀旧|金曲|老歌/
+    : rule && rule.flavor === '最新' ? /最新|新歌|2026|热播/ : null;
   const score = (p) => {
     const title = str(p && p.title);
     if (need && !need.test(title)) return -1e9;
     const hit = terms.reduce((n, t) => n + (title.includes(t) ? 1 : 0), 0);
     const play = Number(p && p.playCount) || 0;
+    const cnt = Number(p && p.count) || 0;
     /* 标题命中优先，其次播放量；播放量取对数，避免一个 10 亿的标题党压掉贴题歌单。 */
-    let s = hit * 100 + Math.log10(play + 1);
+    let s = Math.min(hit, 3) * 100 + Math.log10(play + 1) * 3;
+    if (flavorWant && flavorWant.test(title)) s += 40;
+    /* 4.0.33：歌单太薄（40 多首就自称「经典大全」）不加分；100~150 首给足权重；
+       上千首的搬运合集通常杂，压一档，避免把真的精选单挤掉。 */
+    s += Math.min(cnt, 150) / 10;
+    if (cnt > 800) s -= 250;
     /* 戏曲别被「古风戏曲 / 戏腔流行」冒充；这种降权但仍可用，避免真没货时硬失败。 */
     if (avoid && avoid.test(title)) s -= 60;
     return s;
@@ -756,6 +766,27 @@ export async function pickHotPlaylist(cfg, { query = '', limit = 100 } = {}) {
  *   · 没登记的主体 → 先按歌手找歌单（找得到说明确实有这张单），找不到再按这个词搜歌单；
  *   · 带「从某首开始」时只对歌手生效，曲风歌单不硬拆。
  */
+/** 指定音源挑热门歌单（4.0.34 补充）：QQ 登录失效/整张放不出来时，按用户口径直接换酷狗，
+ *  酷狗也不行再换网易云。会员有效就用整张，没有会员才只在免费曲目里抽。 */
+export async function pickSrcPlaylist(cfg, { query = '', src = '', limit = 100, freeOnly = null } = {}) {
+  const s = str(src);
+  if (!s) return { ok: false, error: '没给音源' };
+  const q = hotQueryOf(query);
+  const cand = await hotCandidate(cfg, s, q);
+  if (!cand) return { ok: false, error: `${HOT_SRC_NAME[s] || s}没找到合适的歌单` };
+  let free = freeOnly === null || freeOnly === undefined
+    ? true
+    : freeOnly !== false;
+  if (freeOnly === null || freeOnly === undefined) {
+    try {
+      const acct = await hotAccount(cfg, s);
+      if (acct && acct.login === true && acct.vip === true) free = false;
+    } catch { /* 查不到会员就按免费挑，至少不会全落 VIP */ }
+  }
+  const got = hotResult(cand, Math.max(1, Math.min(Number(limit) || 100, 300)), free, q);
+  return got || { ok: false, error: `${HOT_SRC_NAME[s] || s}这张歌单没有可播放的曲目` };
+}
+
 export async function pickSubjectPlaylist(cfg, { subject = '', flavor = '', start = '' } = {}) {
   const s = str(subject).trim().slice(0, 20);
   if (!s) return { ok: false, error: '没听清想听哪一类' };

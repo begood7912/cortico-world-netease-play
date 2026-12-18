@@ -19,6 +19,7 @@ import { neteaseUrl, neteaseResolve, neteaseMetaById, kugouUrl, kugouClientUrl, 
 import { openInClient as qishuiOpenInClient, clientPresent as qishuiClientPresent, loginState as qishuiLoginState, trackDetail as qishuiTrackDetail } from './qishui.js';
 import { rememberCover, coverBatch } from './covers.js';
 import { qqSearch, qqVkey, qqTierOf, qqLoggedIn } from './qqpanel.js';
+import { markAuthLost } from './authlost.js';
 import { rememberAlt, rememberBad, altLabel } from './songalts.js';
 import { resolveIdentity } from './identity.js';
 import { fillTrackDuration, getTrack, listTracks, purgeCrossSourceId, needsVerify, putTrack } from './trackdb.js';
@@ -733,30 +734,35 @@ export async function playOnce(cfg, s, by, backendId, opts = {}) {
       /* 4.0.0（用户口径）：QQ 票据失效 / 只给试听时，不要只丢一句错误就算完 ——
          把 needLogin 带上去，让面板出文字提示 + 语音提醒（不再主动弹浏览器）。 */
       const qqNeedLogin = Boolean(got && got.needLogin);
+      /* 4.0.34 补充（用户现场）：cookie 过期时 uin 还在配置里，最前面的 qqLoggedIn 只会判「有没有」，
+         看不出来已经失效；但服务端回执里的 uin 会缺省/为 0。这里用它补一刀，
+         别再把「登录失效」误判成「这首歌没版权」。 */
+      const respUin = String((got && got.uin) || '').replace(/^o/i, '');
+      const acctUin = String((c && c.qqUin) || '').replace(/^o/i, '');
+      const uinMismatch = Boolean(acctUin && (!respUin || respUin !== acctUin));
+      const qqLoginLost = qqNeedLogin || uinMismatch;
       /* 0.2.83（用户口径）：qqVkey 自己就会「要的档 → 128k → 试听档」往下掉；
          掉到试听档说明会员/版权只管这 60 秒。
          4.0.27（用户口径「应该直接换源播放」）：不再直接把这 60 秒放出去 ——
          先当「QQ 放不了」交回上层（playOnBackend）去跨源找整首；跨源也没换到时，
          上层会带 allowPreview 再回来放这段试听，并说明 QQ 只给了 60 秒。 */
       if (got.ok && got.preview && !allowPreview) {
-        /* 0.3.x：qqVkey 落到试听档时会先核会员 —— vip.ok && expired 才是真到期；
-           否则是票据（qm_keyst）没被服务端认，文案要说对，别一律甩「VIP 到期」。 */
+        /* 0.3.x：qqVkey 落到试听档时会先核会员 —— vip.ok && expired 才是真到期。
+           4.0.34（用户实证）：会员有效时 QQ 也可能只给 60 秒，那是没版权；
+           4.0.34 补充：但如果服务端回执里的 uin 对不上，优先判成登录失效，别误说成没版权。 */
         const vip = (got.recheck && got.recheck.vip) || {};
         const expired = Boolean(vip.ok && vip.expired);
-        /* 会员还在有效期内却只给试听 = 票据（qm_keyst）废了，不是没会员。
-           这时即使 qqVkey 那边因为 60 秒冷却没把 needLogin 带回来（qqNeedLogin=false），
-           也要按会员数据自己判一次 —— 否则提示会降级成「只拿到试听片段」，把原因说错。 */
         const vipValid = Boolean(vip.ok && !vip.expired);
         const vipEnd = String(vip.endDate || vip.endAt || '');
-        /* 4.0.27（用户口径：「会员有效的情况下要正确返回『会员登录已失效，请重新登录』，
-           而且既要说已用其他源播了、也要带这句重新登录的提示」）：
-           文案不再写「只能试听 60 秒」——这版要么整首换源放，要么才回退试听，
-           「只能试听」这句放在换源成功的结果上就是错的。 */
         const txt = expired
           ? `《${title}》QQ 音乐 VIP 已到期${vipEnd ? `（${vipEnd}）` : ''}，请续费后重新登录`
-          : vipValid
-            ? `《${title}》QQ 音乐会员登录已失效，请重新登录（会员本身到 ${vipEnd || '未过期'} 仍有效）`
-            : `《${title}》QQ 音乐登录已失效，请重新登录`;
+          : qqLoginLost
+            ? (vipValid
+              ? `《${title}》QQ 音乐会员登录已失效，请重新登录（会员本身到 ${vipEnd || '未过期'} 仍有效）`
+              : `《${title}》QQ 音乐登录已失效，请重新登录`)
+            : `《${title}》QQ 音乐只给 60 秒试听：这个版本没有完整版权，已换源找整首`;
+        /* 4.0.34 补充：真判成登录失效时记一笔，下一次起播最前面就能直接换源，不必再等这一轮。 */
+        if (qqLoginLost) { try { markAuthLost('qq', txt); } catch { /* 记账失败不影响换源 */ } }
         return finish({
           ok: false,
           error: txt,
@@ -768,7 +774,7 @@ export async function playOnce(cfg, s, by, backendId, opts = {}) {
           /* 4.0.27：让上层知道「这不是真失败，是只给试听」——跨源失败后可以回来放这 60 秒。 */
           previewOnly: true,
           vipExpired: expired,
-          needLogin: Boolean(qqNeedLogin || vipValid),
+          needLogin: Boolean(qqLoginLost),
           vipEnd: expired ? '' : vipEnd,
           recheck: got.recheck || null,
         });

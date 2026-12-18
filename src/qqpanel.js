@@ -83,9 +83,12 @@ export const qqKeyst = (cfg) => str(cfg && cfg.qqKeyst);
 export const qqEuIn = (cfg) => str(cfg && cfg.qqEuIn);
 export const qqGuid = (cfg) => str(cfg && cfg.qqGuid);
 
-/** 4.0.29（用户口径）：QQ 到底有没有登录（uin + qm_keyst 都在才算）。 */
+/** 4.0.29（用户口径）：QQ 到底有没有登录（uin + qm_keyst 都在才算）。
+ *  4.0.34 补充：票据存在不等于有效 —— 已经被判失效时也算没登录，起播层才会直接换源。 */
 export function qqLoggedIn(cfg) {
-  return Boolean(qqUin(cfg) && qqKeyst(cfg));
+  if (!qqUin(cfg) || !qqKeyst(cfg)) return false;
+  try { if (authLostOf('qq')) return false; } catch { /* 读不到标记就按有票据算 */ }
+  return true;
 }
 
 /** 音质 → filename 前缀。跟「MPV·酷狗」的音质下拉保持同一套档位。 */
@@ -586,6 +589,8 @@ export async function qqVkey(cfg, mid, opts = {}) {
     url: h.r.url,
     code: h.r.code,
     msg: h.r.msg,
+    /* 4.0.34 补充：服务端回执里的 uin —— 登录失效时它会缺省/为 0，用来区分「没版权」还是「登录掉了」。 */
+    uin: h.r.uin,
     tried: attempts.map((x) => x.filename),
     ...routeExtra,
     ...extra,
@@ -747,7 +752,9 @@ async function qqPreviewRecheck(cfg) {
   out.relogin = await qqRefreshLogin(cfg, { allowOpen: false });
   const ok = Boolean(out.relogin && out.relogin.ok && out.relogin.changed);
   out.retried = ok;
-  out.needLogin = !ok;
+  /* 4.0.34：会员接口能读到「未到期」，只说明票据有效，不等于这首有完整版权。
+     QQ 对没版权的歌也会给 RS02 的 60 秒试听；这种不能再说成登录失效。 */
+  out.needLogin = !ok && !(vip.ok && !vip.expired);
   return out;
 }
 

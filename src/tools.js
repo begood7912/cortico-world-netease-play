@@ -50,7 +50,8 @@ import { chartSourceOf, chartIdsOf } from './chart.js';
 /* 4.0.38：「现在建议听什么」走这条 —— 小时涨幅优先，没基线退回日涨幅 */
 import { pickHourRiser } from './chartrise.js';
 import { risePicks } from './risepick.js';
-import { pickHotPlaylist, pickArtistPlaylist, pickSubjectPlaylist, savePickPage } from './playlistpanel.js';
+import { pickHotPlaylist, pickArtistPlaylist, pickSubjectPlaylist, pickSrcPlaylist, savePickPage } from './playlistpanel.js';
+import { qqLoggedIn } from './qqpanel.js';
 import { rememberPlaylist } from './playlistlast.js';
 
 /**
@@ -78,40 +79,86 @@ function hotPickLine(n, freeOnly, firstTitle) {
   return `先默认加了 ${n} 首${freeOnly ? '免费歌' : ''}，第一首《${firstTitle}》已经开始放了。要整张全部加进来，再发一句「全部加进来」就行。`;
 }
 
-/* 4.0.31：热门歌单 / 歌手歌单共用同一条起播与入队链路。 */
-export async function startPlaylistPick(c, got) {
+/* 4.0.31：热门歌单 / 歌手歌单共用同一条起播与入队链路。
+   4.0.34 补充（2026-12-18，用户口径）：QQ 登录失效或某首被版权挡住时，不再整张停下来：
+   先跳过这一首，仍放不出来就整张换酷狗，酷狗也不行再换网易云。 */
+export async function startPlaylistPick(c, got, opts = {}) {
+  const r = await startPlaylistPickOnce(c, got, opts);
+  if (opts.out && typeof opts.out === 'object') Object.assign(opts.out, r);
+  return r.message;
+}
+
+async function startPlaylistPickOnce(c, got, opts = {}) {
+  const depth = Number(opts.depth) || 0;
   if (!got || !got.ok || !got.songs.length) {
-    return `${got && got.error ? got.error : '没挑到合适的歌单'}，换一句话再喊我一次。`;
+    return { ok: false, message: `${got && got.error ? got.error : '没挑到合适的歌单'}，换一句话再喊我一次。` };
   }
   /* 先把这次 AI 选择的搜索词、四家结果、已打开歌单和曲目写进页面快照，
      再写「上次歌单」；这样页面轮询看到上次变了时，快照已经是对的，
      搜索框会变成这次的关键词，左栏也直接跳到这张歌单。 */
-  try { await savePickPage(c, got); } catch { /* 快照失败不挡起播 */ }
-  rememberPlaylist({
-    src: got.src, id: got.playlistId, title: got.playlistTitle,
-    cover: got.playlistCover, creator: got.playlistCreator, count: got.playlistCount,
-    kw: got.kw,
-  });
+  const src = String(got.src || '');
+  /* QQ 没登录时连取链都不用试，直接换源，省掉一轮 60 秒试听的误判。 */
+  const qqDead = src === 'qq' && !qqLoggedIn(c);
+  if (!qqDead) {
+    try { await savePickPage(c, got); } catch { /* 快照失败不挡起播 */ }
+    rememberPlaylist({
+      src: got.src, id: got.playlistId, title: got.playlistTitle,
+      cover: got.playlistCover, creator: got.playlistCreator, count: got.playlistCount,
+      kw: got.kw,
+    });
+  }
   const backend = `mpv-${got.src}`;
   let first = null;
   let firstTitle = '';
   let usedIdx = 0;
-  for (let i = 0; i < Math.min(3, got.songs.length); i += 1) {
+  /* 先试 3 首：某首被版权/试听挡住就跳过它继续试下一首；
+     同时允许跨源找整首，别把「QQ 只给 60 秒」当成整张歌单都放不了。 */
+  const tryMax = Math.min(3, got.songs.length);
+  let tried = qqDead ? 1 : 0;
+  for (let i = 0; i < tryMax && !qqDead; i += 1) {
+    tried = i + 1;
     const oldMode = c.mpvListMode;
     c.mpvListMode = 'clear';
     try {
-      first = await playOnBackend(c, { ...got.songs[i], origin: 'db' }, 'ai', backend, { enqueue: false, listMode: 'clear' });
+      first = await playOnBackend(c, { ...got.songs[i], origin: 'db' }, 'ai', backend, {
+        enqueue: false, listMode: 'clear', crossSource: true,
+      });
     } finally {
       c.mpvListMode = oldMode;
     }
     if (first && first.ok) {
+      /* 4.0.34 补充：单首虽然放出来了，但实际是跨源换到别家播的（switchedFrom 指向当前后端），
+         说明这张 QQ/酷狗歌单本身放不了；别继续拿它的曲目入队，整张换源。 */
+      if (first.switchedFrom === backend && (src === 'qq' || src === 'kugou')) {
+        first = { ...first, ok: false, playlistSwitch: true };
+        break;
+      }
       usedIdx = i;
       firstTitle = String(got.songs[i].name || got.songs[i].title || '');
       break;
     }
   }
   if (!first || !first.ok) {
-    return `第一首没放出来（${(first && first.message) || '取链失败'}），换一句话再喊我一次。`;
+    const why = (first && first.message) || (qqDead ? 'QQ 音乐登录已失效' : '取链失败');
+    /* QQ 放不出来：整张换酷狗；酷狗再失败会由下面的递归继续换网易云。 */
+    if (!qqDead && depth < 2 && src === 'qq') {
+      const alt = await pickSrcPlaylist(c, { query: got.kw, src: 'kugou', limit: 100 });
+      if (alt && alt.ok) {
+        const rr = await startPlaylistPickOnce(c, alt, { depth: depth + 1 });
+        if (rr.ok) return { ok: true, message: `QQ 音乐这次放不出来，已换到酷狗。\n\n${rr.message}`, used: rr.used };
+        /* 酷狗那层已经继续试过网易云了，不再在 QQ 这层重复试。 */
+        return rr;
+      }
+    }
+    /* 酷狗放不出来（或 QQ 换酷狗也没换成）：再换网易云。 */
+    if (depth < 2 && (src === 'qq' || src === 'kugou')) {
+      const alt = await pickSrcPlaylist(c, { query: got.kw, src: 'netease', limit: 100 });
+      if (alt && alt.ok) {
+        const rr = await startPlaylistPickOnce(c, alt, { depth: depth + 1 });
+        if (rr.ok) return { ok: true, message: `这张歌单放不出来，已换到网易云。\n\n${rr.message}`, used: rr.used };
+      }
+    }
+    return { ok: false, message: `前 ${tried} 首都没放出来（${why}），换一句话再喊我一次。` };
   }
   const picked = got.songs.slice();
   const rest = got.rest.slice();
@@ -127,12 +174,14 @@ export async function startPlaylistPick(c, got) {
     added: picked.length,
     rest,
   };
-  void queueHotRest(c, picked.slice(0, usedIdx).concat(picked.slice(usedIdx + 1)), backend);
+  /* 跳过前面放不出来的那些，只把当前这首之后的排进队列，免得反复取链拖慢入队。 */
+  void queueHotRest(c, picked.slice(usedIdx + 1), backend);
   const wantStart = String(got.startSong || '').trim();
+  const skipLine = usedIdx > 0 ? `前 ${usedIdx} 首因版权或只给试听放不了，已跳过，` : '';
   const startLine = wantStart && got.startFound
     ? `先默认加了 ${picked.length} 首，按你说的从《${firstTitle}》开始放。要整张全部加进来，再发一句「全部加进来」就行。`
     : `${wantStart ? `这张歌单里没找到《${wantStart}》，` : ''}${hotPickLine(picked.length, got.freeOnly, firstTitle)}`;
-  return `这张歌单一共 ${got.total} 首。\n\n` + startLine;
+  return { ok: true, message: `这张歌单一共 ${got.total} 首。\n\n` + skipLine + startLine, used: got, firstTitle, added: picked.length };
 }
 
 

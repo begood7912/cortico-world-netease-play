@@ -1746,15 +1746,17 @@ export async function panelInvoke(cfg, panel, method, args, ctx, worldIn) {
         limit: Math.max(1, Math.min(Number(a.limit) || 100, 300)),
       });
       if (!got || !got.ok) return { ok: false, message: (got && got.error) || '没挑到合适的热门歌单' };
-      const message = await startPlaylistPick(c, got);
+      const out = {};
+      const message = await startPlaylistPick(c, got, { out });
+      const used = (out && out.used) || got;
       return {
         ok: true,
         message,
-        src: got.src,
-        playlistTitle: got.playlistTitle,
-        total: got.total,
-        count: got.songs.length,
-        first: got.songs[0] && got.songs[0].name,
+        src: used.src,
+        playlistTitle: used.playlistTitle,
+        total: used.total,
+        count: (out && out.added) || used.songs.length,
+        first: (out && out.firstTitle) || (used.songs[0] && used.songs[0].name),
       };
     }
     if (method === 'artistPlay') {
@@ -1766,15 +1768,17 @@ export async function panelInvoke(cfg, panel, method, args, ctx, worldIn) {
         startSong: String((a && a.startSong) || '').trim(),
       });
       if (!got || !got.ok) return { ok: false, message: (got && got.error) || '没挑到合适的歌手歌单' };
-      const message = await startPlaylistPick(c, got);
+      const out = {};
+      const message = await startPlaylistPick(c, got, { out });
+      const used = (out && out.used) || got;
       return {
         ok: true,
         message,
-        src: got.src,
-        playlistTitle: got.playlistTitle,
-        total: got.total,
-        count: got.songs.length,
-        first: got.songs[0] && got.songs[0].name,
+        src: used.src,
+        playlistTitle: used.playlistTitle,
+        total: used.total,
+        count: (out && out.added) || used.songs.length,
+        first: (out && out.firstTitle) || (used.songs[0] && used.songs[0].name),
       };
     }
     if (method === 'playAll') {
