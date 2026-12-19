@@ -483,7 +483,7 @@ export class NeteasePlayWorld {
   /** 3.0.0（用户口径）：只说了歌手、没说歌名（「放周杰伦的歌」）——
    *  取这位歌手的 5 首（三家并发，按跨源命中排），交给 AI 弹「一、A｜二、B｜全部都放」。
    *  不是「放」，不写账本。 */
-  async searchArtistTop({ artist = '', limit = 5 } = {}) {
+  async searchArtistTop({ artist = '', limit = 5, src = '' } = {}) {
     const c = (this.ctx && this.ctx.cfg) || {};
     const want = String(artist || '').trim().slice(0, 40);
     if (!want) return { ok: false, items: [], error: '没给歌手' };
@@ -491,10 +491,12 @@ export class NeteasePlayWorld {
       .replace(/（/g, '(').replace(/）/g, ')')
       .replace(/\s+/g, '').trim();
     const w = norm(want);
-    const one = (src) => searchOne(c, { kw: want, page: 1, src }).catch(() => ({ col: { list: [] } }));
-    const [ne, kg, qq] = await Promise.all([one('netease'), one('kugou'), one('qq')]);
-    const SRC = ['netease', 'kugou', 'qq'];
-    const pools = [ne, kg, qq].map((r) => ((r && r.col && r.col.list) || []));
+    /* 点名音源时只搜这一家，不跨源兜底。 */
+    const sources = src ? [src] : ['netease', 'kugou', 'qq', 'qishui'];
+    const one = (s) => searchOne(c, { kw: want, page: 1, src: s }).catch(() => ({ col: { list: [] } }));
+    const results = await Promise.all(sources.map(one));
+    const SRC = sources;
+    const pools = results.map((r) => ((r && r.col && r.col.list) || []));
     /* 歌手比歌名好判：搜出来的条目里 artist 含他就算（合唱也算），
        去重按歌名，排序照 searchVersions 那套「几个源都有 → 名次靠前」。 */
     const agg = new Map();

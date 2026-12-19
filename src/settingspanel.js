@@ -12,7 +12,7 @@
  * （云端的 setCloudHint 也是同一个道理）。
  */
 import { options as playlistOptions, nameById } from './playlists.js';
-import { modelNames, EMBED_KIND, CHAT_KIND } from './ollama.js';
+import { modelNames, EMBED_KIND, CHAT_KIND, cloudModelName } from './ollama.js';
 import { promptDefaults } from './prompts.js';
 import { chartOptions, chartNames, joinChartIds, parseChartIds, MAX_CHARTS } from './charts.js';
 /* 0.1.37（用户口径）：设置页「听歌设置」卡只对网易云客户端有效，
@@ -137,6 +137,10 @@ export function settingsSnapshot(cfg, language, ctx) {
       return got || chartNames(parseChartIds(values.chainCharts));
     })(),
     chainChartMax: MAX_CHARTS,
+    /* 4.0.36（用户口径 2026-12-19）：设置页「模型与语音」折叠摘要要能显示云端模型名。
+       云端模型不在 SETTING_KEYS 里（设置页 schema 已删、改在「模型」页签填），
+       所以单独给一份，别让摘要把「云端已配」误写成「没选模型」。 */
+    cloudModel: cloudModelName(c),
     options: settingsOptions(language, c),
     // 0.16.52：六段提示词的默认文案 —— 前端拿它当输入框占位符，也给「还原默认」用
     promptDefaults: promptDefaults(),

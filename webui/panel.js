@@ -8649,16 +8649,16 @@ ctl.append(srcRow, btnRow, altRow, volWrap, progWrap);
             title: zh ? '模型与语音' : 'Model & voice',
             en: 'models & tts',
             desc: zh
-              ? '模型从哪来、用哪个、显存怎么省，以及用哪种方式出声。这一块改完第一次调用会重新加载模型，会多等几秒。'
-              : 'Where the model comes from, which one to use, and how she speaks.',
+              ? '聊天模型从哪来、用哪个，以及用哪种方式出声。向量服务已经单独放到下一张卡，和这里的「模型来源」互不影响。'
+              : 'Where the chat model comes from, which one to use, and how she speaks. Embeddings now have their own card and are independent of this source switch.',
             items: [
               /* 4.0.31（用户口径 2026-12-15）：「跟随当前已加载模型」放到这张卡最上面第一条。 */
               { key: 'followLoadedModel', kind: 'bool' },
               { key: 'modelSource', kind: 'select' },
-              { key: 'ollamaUrl', kind: 'line' },
-              { key: 'embedModel', kind: 'select' },
-              { key: 'vramMode', kind: 'select' },
-              { key: 'chatModel', kind: 'select' },
+              /* 4.0.36（用户口径 2026-12-19）：本机聊天这几项单独框起来，
+                 明确只在本机来源时有效；向量服务已经搬到下面独立的第④张卡。 */
+              { key: 'vramMode', kind: 'select', group: 'localChat', groupLabel: zh ? '本机聊天 · 仅“模型来源 = 本机 Ollama”时有效' : 'Local chat only' },
+              { key: 'chatModel', kind: 'select', group: 'localChat' },
               /* 0.1.07：选项不再写死，改成从后端登记表（settingsOptions.ttsEngine）取，
                  以后加引擎只改后端一处。音色紧跟引擎后面，地址放最后。
                  0.1.08（用户口径）：音色框只在「这一路真有多个音色可选」时才出现 ——
@@ -8671,6 +8671,18 @@ ctl.append(srcRow, btnRow, altRow, volWrap, progWrap);
               },
               { key: 'ttsVoice', kind: 'select', showIf: (_v, o) => o.ttsVoicePickable === true },
               { key: 'ttsUrl', kind: 'line', showIf: (_v, o) => o.ttsUrlNeeded !== false },
+            ],
+          },
+          {
+            id: 'embed',
+            title: zh ? '向量服务（独立）' : 'Embedding service',
+            en: 'vector / embeddings',
+            desc: zh
+              ? '只给「今天听点什么」推荐、相似度、AI 点歌用。它始终走本机 Ollama，和上面「模型来源」选本机还是云端无关；就算聊天切到云端，这里也要留着。'
+              : 'Used only for recommendations, similarity and AI song picking. Always local Ollama; independent of the chat model source.',
+            items: [
+              { key: 'ollamaUrl', kind: 'line' },
+              { key: 'embedModel', kind: 'select' },
             ],
           },
         ];
@@ -9113,6 +9125,11 @@ ctl.append(srcRow, btnRow, altRow, volWrap, progWrap);
             return zh
               ? `${src}${m ? ' · ' + m : ' · 没选模型'} · 出声：${v.ttsUrl ? '已配' : '未配'}`
               : `${src}${m ? ' · ' + m : ' · no model'} · tts: ${v.ttsUrl ? 'set' : 'none'}`;
+          }
+          if (id === 'embed') {
+            return zh
+              ? `向量：${v.embedModel || '没选模型'} · 地址：${v.ollamaUrl || '默认 127.0.0.1:11434'} · 只影响推荐 / 相似度 / AI 点歌`
+              : `embed: ${v.embedModel || 'none'} · ${v.ollamaUrl || 'default 127.0.0.1:11434'}`;
           }
           return '';
         };

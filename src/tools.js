@@ -90,6 +90,7 @@ export async function startPlaylistPick(c, got, opts = {}) {
 
 async function startPlaylistPickOnce(c, got, opts = {}) {
   const depth = Number(opts.depth) || 0;
+  const strict = opts.strictSrc === true;
   if (!got || !got.ok || !got.songs.length) {
     return { ok: false, message: `${got && got.error ? got.error : '没挑到合适的歌单'}，换一句话再喊我一次。` };
   }
@@ -121,7 +122,7 @@ async function startPlaylistPickOnce(c, got, opts = {}) {
     c.mpvListMode = 'clear';
     try {
       first = await playOnBackend(c, { ...got.songs[i], origin: 'db' }, 'ai', backend, {
-        enqueue: false, listMode: 'clear', crossSource: true,
+        enqueue: false, listMode: 'clear', crossSource: !strict,
       });
     } finally {
       c.mpvListMode = oldMode;
@@ -140,6 +141,8 @@ async function startPlaylistPickOnce(c, got, opts = {}) {
   }
   if (!first || !first.ok) {
     const why = (first && first.message) || (qqDead ? 'QQ 音乐登录已失效' : '取链失败');
+    /* 用户点名音源：放不出来就报这个源，不偷偷换到别家。 */
+    if (strict) return { ok: false, message: `${src} 源前 ${tried} 首都没放出来（${why}），没有换到别家。` };
     /* QQ 放不出来：整张换酷狗；酷狗再失败会由下面的递归继续换网易云。 */
     if (!qqDead && depth < 2 && src === 'qq') {
       const alt = await pickSrcPlaylist(c, { query: got.kw, src: 'kugou', limit: 100 });
@@ -744,11 +747,13 @@ export function perCallBackend(raw) {
     netease: 'mpv-netease',
     kugou: 'mpv-kugou',
     qq: 'mpv-qq',
+    qishui: 'mpv-qishui',
     /* 0.2.87（用户口径）：QQ 默认走 MPV；只有明确说「用 QQ 客户端放」才落到客户端档。 */
     'qq-client': 'qq-client',
     'mpv-netease': 'mpv-netease',
     'mpv-kugou': 'mpv-kugou',
     'mpv-qq': 'mpv-qq',
+    'mpv-qishui': 'mpv-qishui',
   }[v] || '';
 }
 
@@ -793,6 +798,14 @@ const SOURCE_ALIASES = {
   客户端qq: 'qq-client',
   qq音乐客户端: 'qq-client',
   qqmusic客户端: 'qq-client',
+  /* 汽水只有 MPV 后端，没有客户端档。 */
+  qishui: 'mpv-qishui',
+  汽水: 'mpv-qishui',
+  汽水音乐: 'mpv-qishui',
+  mpvqishui: 'mpv-qishui',
+  qishuimpv: 'mpv-qishui',
+  汽水mpv: 'mpv-qishui',
+  mpv汽水: 'mpv-qishui',
 };
 
 function fmtReco(items, source) {  const tag = source === 'weather' ? '（按天气）' : '（按听歌历史）';
@@ -953,17 +966,21 @@ export function makeTools(world) {
           const flavor = String(args.playlistSubject.flavor || '').trim();
           const start = String(args.playlistSubject.start || '').trim();
           const limit = Math.max(1, Math.min(Number(args.limit) || 100, 300));
-          const got = await pickSubjectPlaylist(c, { subject, flavor, start });
+          const pickSrc = String(args.playlistSubject.src || args.source || '').trim();
+          const got = await pickSubjectPlaylist(c, { subject, flavor, start, src: pickSrc });
           if (!got || !got.ok) {
             return `没找到「${subject}」的歌单，换个说法或者说一首具体的歌名。`;
           }
-          return startPlaylistPick(c, got);
+          return startPlaylistPick(c, got, { strictSrc: Boolean(pickSrc) });
         }
         if (args.hotPlaylist && typeof args.hotPlaylist === 'object') {
           const want = String(args.hotPlaylist.query || '热门歌曲');
           const limit = Math.max(1, Math.min(Number(args.hotPlaylist.limit) || 100, 300));
-          const got = await pickHotPlaylist(c, { query: want, limit });
-          return startPlaylistPick(c, got);
+          const pickSrc = String(args.hotPlaylist.src || args.source || '').trim();
+          const got = pickSrc
+            ? await pickSrcPlaylist(c, { query: want, src: pickSrc, limit })
+            : await pickHotPlaylist(c, { query: want, limit });
+          return startPlaylistPick(c, got, { strictSrc: Boolean(pickSrc) });
         }
         /* 「全部加进来」：只补上一次没入队的尾巴，不再清空已经排好的那 100 首。 */
         if (args.playlistMore === true) {
@@ -982,14 +999,15 @@ export function makeTools(world) {
            取他 5 首让他挑（一、二、全部都放），不直接放。 */
         const onlyArtist = String(args.artist || '').trim();
         const startSong = String(args.startSong || '').trim();
+        const onlyArtistSrc = String(args.source || '').trim();
         if (!songs.filter((x) => x && (x.name || x.title)).length && onlyArtist) {
           /* 4.0.31（用户口径）：大模型判断「一首周杰伦的歌」时只放一首，
              不打开整张歌单；取这位歌手的第一首直接起播。 */
           if (args.one === true) {
             let top = null;
-            try { top = await world.searchArtistTop({ artist: onlyArtist, limit: 5 }); } catch { top = null; }
+            try { top = await world.searchArtistTop({ artist: onlyArtist, limit: 5, src: onlyArtistSrc }); } catch { top = null; }
             if (!top || !top.ok || !top.items.length) {
-              return `没搜到${onlyArtist}的歌（三家都没对上），换个写法或者给首歌名。`;
+              return `没搜到${onlyArtist}的歌（${onlyArtistSrc ? '这个源' : '三家都没对上'}），换个写法或者给首歌名。`;
             }
             const it = top.items[0];
             songs = [{
@@ -1002,15 +1020,17 @@ export function makeTools(world) {
             /* 4.0.31（用户口径 2026-12-16）：只点名歌手时，先找这位歌手的（原唱/热门/精选）歌单，
                直接整单起播；找不到歌单才退回原来的「取 5 首让他挑」。 */
             try {
-              const pl = await pickArtistPlaylist(c, { artist: onlyArtist, limit: 100, startSong });
-              if (pl && pl.ok && pl.songs && pl.songs.length) return startPlaylistPick(c, pl);
+              const pl = await pickArtistPlaylist(c, { artist: onlyArtist, limit: 100, startSong, src: onlyArtistSrc });
+              if (pl && pl.ok && pl.songs && pl.songs.length) {
+                return startPlaylistPick(c, pl, { strictSrc: Boolean(onlyArtistSrc) });
+              }
             } catch { /* 歌单取不到就退回单曲挑选 */ }
             let top = null;
-            try { top = await world.searchArtistTop({ artist: onlyArtist, limit: 5 }); } catch { top = null; }
+            try { top = await world.searchArtistTop({ artist: onlyArtist, limit: 5, src: onlyArtistSrc }); } catch { top = null; }
             if (!top || !top.ok || !top.items.length) {
-              return `没搜到${onlyArtist}的歌（三家都没对上），换个写法或者给首歌名。`;
+              return `没搜到${onlyArtist}的歌（${onlyArtistSrc ? '这个源' : '三家都没对上'}），换个写法或者给首歌名。`;
             }
-            const NAME = { netease: '网易云', kugou: '酷狗', qq: 'QQ' };
+            const NAME = { netease: '网易云', kugou: '酷狗', qq: 'QQ', qishui: '汽水' };
             const rows = top.items.map((it, i) => `${i + 1}. 《${it.name}》`
               + `${it.artist && it.artist !== onlyArtist ? ` — ${it.artist}` : ''}`
               + `${NAME[it.src] ? `（${NAME[it.src]}）` : ''}`);
@@ -1154,7 +1174,7 @@ export function makeTools(world) {
               const only = v.items[0];
               songs = [{ ...songs[0], name: only.name || want, artist: only.artist || '' }];
             } else if (v && v.ok && v.items.length) {
-              const NAME = { netease: '网易云', kugou: '酷狗', qq: 'QQ' };
+              const NAME = { netease: '网易云', kugou: '酷狗', qq: 'QQ', qishui: '汽水' };
               const rows = v.items.map((it, i) =>
                 `${i + 1}. ${it.artist || '未知歌手'}${NAME[it.src] ? `（${NAME[it.src]}）` : ''}`);
               const optChars = ['一', '二', '三'];
@@ -1276,7 +1296,7 @@ export function makeTools(world) {
                只报名字没带 ID → 先查「刚才搜过的清单」（lastsongs），命中就把源和 ID 补回来。 */
             const songSrcOf = (v) => {
               const s = String(v || '').trim().toLowerCase();
-              return (s === 'netease' || s === 'kugou' || s === 'qq') ? s : '';
+              return (s === 'netease' || s === 'kugou' || s === 'qq' || s === 'qishui') ? s : '';
             };
             let songSource = songSrcOf(one.source);
             const hasId = Boolean(base.id || base.hash || base.songmid || base.mixSongId);
@@ -2202,17 +2222,9 @@ export function makeTools(world) {
           const r = await ctlDo(c, 'volume', { volume: Math.max(0, Math.min(100, Math.round(v))) });
           return r && r.ok === false ? `没调成：${r.error || '播放器没响应'}` : `音量已调到 ${Math.round(v)}。`;
         }
-        /* 4.0.28（用户口径 2026-12-12）：自动推荐（接力点歌 chainPick）开着时，
-           「下一首 / 换一首」= **直接推荐下一首**并放上，不是把播放器队列往前切一首。
-           推荐挑不出来（池子空 / 模型不在）才退回原来的切歌。 */
-        if (action === 'next' && c.chainPick !== false && world && typeof world.playNextRecommend === 'function') {
-          const cur = playerSnapshot(c) || {};
-          const curTitle = String(cur.title || '').trim();
-          const nr = await world.playNextRecommend({ exclude: curTitle ? [curTitle] : [] });
-          if (nr && nr.ok) {
-            return `下一首给你挑了《${nr.name}》${nr.artist ? ` / ${nr.artist}` : ''}，已经放上了。`;
-          }
-        }
+        /* 2026-12-18（用户口径）：上一首 / 下一首 / 暂停 / 继续 是硬控制命令，
+           直接切播放器，不再被「自动推荐（接力点歌）」截成推荐。
+           自动推荐只在歌自然放完后的接力闸里走，不接管显式切歌。 */
         const r = await ctlDo(c, action, args || {});
         if (r && r.ok === false) return `没控制成：${r.error || r.message || '播放器没响应'}`;
         const label = {

@@ -680,11 +680,24 @@ async function artistCandidate(cfg, src, artist, wantSong = '') {
   return fallback;
 }
 
-export async function pickArtistPlaylist(cfg, { artist = '', limit = 100, startSong = '' } = {}) {
+export async function pickArtistPlaylist(cfg, { artist = '', limit = 100, startSong = '', src = '' } = {}) {
   const name = str(artist).trim().slice(0, 20);
   if (!name) return { ok: false, error: '没听清是哪位歌手' };
   const lim = Math.max(1, Math.min(Number(limit) || 100, 300));
   const wantSong = str(startSong).trim().slice(0, 40);
+
+  /* 4.0.35：点名音源时只在这家找这位歌手的歌单，不跨源。 */
+  if (src) {
+    let free = true;
+    try {
+      const acct = await hotAccount(cfg, src);
+      if (acct && acct.login === true && acct.vip === true) free = false;
+    } catch { /* 查不到会员就按免费挑 */ }
+    const cand = await artistCandidate(cfg, src, name, wantSong);
+    if (!cand) return { ok: false, error: `${HOT_SRC_NAME[src] || src}没找到${name}的歌单` };
+    const got = hotResult(cand, lim, free, name, wantSong);
+    return got || { ok: false, error: `${HOT_SRC_NAME[src] || src}这张歌单没有可播放的曲目` };
+  }
 
   const accts = {};
   for (const src of HOT_VIP_ORDER) accts[src] = await hotAccount(cfg, src);
@@ -787,19 +800,23 @@ export async function pickSrcPlaylist(cfg, { query = '', src = '', limit = 100, 
   return got || { ok: false, error: `${HOT_SRC_NAME[s] || s}这张歌单没有可播放的曲目` };
 }
 
-export async function pickSubjectPlaylist(cfg, { subject = '', flavor = '', start = '' } = {}) {
+export async function pickSubjectPlaylist(cfg, { subject = '', flavor = '', start = '', src = '' } = {}) {
   const s = str(subject).trim().slice(0, 20);
   if (!s) return { ok: false, error: '没听清想听哪一类' };
   const g = genreOf(s);
   if (g) {
     const query = flavor ? (hotLabel(`${flavor}${s}`) || s) : s;
-    return pickHotPlaylist(cfg, { query, limit: 100 });
+    return src
+      ? pickSrcPlaylist(cfg, { query, src, limit: 100 })
+      : pickHotPlaylist(cfg, { query, limit: 100 });
   }
   try {
-    const ar = await pickArtistPlaylist(cfg, { artist: s, limit: 100, startSong: start });
+    const ar = await pickArtistPlaylist(cfg, { artist: s, limit: 100, startSong: start, src });
     if (ar && ar.ok) return ar;
   } catch { /* 不是歌手就往下走 */ }
-  return pickHotPlaylist(cfg, { query: s, limit: 100 });
+  return src
+    ? pickSrcPlaylist(cfg, { query: s, src, limit: 100 })
+    : pickHotPlaylist(cfg, { query: s, limit: 100 });
 }
 
 /** AI 播完歌单后，把「搜什么 + 四家结果 + 已打开歌单 + 曲目」写进歌单页快照，

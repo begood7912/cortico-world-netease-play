@@ -54,7 +54,7 @@ import { compareSnap, ensureSnap, snapStatus, snapshotAllCharts } from './charts
    同步轮结束自动算一份落盘，这里只读。 */
 import { digestView, recomputeDigest, readDigest } from './crossup.js';
 /* 4.0.34（用户口径 2026-12-16）：歌单页 —— 四源搜歌单 / 看曲目 / 整单排队。 */
-import { searchPlaylists, playlistTracks, trackPlayArgs, pickArtistPlaylist, pickHotPlaylist } from './playlistpanel.js';
+import { searchPlaylists, playlistTracks, trackPlayArgs, pickArtistPlaylist, pickHotPlaylist, pickSrcPlaylist } from './playlistpanel.js';
 import { startPlaylistPick } from './tools.js';
 /* 4.0.36（用户口径 2026-12-16）：记住上次点开/播放的歌单（AI 热门歌单也写这一份）。 */
 import { readLastPlaylist, rememberPlaylist } from './playlistlast.js';
@@ -1664,7 +1664,7 @@ export async function panelInvoke(cfg, panel, method, args, ctx, worldIn) {
   if (method === 'pickSearchPlay') {
     const src = String((a && a.src) || '');
     /* 点哪一栏就用哪一栏的后端：网易云→mpv-netease、酷狗→mpv-kugou、QQ→mpv-qq。 */
-    const backend = src === 'qq' ? 'mpv-qq' : (src === 'kugou' ? 'mpv-kugou' : 'mpv-netease');
+    const backend = src === 'qq' ? 'mpv-qq' : (src === 'kugou' ? 'mpv-kugou' : (src === 'qishui' ? 'mpv-qishui' : 'mpv-netease'));
     const one = {
       ...a,
       title: String((a && (a.name || a.title)) || ''),
@@ -1690,7 +1690,7 @@ export async function panelInvoke(cfg, panel, method, args, ctx, worldIn) {
     if (!items.length) return { ok: false, message: '这边还没有搜到的清单，先说要搜什么。' };
     const playOne = (it, i) => {
       const src = String(it.src || '');
-      const backend = src === 'qq' ? 'mpv-qq' : (src === 'kugou' ? 'mpv-kugou' : 'mpv-netease');
+      const backend = src === 'qq' ? 'mpv-qq' : (src === 'kugou' ? 'mpv-kugou' : (src === 'qishui' ? 'mpv-qishui' : 'mpv-netease'));
       return playTrack(c, {
         ...it,
         title: String(it.name || it.title || ''),
@@ -1741,13 +1741,15 @@ export async function panelInvoke(cfg, panel, method, args, ctx, worldIn) {
     }
     if (method === 'hotPlay') {
       const query = String((a && a.query) || '抖音热歌');
-      const got = await pickHotPlaylist(c, {
-        query,
-        limit: Math.max(1, Math.min(Number(a.limit) || 100, 300)),
-      });
+      const limit = Math.max(1, Math.min(Number(a.limit) || 100, 300));
+      const src = String((a && a.src) || '').trim();
+      /* 用户点名音源时只从该源挑歌单；没点名才走原来的会员/免费自动选源。 */
+      const got = src
+        ? await pickSrcPlaylist(c, { query, src, limit })
+        : await pickHotPlaylist(c, { query, limit });
       if (!got || !got.ok) return { ok: false, message: (got && got.error) || '没挑到合适的热门歌单' };
       const out = {};
-      const message = await startPlaylistPick(c, got, { out });
+      const message = await startPlaylistPick(c, got, { out, strictSrc: Boolean(src) });
       const used = (out && out.used) || got;
       return {
         ok: true,
@@ -1762,14 +1764,16 @@ export async function panelInvoke(cfg, panel, method, args, ctx, worldIn) {
     if (method === 'artistPlay') {
       const artist = String((a && a.artist) || '').trim();
       if (!artist) return { ok: false, message: '没给歌手名' };
+      const src = String((a && a.src) || '').trim();
       const got = await pickArtistPlaylist(c, {
         artist,
         limit: Math.max(1, Math.min(Number(a.limit) || 100, 500)),
         startSong: String((a && a.startSong) || '').trim(),
+        src,
       });
       if (!got || !got.ok) return { ok: false, message: (got && got.error) || '没挑到合适的歌手歌单' };
       const out = {};
-      const message = await startPlaylistPick(c, got, { out });
+      const message = await startPlaylistPick(c, got, { out, strictSrc: Boolean(src) });
       const used = (out && out.used) || got;
       return {
         ok: true,
