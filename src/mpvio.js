@@ -824,7 +824,7 @@ async function ensureRunning(volume, restore = true, alignQueue = false) {
 /* 对外动作                                                             */
 /* ------------------------------------------------------------------ */
 
-/** 起播一首。clear = 替换当前；keep / limit = 追加到队尾并跳过去。 */
+/** 起播一首。clear = 替换当前；keep / limit = 插到当前这首后面并直接切过去。 */
 export async function playUrl(url, meta = {}) {
   if (!url) return { ok: false, error: '没有可播地址' };
   const startVol = Number.isFinite(Number(meta.volume)) ? Number(meta.volume) : state.volume;
@@ -886,19 +886,15 @@ export async function playUrl(url, meta = {}) {
         state.startedAt = Date.now();
         return { ok: true, index: dupQ, reused: true, restart: true };
       }
-      const rr = await ipc(['loadfile', String(url), 'replace'], 5000);
-      if (rr && (!rr.error || rr.error === 'success')) {
-        state.index = dupQ;
-        state.win = [];
-        await rebuildWin();
-        await ensureNext();
+      /* 4.0.37（用户口径）：点到的这首已经在队列更前面/更后面时，也搬到「当前这首」的
+         后面再切过去 —— 不能按它原来的位置播，否则中间那些歌会被跳过，后面的老顺序就断了。 */
+      const targetQ = dupQ === state.index ? dupQ : moveQToAfterCurrent(dupQ);
+      const pr = await playAt(targetQ);
+      if (pr && pr.ok) {
         if (meta.volume) await ipc(['set_property', 'volume', Number(meta.volume)]);
-        /* MPV 冷启动时是 pause=true（ensureRunning 先按暂停拉起），
-           这条路径提前 return，必须显式开播，否则界面显示「正在放」而进度是 0。 */
-        try { await ipc(['set_property', 'pause', false], 2000); } catch { /* 开播失败留给上层核对 */ }
-        state.startedAt = Date.now();
-        return { ok: true, index: dupQ, reused: true };
+        return { ok: true, index: targetQ, reused: true, moved: targetQ !== dupQ };
       }
+      return { ok: false, error: (pr && pr.error) || '这首没放成' };
     }
   }
   let r;
@@ -916,42 +912,51 @@ export async function playUrl(url, meta = {}) {
     await ensureNext();
   } else {
     if (!state.queue.length) state.queue = readList();
-    /* 3.0.20：窗口模式不再把整条旧队列塞进 MPV —— 只追加这一首，
-       切过去之后再补「下一首」，前面多余的由 pruneWin 收掉。 */
-    state.queue.push(item);
-    const qNew = state.queue.length - 1;
-    r = await ipc(['loadfile', String(url), 'append'], 5000);
-    if (!r || (r.error && r.error !== 'success')) {
-      state.queue.pop();
-      return { ok: false, error: `mpv 不收这个地址：${String((r && r.error) || '无响应').slice(0, 120)}` };
-    }
-    await rebuildWin();
-    const pl = await prop('playlist');
-    const at = Array.isArray(pl) ? pl.length - 1 : -1;
-    /* 4.0.0：这里以前是「发了就不管」—— 实测点《平凡之路》出现过
-       「条目进了队列、MPV 还在放上一首、界面却报成功」（流水里三条 ok:true，
-       playlist-pos 从来没切过去）。playlist-play-index 有可能在上一首仍在预加载时被吞掉，
-       所以看一眼回执，失败了重试一次；两次都不成就如实回失败，别让上层以为在放。 */
-    let sw = null;
-    if (at >= 0) {
-      sw = await ipc(['playlist-play-index', at], 3000);
-      if (!sw || (sw.error && sw.error !== 'success')) {
-        await ipc(['playlist-play-index', at], 3000).then((x) => { sw = x; }, () => {});
+    /* 4.0.37（用户口径）：单独点一首不再排到队尾 —— 插到「当前这首」的后面，
+       直接切过去播放；这首播完仍按原来的队列/随机顺序往下走。 */
+    if (state.index >= 0 && state.queue.length) {
+      const qNew = insertAfterCurrent(item);
+      const pr = await playAt(qNew);
+      if (!pr || !pr.ok) return { ok: false, error: (pr && pr.error) || '插进来这首没放成' };
+      if (mode === 'limit') await trimTo(limit);
+    } else {
+      /* 3.0.20：窗口模式不再把整条旧队列塞进 MPV —— 只追加这一首，
+         切过去之后再补「下一首」，前面多余的由 pruneWin 收掉。 */
+      state.queue.push(item);
+      const qNew = state.queue.length - 1;
+      r = await ipc(['loadfile', String(url), 'append'], 5000);
+      if (!r || (r.error && r.error !== 'success')) {
+        state.queue.pop();
+        return { ok: false, error: `mpv 不收这个地址：${String((r && r.error) || '无响应').slice(0, 120)}` };
       }
+      await rebuildWin();
+      const pl = await prop('playlist');
+      const at = Array.isArray(pl) ? pl.length - 1 : -1;
+      /* 4.0.0：这里以前是「发了就不管」—— 实测点《平凡之路》出现过
+         「条目进了队列、MPV 还在放上一首、界面却报成功」（流水里三条 ok:true，
+         playlist-pos 从来没切过去）。playlist-play-index 有可能在上一首仍在预加载时被吞掉，
+         所以看一眼回执，失败了重试一次；两次都不成就如实回失败，别让上层以为在放。 */
+      let sw = null;
+      if (at >= 0) {
+        sw = await ipc(['playlist-play-index', at], 3000);
+        if (!sw || (sw.error && sw.error !== 'success')) {
+          await ipc(['playlist-play-index', at], 3000).then((x) => { sw = x; }, () => {});
+        }
+      }
+      if (!sw || (sw.error && sw.error !== 'success')) {
+        saveList();
+        return {
+          ok: false,
+          reason: 'no-switch',
+          error: 'MPV 没接住这次切歌（这条已经进队列，可以在「播放队列」里手动点）',
+        };
+      }
+      state.index = qNew;
+      await rebuildWin();
+      await ensureNext();
+      await pruneWin();
+      if (mode === 'limit') await trimTo(limit);
     }
-    if (!sw || (sw.error && sw.error !== 'success')) {
-      saveList();
-      return {
-        ok: false,
-        reason: 'no-switch',
-        error: 'MPV 没接住这次切歌（这条已经进队列，可以在「播放队列」里手动点）',
-      };
-    }
-    state.index = qNew;
-    await rebuildWin();
-    await ensureNext();
-    await pruneWin();
-    if (mode === 'limit') await trimTo(limit);
   }
   /* 0.2.18：不再全局设置 force-media-title —— 它会在切歌/自动下一首后变成上一首的残留。
      歌名/歌手由面板优先读 MPV 的 metadata，缺了再用队列兜底。 */
@@ -1184,8 +1189,9 @@ export async function setMode(mode) {
     }
     /* 0.2.53：他切过就记住，MPV 下次起来按这个来；默认是随机（见 DEFAULT_MODE） */
     writeMode(m);
-    /* 模式变了「下一首是谁」就变了，窗口里那一首可能不再该是下一首：重排窗口。 */
-    if (m !== 'single') { await ensureNext(); await pruneWin(); }
+    /* 模式变了「下一首是谁」就变了，窗口里那一首可能不再该是下一首：
+       先撤掉旧预投，再按新模式重排窗口。 */
+    if (m !== 'single') { await dropNextInWindow(); await ensureNext(); await pruneWin(); }
     return { ok: true, mode: m };
   } catch (e) {
     return { ok: false, error: String((e && e.message) || e) };
@@ -1387,6 +1393,34 @@ function fixOrderAfterRemove(target) {
   writeOrder(next);
 }
 
+/** 4.0.37（用户口径）：把一条插到「当前这首」的后面，窗口下标与随机顺序表一起对齐。
+ *  返回插进去之后的下标。 */
+function insertAfterCurrent(item) {
+  const cur = state.index;
+  const p = Math.min(state.queue.length, Math.max(0, cur + 1));
+  state.queue.splice(p, 0, item);
+  state.win = state.win.map((w) => (w.q >= p ? { ...w, q: w.q + 1 } : w));
+  if (orderCache && orderCache.length === state.queue.length - 1) {
+    const shifted = orderCache.map((i) => (i >= p ? i + 1 : i));
+    const atCur = shifted.indexOf(cur);
+    shifted.splice(atCur >= 0 ? atCur + 1 : shifted.length, 0, p);
+    orderCache = shifted;
+    writeOrder(orderCache);
+  }
+  return p;
+}
+
+/** 4.0.37：同一首已经排在别的位置 —— 先摘出来，再插到当前这首后面。
+ *  这样队列中间的歌不会因为「跳到那一首」被整段跳过。 */
+function moveQToAfterCurrent(dupQ) {
+  const cur = state.index;
+  const item = state.queue.splice(dupQ, 1)[0];
+  state.win = state.win.filter((w) => w.q !== dupQ).map((w) => (w.q > dupQ ? { ...w, q: w.q - 1 } : w));
+  if (cur > dupQ) state.index = cur - 1;
+  fixOrderAfterRemove(dupQ);
+  return insertAfterCurrent(item);
+}
+
 /** 下一首在队列里的下标（按当前模式算）。-1 = 没有下一首。 */
 function nextQ(q) {
   const n = state.queue.length;
@@ -1397,7 +1431,20 @@ function nextQ(q) {
     const ord = ensureOrder();
     const at = ord.indexOf(q);
     if (at < 0) return ord[0] === undefined ? -1 : ord[0];
-    return at + 1 < ord.length ? ord[at + 1] : -1;
+    if (at + 1 < ord.length) return ord[at + 1];
+    /* 4.0.37（用户口径）：随机一轮放到最后一首就重新洗牌，接着放下一轮 ——
+       原来这里直接返回 -1，兜底又把当前歌重播一遍，听感就是「卡在这首不停放」。 */
+    if (n <= 1) return -1;
+    const rest = [];
+    for (let i = 0; i < n; i += 1) if (i !== q) rest.push(i);
+    for (let i = rest.length - 1; i > 0; i -= 1) {
+      const j = Math.floor(Math.random() * (i + 1));
+      const t = rest[i]; rest[i] = rest[j]; rest[j] = t;
+    }
+    /* 刚播完的这首排在新一轮的开头（= 当前位置），下一首只从其余的歌里出。 */
+    orderCache = [q].concat(rest);
+    writeOrder(orderCache);
+    return rest[0];
   }
   if (m === 'loop') return (q + 1) % n;
   return q + 1 < n ? q + 1 : -1;                  // off
@@ -1544,6 +1591,24 @@ async function pruneWin() {
     if (!r || (r.error && r.error !== 'success')) break;
     state.win.shift();
   }
+}
+
+/** 4.0.37：切换播放模式时，把当前之后预投的那首从 MPV 窗口里撤掉。
+ *  不撤的话从「列表循环」切到「随机」，MPV 里已经排好的旧顺序下一首仍会先播，
+ *  随机等于没立刻生效（实测 5 → 6，而不是新顺序的 7）。 */
+async function dropNextInWindow() {
+  const pl = await prop('playlist');
+  if (!Array.isArray(pl) || !pl.length) return;
+  const curPos = pl.findIndex((e) => e && e.current === true);
+  if (curPos < 0) return;
+  let guard = 0;
+  while (pl.length > curPos + 1 && guard < 8) {
+    guard += 1;
+    const r = await ipc(['playlist-remove', pl.length - 1], 3000);
+    if (!r || (r.error && r.error !== 'success')) break;
+    pl.pop();
+  }
+  await rebuildWin();
 }
 
 /** 保证窗口里有「下一首」。没有就现取链、验活、append。 */
@@ -1755,13 +1820,10 @@ async function handleEvent(e) {
       await ensureNext();
       const idleNow = await prop('idle-active');
       if (idleNow === true && state.queue.length) {
-        const pl = await prop('playlist');
-        if (Array.isArray(pl) && pl.length) {
-          const cur = pl.findIndex((x) => x && x.current === true);
-          if (cur < 0) await ipc(['playlist-play-index', 0], 3000);
-        } else if (state.index >= 0) {
-          await playAt(state.index);
-        }
+        /* 4.0.37（用户口径）：没有下一首就停在这里，不再回第 0 首、也不重播当前——
+           原来那两句兜底正是「随机放到最后一首后一直放同一首」的来源。 */
+        const nq = nextQ(state.index);
+        if (nq >= 0 && nq !== state.index) await playAt(nq);
       }
       return;
     }

@@ -378,10 +378,27 @@ function vipFlag(t) {
   return li.only_vip_playable === true || Number(li.playable_range) === 2;
 }
 
+/* 汽水搜索结果和详情里的 name 常把歌手拼在标题尾部：`空空如也 - 任然`。
+    UI 已经有独立的 artist 列，匹配又只认「歌名完全相等」，所以这里统一把
+   ` - 歌手` 尾巴剥掉，避免 AI 点歌时被严格匹配挡在外面。 */
+function cleanTrackName(name, artist) {
+  let n = str(name);
+  const ar = str(artist);
+  if (!n || !ar) return n;
+  for (const a of ar.split(/\s*\/\s*/).map(str).filter(Boolean)) {
+    for (const sep of [' - ', ' – ', ' — ']) {
+      const tail = `${sep}${a}`;
+      if (n.endsWith(tail)) return n.slice(0, -tail.length).trim();
+    }
+  }
+  return n;
+}
+
 function trackItemOf(t) {
+  const artist = pickArtist(t);
   return {
-    name: str(t.name || t.title),
-    artist: pickArtist(t),
+    name: cleanTrackName(t.name || t.title, artist),
+    artist,
     album: str(t.album && (t.album.name || t.album.title)),
     duration: Math.round((Number(t.duration) || 0) / 1000),
     vip: vipFlag(t),
@@ -451,7 +468,7 @@ export async function trackDetail(trackId, { fresh = false } = {}) {
 
   const data = {
     id,
-    name: str(track.name || track.title),
+    name: cleanTrackName(track.name || track.title, pickArtist(track)),
     artist: pickArtist(track),
     album: str(track.album && (track.album.name || track.album.title)),
     duration: durMs ? Math.round(durMs / 1000) : Math.round(durSec),

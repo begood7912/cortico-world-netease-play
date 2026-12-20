@@ -86,6 +86,7 @@ export const MANIFEST = [
 
   // L4 基础层
   { id: 'constants', layer: 'L4', status: 'current', kind: 'internal', entry: ['constants.js'], affects: AFFECTS.slice(), note: '全部数值常量；采样 10 秒与切歌 10 秒并排放' },
+  { id: 'genre', layer: 'L4', status: 'current', kind: 'internal', entry: ['genre.js'], affects: ['panel', 'chain', 'reco'], note: '曲风 / 修饰词两级判定的唯一真源：先认曲风再认「经典/最新」，intent.js 与 playlistpanel.js 共用' },
   { id: 'source', layer: 'L4', status: 'current', kind: 'internal', entry: ['source.js', 'playspec.js'], affects: ['chain', 'reco', 'cards'], note: '推荐来源的唯一真源：接力挑歌、播报话术、刷新门控都走 activeSource()；playspec.js 是「点歌字段契约」的唯一真源（每家要哪几个键、键怎么校验、字段怎么搬运，加平台只改这里）' },
   { id: 'artists', layer: 'L4', status: 'current', kind: 'internal', entry: ['artists.js'], affects: ['panel', 'chain', 'cards'], note: '歌手名拆分：把流水里的整串拆成可点击成员，不改原始记录' },
   { id: 'userAction', layer: 'L4', status: 'current', kind: 'internal', entry: ['userAction.js'], affects: ['chain', 'panel'], note: '用户动作统一入口：点歌/切歌/换来源 → 接力自动停止；以后加判断只改这里' },
