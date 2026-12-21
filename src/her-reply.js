@@ -67,13 +67,16 @@ function writeCache(obj) {
 /**
  * 同步读结果。传了 cfg 就核对模型、传了 comment 就核对评论原文 ——
  * 换模型或者这首歌的热评换了一条，旧句子都不能拿来充数。
+ * 4.0.37（用户口径 2026-12-21「每次都重新算」）：传了 gen 就核对世代号，
+ * 换曲/重播（gen 变）一律作废重算；同一遍内仍走缓存，面板轮询不会反复打模型。
  */
-export function peekReply(title, artist, cfg, comment) {
+export function peekReply(title, artist, cfg, comment, gen = null) {
   const c = readCache()[key(title, artist)];
   if (!c || !c.text) return null;
   // 旧格式（没有「我觉得 / 我认为」开头）不认，让它按新规矩重算一次
   if (Number(c.ver) !== VER) return null;
   if (Date.now() - (c.at || 0) > TTL_MS) return null;
+  if (gen != null && Number(c.gen || 0) !== Number(gen)) return null;
   if (cfg) {
     const want = modelLabel(cfg);
     const got = String(c.model || '');
@@ -175,11 +178,13 @@ async function run({ title, artist, comment, persona, cfg }) {
 }
 
 /** 生成她看完评论的几句话。没有模型、没评论、模型没说话都如实返回 {ok:false}。 */
-export function generateReply({ title, artist, comment, persona, cfg }) {
+export function generateReply({ title, artist, comment, persona, cfg, gen = null }) {
   const k = key(title, artist);
   if (!hasModel(cfg)) return Promise.resolve({ ok: false, reason: 'no-model' });
   if (!String(comment || '').trim()) return Promise.resolve({ ok: false, reason: 'no-comment' });
-  const running = inflight.get(k);
+  /* 4.0.37：合并键带上 gen —— 同一首歌换了新的一遍，不能复用上一遍的请求 */
+  const inKey = `${k}\u0000${Number(gen) || 0}`;
+  const running = inflight.get(inKey);
   if (running) return running;
 
   const p = (async () => {
@@ -192,12 +197,12 @@ export function generateReply({ title, artist, comment, persona, cfg }) {
     }
     const c = readCache();
     c[k] = r.ok
-      ? { ver: VER, at: Date.now(), text: r.text, short: !!r.short, model: r.model || '', cm: r.cm || '' }
-      : { ver: VER, at: Date.now(), text: '', reason: r.reason || 'fail', error: r.error || '' };
+      ? { ver: VER, at: Date.now(), text: r.text, short: !!r.short, model: r.model || '', cm: r.cm || '', gen: Number(gen) || 0 }
+      : { ver: VER, at: Date.now(), text: '', reason: r.reason || 'fail', error: r.error || '', gen: Number(gen) || 0 };
     writeCache(c);
     return r;
-  })().finally(() => inflight.delete(k));
+  })().finally(() => inflight.delete(inKey));
 
-  inflight.set(k, p);
+  inflight.set(inKey, p);
   return p;
 }

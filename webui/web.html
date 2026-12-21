@@ -1946,7 +1946,14 @@
 .npr-thead .npr-th:nth-child(2) { flex: 1 1 auto; }
 .npr-thead .npr-th:nth-child(3) { flex: 0 0 62px; }
 .npr-thead .npr-th:nth-child(4) { flex: 0 0 78px; }   /* 时长列：文案带源名（「时长 · 酷狗」）要一行放得下 */
-.npr-thead .npr-th:nth-child(5) { flex: 0 0 58px; }
+.npr-thead .npr-th:nth-child(5) { flex: 0 0 86px; }   /* 4.0.37 */
+/* 4.0.37（用户口径）：最近列居中、不贴右边缘；表头文字取「当前歌词」的颜色（系统主色） */
+.npr-thead { color: var(--accent, #d92d7a); }
+.npr-thead .npr-th,
+.npr-thead .npr-ths { color: var(--accent, #d92d7a); }
+.npr-thead .npr-th.r:last-child,
+.npr-thead .npr-tht { text-align: center; padding: 0 6px; }
+.npr-dt { text-align: center; padding: 0 6px; }
 
 .npr-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
 .npr-list.isnet { overflow: hidden; }
@@ -2008,7 +2015,7 @@
   color: #7d838c;
   font-variant-numeric: tabular-nums;
 }
-.npr-dt { flex: 0 0 58px; }
+.npr-dt { flex: 0 0 86px; }   /* 4.0.37：最近列放得下「12-20 03:31」 */
 /* 单列模式：行里的时长格跟表头「时长 · XX」同宽（78px），右边缘才对得齐；
    dur3 三列模式由下面 .npr-duk 的 54px 覆盖。 */
 .npr-row .npr-du { flex: 0 0 78px; }
@@ -2029,7 +2036,7 @@
 .npr.dur3 .npr-thk { display: none; }
 .npr.dur3 .npr-row .npr-du:not(.npr-duk) { display: none; }
 .npr.dur3 .npr-thn { flex: 0 0 54px; }
-.npr.dur3 .npr-tht { flex: 0 0 58px; }   /* 表头「最近」要和行里 .npr-dt 同宽，否则整张表错位 */
+.npr.dur3 .npr-tht { flex: 0 0 86px; }   /* 表头「最近」要和行里 .npr-dt 同宽，否则整张表错位 */
 .npr.dur3 .npr-n { flex: 0 0 54px; }
 .npr.dur3 .npr-thd {
   display: block;
@@ -2055,14 +2062,14 @@
 
 /* 4.0.36（用户口径）：陪听记忆表在「听歌」前面加一列「音源」。
    表头和行用同一组宽度，否则整张表会错位。 */
-.npr-thead.with-src .npr-ths { flex: 0 0 58px; padding: 0 8px; white-space: nowrap; }
+.npr-thead.with-src .npr-ths { flex: 0 0 58px; padding: 0 8px; white-space: nowrap; text-align: center; }   /* 4.0.37：跟行里音源格同居中 */
 .npr-thead.with-src .npr-thn { flex: 0 0 58px; }
 .npr-thead.with-src .npr-thk { flex: 0 0 78px; }
-.npr-thead.with-src .npr-tht { flex: 0 0 58px; }
+.npr-thead.with-src .npr-tht { flex: 0 0 86px; }   /* 4.0.37：和行里 .npr-dt 同宽（86），表头才跟列对齐 */
 .npr-row.with-src .npr-src {
   flex: 0 0 58px;
   padding: 0 8px;
-  text-align: right;
+  text-align: center;   /* 4.0.37：跟表头「音源」同居中，源名长短不一时也摆得正（用户口径） */
   font-size: 10.5px;
   font-weight: 400;
   color: #8a9099;
@@ -2076,6 +2083,7 @@
 .npr-row.with-src .npr-src.qishui { color: #f0334a; }
 .npr-row.with-src .npr-src.local { color: #8a9099; }
 .npr-row.with-src .npr-n { flex: 0 0 58px; }
+.npr-row.with-src .npr-dt { flex: 0 0 86px; }   /* 和表头同宽 */
 .npr-mini {
   height: 20px;
   padding: 0 8px;
@@ -2139,6 +2147,29 @@
 .npr-ai { flex: 0 0 22px; font-size: 11.5px; color: var(--npr-sub); font-variant-numeric: tabular-nums; }
 .npr-an2 { flex: 1 1 auto; min-width: 0; font-size: 12.5px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .npr-al { flex: 0 0 auto; font-size: 11px; color: #7d838c; font-variant-numeric: tabular-nums; }
+/* 4.0.37（用户口径 2026-12-21）：歌手详情每首补「最近播放的源」和「最近播放时间」两列 */
+.npr-asrc { flex: 0 0 48px; text-align: center; font-size: 10.5px; color: #8a9099; }   /* 4.0.37：源名长短不一，居中摆才整齐（用户口径） */
+.npr-asrc.netease { color: #c62f2f; }
+.npr-asrc.kugou { color: #2ca2f0; }
+.npr-asrc.qq { color: #31a76a; }
+.npr-asrc.qishui { color: #f0334a; }
+.npr-atm { flex: 0 0 78px; text-align: center; font-size: 11px; }
+/* 4.0.37（用户口径 2026-12-21）：歌手详情上面一排字段名 + 一行玩法说明（都取系统主色） */
+.npr-ahead {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 24px;
+  padding: 0 8px;
+  font-size: 11px;
+  border-bottom: 1px solid var(--npr-line);
+}
+.npr-ahead > span { color: var(--accent, #d92d7a); white-space: nowrap; }
+.npr-acnt { flex: 0 0 52px; text-align: right; font-variant-numeric: tabular-nums; }
+.npr-adur { flex: 0 0 46px; text-align: right; font-variant-numeric: tabular-nums; }
+.npr-atip { padding: 5px 8px 3px; font-size: 11px; color: var(--accent, #d92d7a); opacity: .9; }
+
+
 
 /* 底部播放条（2026-12-05 用户口径：按他给的参考图放大，图标同比放大、位置重排）
    参考图里条高约 104 CSS 像素、封面 54、播放键 48、进度条 9 —— 这里照这个量。 */
@@ -4119,7 +4150,23 @@ globalThis.__NPR_PANELS__ = {
           const s = Math.max(0, Math.round(Number(sec) || 0));
           return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
         };
-        const md = (v) => { const s = String(v || ''); return s.length >= 10 ? s.slice(5, 10) : ''; };
+        /* 4.0.37：按本地时区出时间——今天的显示时分，更早的显示「月-日 时:分」
+           （原来直接切 ISO 字符串，拿到的是 UTC，会显示成前一天且没有时分） */
+        const md = (v) => {
+          if (v === undefined || v === null || v === '') return '';
+          const d = v instanceof Date ? v : new Date(typeof v === 'number' ? v : String(v));
+          if (!d || Number.isNaN(d.getTime())) {
+            const s = String(v || '');
+            return s.length >= 10 ? s.slice(5, 10) : '';
+          }
+          const now = new Date();
+          const hm = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+          const sameDay = d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth() && d.getDate() === now.getDate();
+          if (sameDay) return hm;
+          const mo = String(d.getMonth() + 1).padStart(2, '0');
+          const da = String(d.getDate()).padStart(2, '0');
+          return d.getFullYear() === now.getFullYear() ? `${mo}-${da} ${hm}` : `${d.getFullYear()}-${mo}-${da}`;
+        };
 
         /* ---------------- 封面（4.0.0 收尾第二步） ----------------
          * 图由后端 'cover' 方法落到 下载目录/封面（同 URL 只存一份），这里拿 data URL 塞进 <img>。
@@ -4427,8 +4474,24 @@ globalThis.__NPR_PANELS__ = {
         /* 记忆页口径：按「当前选中的那一栏的音源」取时长 —— 2026-12-06（用户口径）
            「点了源以后，只显示当前选的那个记录的时间」。不在三栏里（点击/最近播放/本地）
            就还是跟播放器那档。没记到这首的时长就留空。 */
+        /* 4.0.37：不在三栏里的页面（点击 / 最近播放 / 记录）时长按这首歌自己有的算 ——
+           先用它最近放过的源，再取 durByClient 里最新的一格，最后任一源，别只跟播放器那档走。 */
         const durOf = (x) => {
-          const s = durSec(x, NAV_SRC[nav] || nowDurSrc());
+          const navSrc = NAV_SRC[nav];
+          if (navSrc) { const s = durSec(x, navSrc); return s ? fmtClock(s) : ''; }
+          const dbc = (x && x.durByClient) || {};
+          let s = durSec(x, String((x && x.source) || ''));
+          if (!s) {
+            let best = '', bestAt = '';
+            for (const k of Object.keys(dbc)) {
+              const sec = Number(dbc[k] && dbc[k].sec) || 0;
+              if (!sec) continue;
+              const at = String((dbc[k] && dbc[k].at) || '');
+              if (at >= bestAt) { bestAt = at; best = k; }
+            }
+            s = best ? Number(dbc[best].sec) : 0;
+          }
+          if (!s) for (const k of DUR_SRC) { const sec = durSec(x, k); if (sec) { s = sec; break; } }
           return s ? fmtClock(s) : '';
         };
         const sourceOf = (t) => {
@@ -4637,7 +4700,21 @@ globalThis.__NPR_PANELS__ = {
         const adSub = el('span', 'npr-adsub', '');
         adHead.append(adName, adSub);
         const adList = el('div', 'npr-adlist');
-        adetail.append(adHead, adList);
+        /* 4.0.37（用户口径 2026-12-21）：歌手详情上面加一排字段名，和下面各行同宽同间距 ——
+           点歌名=按当前音源搜/直放，点「音源」=直接用那一家放。 */
+        const aHead = el('div', 'npr-ahead');
+        aHead.append(
+          el('span', 'npr-ai', '#'),
+          el('span', 'npr-an2', zh ? '歌名' : 'Title'),
+          el('span', 'npr-asrc', zh ? '音源' : 'Src'),
+          el('span', 'npr-acnt', zh ? '听歌' : 'Plays'),
+          el('span', 'npr-adur', zh ? '时长' : 'Time'),
+          el('span', 'npr-atm', zh ? '最近' : 'Last'),
+        );
+        const aTip = el('div', 'npr-atip', zh
+          ? '点歌名：按当前音源搜索或直接播放；点音源：直接用那一家放。'
+          : 'Click a title to play with the current source; click a source to play with it.');
+        adetail.append(adHead, aHead, aTip, adList);
         aview.append(alist, adetail);
 
         /* ---------- 播放条 ---------- */
@@ -4932,9 +5009,14 @@ globalThis.__NPR_PANELS__ = {
             mid.append(tg);
           }
           row.append(mid);
-          /* 4.0.36：音源列（放在「听歌」次数前面）。 */
+          /* 4.0.36：音源列（放在「听歌」次数前面）。
+             4.0.37：这一格也能点 —— 格子里的源就是这首按哪家放。 */
           row.classList.add('with-src');
-          row.append(el('span', `npr-src ${opts.srcKind || ''}`, opts.srcLabel || '—'));
+          const srcSpan = el('span', `npr-src ${opts.srcKind || ''}`, opts.srcLabel || '—');
+          if (opts.srcKind) {
+            srcSpan.title = zh ? `点一下：用${opts.srcLabel}放这首` : `Click to play with ${opts.srcLabel}`;
+          }
+          row.append(srcSpan);
           const nSpan = el('span', 'npr-n', opts.n == null ? '' : String(opts.n));
           row.append(nSpan);
           const dSpan = el('span', 'npr-du', opts.d || '');
@@ -5027,7 +5109,8 @@ globalThis.__NPR_PANELS__ = {
               localFile: false,
               /* 2026-12-06（用户口径）：陪听记忆页 = 我们自己库里攒的记录 → db（放之前要核对）。 */
               origin: 'db',
-              ...(item.qmid ? { songmid: item.qmid } : {}),
+              /* 4.0.37：QQ 的 songmid 优先用记录自己的 id，别拿老 qmid 盖掉它 */
+              ...(item.qmid && !item.id ? { songmid: item.qmid } : {}),
               /* 带上封面地址：后端会记进 data/covers.json，之后队列/播放条/历史都靠它出图 */
               ...(item.cover ? { cover: item.cover } : {}),
             })]);
@@ -5134,6 +5217,10 @@ globalThis.__NPR_PANELS__ = {
             toast(e instanceof Error ? e.message : String(e), 'bad');
           }
         };
+        /* 4.0.37（用户口径 2026-12-21）：「按音源」那一栏 = 这家放过的歌（用过的都算，含换源前）。
+           注意别按「最近一次用的那家」算 —— 汽水实际放过 27 首，按最近一次只剩 13 首，
+           数字就变成「汽水只听了 13 首」，跟流水对不上。列表里音源格统一写这一家（见 rowsOf 下面）。 */
+        const bySrc = (list) => (NAV_SRC[nav] ? list.filter((x) => srcsOf(x).includes(nav)) : list);
         const rowsOf = () => {
           if (nav === 'local') {
             const list = (localList && localList.list) || [];
@@ -5150,10 +5237,8 @@ globalThis.__NPR_PANELS__ = {
             return songs().slice().sort((a, b) => String(b.lastListenAt || b.lastAt || '')
               .localeCompare(String(a.lastListenAt || a.lastAt || '')));
           }
-          if (nav === 'count') return reqs();
-          let list = songs();
-          if (NAV_SRC[nav]) list = list.filter((x) => srcsOf(x).includes(nav));
-          return list;
+          if (nav === 'count') return bySrc(reqs());
+          return bySrc(songs());
         };
 
         const TITLES = {
@@ -5235,14 +5320,42 @@ globalThis.__NPR_PANELS__ = {
             const row = el('div', 'npr-arow');
             if (String((cur && cur.title) || '') === String(x.title || '')) row.classList.add('on');
             row.append(el('span', 'npr-ai', String(i + 1)), el('span', 'npr-an2', x.title || ''));
-            row.append(el('span', 'npr-al', `${x.listens || 0} ${zh ? '次' : 'x'}`), el('span', 'npr-al', durOf(x)));
+            /* 4.0.37（用户口径 2026-12-21）：歌手页每首也带「最近播放的源」和「最近播放时间」；
+               点「音源」这一格 = 直接用那一家放（跟记忆页音源格同一套规则）。 */
+            const aSrcKey = playSrcOf(x) || '';
+            const aSrcCell = el('span', 'npr-al npr-asrc' + (aSrcKey ? ' ' + aSrcKey : ''), playSrcLabel(x) || '—');
+            if (aSrcKey) {
+              aSrcCell.title = zh ? `点一下：用 ${DUR_TAG[aSrcKey]} 放这首` : `Click to play with ${DUR_TAG[aSrcKey]}`;
+              aSrcCell.addEventListener('click', (ev) => {
+                ev.stopPropagation();
+                row.classList.add('tap');
+                setTimeout(() => row.classList.remove('tap'), 320);
+                void play(x, aSrcKey);
+              });
+            }
+            row.append(aSrcCell);
+            row.append(el('span', 'npr-al npr-acnt', `${x.listens || 0} ${zh ? '次' : 'x'}`), el('span', 'npr-al npr-adur', durOf(x)));
+            row.append(el('span', 'npr-al npr-atm', md(x.lastListenAt || x.lastAt || '')));
+
             row.addEventListener('click', () => {
               row.classList.add('tap');
               setTimeout(() => row.classList.remove('tap'), 320);
-              void play(x);
+              /* 「当前音源」：手上有这一版的 ID 就直放，没有就让后端按歌名去那一家搜一版 */
+              void play(x, srcWantDefault());
             });
             adList.append(row);
           });
+          /* 4.0.37：表头右侧按「列表里某一行的最后一个格子到容器右边」的距离来补 ——
+             这样不管有没有滚动条、行里 padding 多少，最后一列右边缘都跟表头对齐。 */
+          const firstRow = adList.querySelector('.npr-arow');
+          if (firstRow && adList.getBoundingClientRect) {
+            const contR = adList.getBoundingClientRect().right;
+            const cellR = firstRow.lastElementChild.getBoundingClientRect().right;
+            aHead.style.paddingRight = Math.max(0, Math.round(contR - cellR)) + 'px';
+          } else {
+            const sbw = Math.max(0, (adList.offsetWidth || 0) - (adList.clientWidth || 0));
+            aHead.style.paddingRight = sbw ? `${sbw}px` : '';
+          }
         };
 
         /* 全网三栏：一栏一家，栏头平台色条 + 名字 + 条数。
@@ -5440,6 +5553,8 @@ globalThis.__NPR_PANELS__ = {
           if (nav === 'listen') navBtns.listen.em.textContent = String(songs().length);
           navBtns.local.em.textContent = String((localList && localList.list && localList.list.length) || 0);
           for (const k of ['ne', 'kg', 'qq', 'qs']) {
+            /* 4.0.37：跟分栏列表同一口径 —— 这家放过的歌都算（不按「最近一次用的那家」，
+               否则汽水会从 27 首掉到 13 首，跟流水对不上） */
             navBtns[k].em.textContent = String(songs().filter((x) => srcsOf(x).includes(k)).length);
           }
 
@@ -5497,10 +5612,15 @@ globalThis.__NPR_PANELS__ = {
                 ? DUR_SRC.map((k) => { const s = durSec(x, k); return s ? fmtClock(s) : ''; })
                 : null,
               at: md(x.lastListenAt || x.lastAt),
-              srcLabel: playSrcLabel(x),
-              srcKind: playSrcOf(x),
-              /* 在网易云 / 酷狗 / QQ 某一栏里点歌 → 就用那一栏的源放（含 forceBackend） */
-              ...(navSrc ? { onClick: () => void play(x, navSrc) } : {}),
+              /* 4.0.37（用户口径 2026-12-21）：在某一家源的分栏里，音源格一律显示这一家 ——
+                 这一栏列的就是「这家放过的歌」，继续显示别家的名字等于自相矛盾。
+                 不在分栏页（点击 / 最近播放 / 播放记录）时才显示这一首最近用的那一家。 */
+              srcLabel: navSrc ? (DUR_TAG[navSrc] || '') : playSrcLabel(x),
+              srcKind: navSrc || playSrcOf(x),
+              /* 在网易云 / 酷狗 / QQ 某一栏里点歌 → 就用那一栏的源放（含 forceBackend）；
+                 「点击 / 最近播放」这种不分栏的列表 → 按这首歌自己那行的音源放（4.0.37 用户口径：
+                 点后面音源那一格就该按那家放，不能落回当前播放器的音源）。 */
+              onClick: () => void play(x, navSrc || playSrcOf(x)),
             }));
           });
           if (rows.length > shown.length) {
@@ -6268,7 +6388,8 @@ globalThis.__NPR_PANELS__ = {
                  当前榜单（实时拉的源）= live，源头就是准的，不核对。 */
               origin: inListen ? 'db' : 'live',
               // 0.2.71：QQ 的直链会过期，重播要凭 songmid 重新取链（记录行里这个字段叫 qmid）
-              ...(item.qmid ? { songmid: item.qmid } : {}),
+              // 4.0.37：只有在没有记录 id 时才用 qmid，别让旧 qmid 盖掉能取链的 id
+              ...(item.qmid && !item.id ? { songmid: item.qmid } : {}),
               needDuration,
               durationSource: kind,
             })]);
@@ -9495,10 +9616,25 @@ ctl.append(srcRow, btnRow, altRow, volWrap, progWrap);
           guide.hidden = true;
 
           /* 3.0.3：MPV 那一行整块搬到「播放器」卡（三档 MPV 共用一个 exe，挂在这里会误解）。 */
-          c.body.append(
-            rows, kgActs, guide, kgStatus,
-            kgFoot,
-          );
+ /* 4.0.37（2026-12-21 用户口径）：酷狗客户端路径放在这张卡的最下面 ——
+    留空就走 kugoulocate（设置项 → 注册表 Software\\KuGou 的 AppPath/KuGou8 → 各盘 Program Files → %LOCALAPPDATA%）。 */
+ const kPathTitle = el('div', 'np-kg-label', zh ? '客户端路径' : 'Client path');
+ const kPathRow = el('div', 'np-dl-row');
+ const kPathInput = doc.createElement('input');
+ kPathInput.type = 'text';
+ kPathInput.className = 'np-dl-input';
+ kPathInput.spellcheck = false;
+ kPathInput.placeholder = zh ? '留空自动找（可填 KuGou.exe 或安装目录）' : 'blank = auto (KuGou.exe or install dir)';
+ const kPathBtn = ui.button(zh ? '保存并重找' : 'Save & re-scan', { size: 'sm', onClick: () => void kPathSave() });
+ kPathRow.append(kPathInput, kPathBtn);
+ const kPathNote = el('p', 'np-muted np-kg-note', zh ? '自动找的顺序：设置项 → 注册表 Software\\KuGou（AppPath / KuGou8）→ 各盘 Program Files 下的 KuGou\\KGMusic → %LOCALAPPDATA%。' : 'Lookup order: setting → registry Software\\KuGou (AppPath/KuGou8) → KuGou\\KGMusic on every drive\'s Program Files → %LOCALAPPDATA%.');
+
+ /* 3.0.3：MPV 那一行整块搬到「播放器」卡（三档 MPV 共用一个 exe，挂在这里会误解）。 */
+ c.body.append(
+   rows, kgActs, guide, kgStatus,
+   kPathTitle, kPathRow, kPathNote,
+   kgFoot,
+ );
 
           function kgPaintNote() {
             kgStatus.textContent = kgNote ? kgNote.text : '';
@@ -9661,7 +9797,22 @@ ctl.append(srcRow, btnRow, altRow, volWrap, progWrap);
             }
           }
 
-          async function kgReload() {
+ /* 4.0.37：保存酷狗客户端路径，然后重读一次账号卡。 */
+ async function kPathSave() {
+   kPathBtn.disabled = true;
+   try {
+     const r = await call('set', { key: 'kugouExe', value: String(kPathInput.value || '').trim() });
+     if (!r || r.ok !== true) throw new Error((r && r.error) || (zh ? '保存失败' : 'save failed'));
+     await kgReload();
+   } catch (e) {
+     kPathNote.textContent = e instanceof Error ? e.message : String(e);
+     kPathNote.className = 'np-muted np-kg-note bad';
+   } finally {
+     kPathBtn.disabled = false;
+   }
+ }
+
+ async function kgReload() {
             try {
               kgSnap = await call('kugouSnapshot');
               // 0.2.60：以前只在「还没探过」时探一次，探针结果一直不失效 ——
@@ -9676,8 +9827,13 @@ ctl.append(srcRow, btnRow, altRow, volWrap, progWrap);
               }
               /* 4.0.29（用户口径）：会员到期只读缓存 —— 打开卡不刷新，只在「登录并获取 ID」成功时后端刷。
                  先把缓存套上再画，否则首帧会闪一下「会员到期未知」。 */
-              if (!kgVip && kgSnap && kgSnap.vip) kgVip = kgSnap.vip;
-              paintKugou();
+ if (!kgVip && kgSnap && kgSnap.vip) kgVip = kgSnap.vip;
+ paintKugou();
+ if (document.activeElement !== kPathInput) kPathInput.value = kgSnap.clientManual || '';
+ kPathNote.textContent = kgSnap.clientPath
+   ? (zh ? `已找到：${kgSnap.clientPath}` : `found: ${kgSnap.clientPath}`)
+   : (zh ? '没找到酷狗客户端（可在这里手填 exe 或安装目录）' : 'client not found — fill a path here');
+ kPathNote.className = 'np-muted np-kg-note' + (kgSnap.clientPath ? '' : ' bad');
             } catch (e) {
               kgNote = { text: e instanceof Error ? e.message : String(e), bad: true };
               kgPaintNote();
@@ -9741,6 +9897,13 @@ ctl.append(srcRow, btnRow, altRow, volWrap, progWrap);
               noSource: '没找到本地 Cookies',
               noExpires: '未知',
               cookieTail: 'MUSIC_U 尾号 ',
+              pathTitle: '客户端路径',
+              pathPh: '留空按默认位置（Program Files\\Netease\\CloudMusic）',
+              pathSave: '保存并重找',
+              pathNote: '客户端没开时，她会用这个路径自己启动它。',
+              pathFound: '已找到',
+              pathMiss: '没找到；把 cloudmusic.exe 的完整路径填进去再保存',
+              savedFail: '没保存上',
               read: '读取并保存',
               reading: '正在读本地 Cookies…',
               verify: '查会员时间',
@@ -9758,7 +9921,7 @@ ctl.append(srcRow, btnRow, altRow, volWrap, progWrap);
               openClient: '打开网易云客户端',
               opening: '正在打开…',
               loginRead: '我已登录，读取',
-              loginNoClient: '没找到客户端路径，先在「听歌设置」里填客户端 exe',
+              loginNoClient: '没找到客户端路径，先在这张卡上面填 cloudmusic.exe',
               webLogin: '网页登录',
               webOpening: '正在打开浏览器…',
               webRead: '已登录，读取凭据',
@@ -9790,6 +9953,13 @@ ctl.append(srcRow, btnRow, altRow, volWrap, progWrap);
               noSource: 'no local Cookies',
               noExpires: 'unknown',
               cookieTail: 'MUSIC_U tail ',
+              pathTitle: 'Client path',
+              pathPh: 'Empty = default (Program Files\\Netease\\CloudMusic)',
+              pathSave: 'Save & find again',
+              pathNote: 'Used to launch the client when it is closed.',
+              pathFound: 'found',
+              pathMiss: 'not found; paste the full cloudmusic.exe path and save',
+              savedFail: 'not saved',
               read: 'Read & save',
               reading: 'Reading local Cookies…',
               verify: 'Check membership',
@@ -9807,7 +9977,7 @@ ctl.append(srcRow, btnRow, altRow, volWrap, progWrap);
               openClient: 'Open NetEase client',
               opening: 'Opening…',
               loginRead: 'I signed in, read now',
-              loginNoClient: 'Client exe not found; set it in Music settings first',
+              loginNoClient: 'Client exe not found; fill it in on this card first',
               webLogin: 'Sign in on web',
               webOpening: 'Opening browser…',
               webRead: 'I signed in, read now',
@@ -9842,6 +10012,18 @@ ctl.append(srcRow, btnRow, altRow, volWrap, progWrap);
           loginBox.append(loginTitle, loginText, loginActs);
           loginBox.hidden = true;
 
+          /* 4.0.37（用户口径）：网易云客户端路径也放在账号卡里（原来在「听歌设置」那张卡）。 */
+          const pathLabel = el('div', 'np-kg-label', n.pathTitle);
+          const pathRow = el('div', 'np-dl-row');
+          const pathInput = doc.createElement('input');
+          pathInput.type = 'text';
+          pathInput.className = 'np-dl-input';
+          pathInput.spellcheck = false;
+          pathInput.placeholder = n.pathPh;
+          const pathBtn = ui.button(n.pathSave, { size: 'sm', onClick: () => void savePath() });
+          pathRow.append(pathInput, pathBtn);
+          const pathNote = el('p', 'np-muted np-kg-note', n.pathNote);
+
           const foot = el('p', 'np-muted np-model-foot', n.foot);
 
           let snap = null;
@@ -9862,7 +10044,22 @@ ctl.append(srcRow, btnRow, altRow, volWrap, progWrap);
           loginActs.append(openBtn, loginReadBtn);
           guide.hidden = true;
 
-          c.body.append(loginBox, rows, acts, guide, status, foot);
+          c.body.append(loginBox, rows, acts, guide, status, pathLabel, pathRow, pathNote, foot);
+
+          /* 4.0.37：保存客户端的 exe / 目录，然后重走一次读本地状态。 */
+          async function savePath() {
+            pathBtn.disabled = true;
+            try {
+              const r = await call('set', { key: 'clientExe', value: String(pathInput.value || '').trim() });
+              if (!r || r.ok !== true) throw new Error((r && r.error) || n.savedFail);
+              await reload();
+            } catch (e) {
+              pathNote.textContent = e instanceof Error ? e.message : String(e);
+              pathNote.className = 'np-muted np-kg-note bad';
+            } finally {
+              pathBtn.disabled = false;
+            }
+          }
 
           function paintNote() {
             const text = note ? note.text : (snap && snap.error ? snap.error : '');
@@ -9977,6 +10174,11 @@ ctl.append(srcRow, btnRow, altRow, volWrap, progWrap);
             } else {
               loginText.textContent = n.loginText;
             }
+            if (document.activeElement !== pathInput) pathInput.value = snap.clientManual || '';
+            pathNote.textContent = snap.clientFound
+              ? `${n.pathFound}：${snap.clientPath || ''}`
+              : n.pathMiss;
+            pathNote.className = 'np-muted np-kg-note' + (snap.clientFound ? '' : ' bad');
             paintNote();
             paintVipNote();
           }
@@ -10938,9 +11140,9 @@ ctl.append(srcRow, btnRow, altRow, volWrap, progWrap);
             rows.append(row);
             return row;
           };
-          const rClient = qsRow(k.client);
-          const rState = qsRow(k.state);
-          const rTier = qsRow(k.tier);
+ const rState = qsRow(k.state);
+ const rTier = qsRow(k.tier);
+ const rClient = qsRow(k.client);
 
           const refreshBtn = ui.button(k.refresh, { size: 'sm', variant: 'plain', onClick: () => void load() });
           const openBtn = ui.button(k.open, { size: 'sm', variant: 'primary', onClick: () => void call('qishuiOpen').catch(() => {}) });
@@ -11030,6 +11232,13 @@ ctl.append(srcRow, btnRow, altRow, volWrap, progWrap);
               vipQuery: '正在查…',
               vipHint: '点这一行查 / 刷新（直接问 QQ 音乐会员接口）',
               vipLevel: '会员等级',
+              pathTitle: '客户端路径',
+              pathPh: '留空自动找；也可以填 …\\QQMusic.exe 或安装目录',
+              pathSave: '保存并重找',
+              pathNote: '自动找的顺序：设置项 → 注册表安装路径 → 所有盘符 Program Files 下的 Tencent\\QQMusic → %LOCALAPPDATA%。',
+              pathFound: '已找到',
+              pathMiss: '没找到；把完整 exe 路径填进去再保存一次',
+              savedFail: '没保存上',
               foot: 'cookie 只存本机配置；登录窗口的 profile 在 %LOCALAPPDATA%\\netease-play\\qq-profile，删掉那个目录等于退出登录。',
             }
             : {
@@ -11065,6 +11274,13 @@ ctl.append(srcRow, btnRow, altRow, volWrap, progWrap);
               vipQuery: 'Checking…',
               vipHint: 'Click to check / refresh (asks the QQ Music VIP endpoint)',
               vipLevel: 'VIP level',
+              pathTitle: 'Client path',
+              pathPh: 'Empty = auto-detect; or fill …\\QQMusic.exe / install folder',
+              pathSave: 'Save & find again',
+              pathNote: 'Lookup order: setting → registry install path → Tencent\\QQMusic on every drive\'s Program Files → %LOCALAPPDATA%.',
+              pathFound: 'found',
+              pathMiss: 'not found; paste the full exe path and save again',
+              savedFail: 'not saved',
               foot: 'The cookie stays in the local config; the login window profile lives in %LOCALAPPDATA%\\netease-play\\qq-profile. Deleting that folder signs you out.',
             };
 
@@ -11079,6 +11295,17 @@ ctl.append(srcRow, btnRow, altRow, volWrap, progWrap);
           const status = el('p', 'np-model-status');
           const fieldTitle = el('div', 'np-kg-label', k.fields);
           const fieldBox = el('div', 'np-kg-rows');
+          /* 4.0.37（用户口径）：QQ 客户端路径就放在账号卡里，跟账号一起看。 */
+          const pathLabel = el('div', 'np-kg-label', k.pathTitle);
+          const pathRow = el('div', 'np-dl-row');
+          const pathInput = doc.createElement('input');
+          pathInput.type = 'text';
+          pathInput.className = 'np-dl-input';
+          pathInput.spellcheck = false;
+          pathInput.placeholder = k.pathPh;
+          const pathBtn = ui.button(k.pathSave, { size: 'sm', onClick: () => void savePath() });
+          pathRow.append(pathInput, pathBtn);
+          const pathNote = el('p', 'np-muted np-kg-note', k.pathNote);
           const foot = el('p', 'np-muted np-model-foot', k.foot);
 
           let snap = null;
@@ -11181,6 +11408,12 @@ ctl.append(srcRow, btnRow, altRow, volWrap, progWrap);
             addRow(rows, k.guid, snap.guid || k.none, !snap.guid);
             addRow(rows, k.at, snap.at ? new Date(snap.at).toLocaleString() : k.none, !snap.at);
             addRow(rows, k.tier, snap.tier || '320k');
+            /* 4.0.37：输入框回显已保存的路径，下面一行说「这次找没找到」。 */
+            if (document.activeElement !== pathInput) pathInput.value = snap.clientManual || '';
+            pathNote.textContent = snap.exe
+              ? `${k.pathFound}：${snap.exe}`
+              : k.pathMiss;
+            pathNote.className = 'np-muted np-kg-note' + (snap.exe ? '' : ' bad');
             paintQqVipNote();
           }
 
@@ -11205,6 +11438,21 @@ ctl.append(srcRow, btnRow, altRow, volWrap, progWrap);
             if (!r || !r.ok) return '';
             if (r.preview) return zh ? ' · 这首只给 60 秒试听（会员歌）' : ' · 60s preview only (VIP track)';
             return zh ? ' · 整首' : ' · full track';
+          }
+
+          /* 4.0.37：保存后重扫一次（后端缓存 60 秒，force 那条路走的是同一个入口）。 */
+          async function savePath() {
+            pathBtn.disabled = true;
+            try {
+              const r = await call('set', { key: 'qqClientPath', value: String(pathInput.value || '').trim() });
+              if (!r || r.ok !== true) throw new Error((r && r.error) || k.savedFail);
+              await refresh();
+            } catch (e) {
+              pathNote.textContent = e instanceof Error ? e.message : String(e);
+              pathNote.className = 'np-muted np-kg-note bad';
+            } finally {
+              pathBtn.disabled = false;
+            }
           }
 
           async function refresh() {
@@ -11284,7 +11532,7 @@ ctl.append(srcRow, btnRow, altRow, volWrap, progWrap);
             }
           }
 
-          c.body.append(rows, acts, guide, status, fieldTitle, fieldBox, foot);
+          c.body.append(rows, acts, guide, status, fieldTitle, fieldBox, pathLabel, pathRow, pathNote, foot);
           void refresh();
 
           return c;
@@ -11828,9 +12076,9 @@ ctl.append(srcRow, btnRow, altRow, volWrap, progWrap);
               { key: 'allowRestart', kind: 'bool' },
               /* 0.1.30（用户口径）：只去掉「网易云调试端口（CDP）」这一项 —— 端口固定 9229，不再让人填。
                  「允许脚本重启网易云」那个开关保留，行为不变。 */
-              { key: 'clientExe', kind: 'line' },
-              /* 0.2.79：QQ 客户端的安装路径（自动扫 Tencent\QQMusic 下带版本号的子目录）。 */
-              { key: 'qqClientPath', kind: 'line' },
+              /* 4.0.37（用户口径 2026-12-21）：客户端路径两项（clientExe / qqClientPath）都搬到
+                 「模型」页对应的账号卡里了 —— 这张卡在「播放器 ≠ 网易云客户端」时整卡收起，
+                 放在这里等于看不见，QQ 用户根本找不到。 */
             ],
           },
           {

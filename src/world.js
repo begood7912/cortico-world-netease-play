@@ -177,6 +177,36 @@ export class NeteasePlayWorld {
       }, 1500);
       if (t && typeof t.unref === 'function') t.unref();
     } catch { /* 预热失败不影响出工具 */ }
+    /* 4.0.37（用户口径 2026-12-21）：此刻页四张卡的后台预热。
+       卡②③④ 的生成原来全靠「此刻」页前端 2 秒轮询 now.snapshot 触发 ——
+       用户停在排行榜或别的页签（网页版每页单独挂载）时后端一次都不算，
+       点进此刻页先看到「正在计算 / 正在读评论」，要等模型和评论接口跑完才有内容。
+       这里后台 10 秒一轮调一次只读快照（fresh=false，吃 track 5s / nowplaying 8s 缓存），
+       换歌几秒内就把评论、感受、她的话算好落缓存，点开此刻页直接读。 */
+    try {
+      this._warmBusy = false;
+      this._warmTimer = setInterval(() => { void this.warmNowCards(); }, 10000);
+      if (this._warmTimer && typeof this._warmTimer.unref === 'function') this._warmTimer.unref();
+    } catch { /* 定时器起不来不影响出工具 */ }
+  }
+
+  /**
+   * 后台跑一次此刻页快照（只为触发卡②③④ 的生成，结果丢弃）。
+   * 三处生成（take / comment / reply）都有 inflight 合并，重复调用不会重复打模型或接口；
+   * 快照里的推荐、天气池、留言数都走自己的缓存与节流，10 秒一轮开销很轻。
+   */
+  async warmNowCards() {
+    if (this._warmBusy) return;
+    this._warmBusy = true;
+    try {
+      await this.panelInvoke('now', 'snapshot', {});
+      if (!this._warmLogged) {
+        this._warmLogged = true;
+        console.log('[netease-play] 此刻页卡片后台预热已启动（每 10 秒一轮，不依赖页签）');
+      }
+    } catch { /* 预热失败不影响面板 */ } finally {
+      this._warmBusy = false;
+    }
   }
 
   /**
@@ -1137,7 +1167,7 @@ export class NeteasePlayWorld {
     const text = String(cm.text || '').trim();
     if (!text) return { ok: false, reason: 'empty' };
 
-    let rp = peekReply(title, a, c, text);
+    let rp = peekReply(title, a, c, text, gen);
     if (!rp || !rp.text) {
       const r = await generateReply({
         title,
@@ -1145,6 +1175,7 @@ export class NeteasePlayWorld {
         comment: text,
         persona: readPersonaNote(this.ctx && this.ctx.botDir),
         cfg: c,
+        gen,
       });
       if (!r.ok) return r;
       rp = { text: r.text };

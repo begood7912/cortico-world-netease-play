@@ -52,10 +52,27 @@ function writeCache(obj) {
 export function peekComment(title, artist, gen = null, source = 'netease', withPic = false) {
   if (source === 'kugou') return peekKgComment(title, artist, gen, withPic);
   if (source === 'qq') return peekQqComment(title, artist, gen);
-  const c = readCache()[key(title, artist)];
+  const all = readCache();
+  const c = all[key(title, artist)];
   if (!c || !c.text) return null;
   if (Date.now() - (c.at || 0) > TTL_MS) return null;
-  // 0.17.54：换歌/重播 = 新的一遍 → 上一次那条评论作废，重新抽一条
+  /* 4.0.37（用户口径 2026-12-21）：一次存 5 条、6 小时内每遍「5 选 1」。
+     换曲/重播（gen 变）时不再联网重抓，直接从池子里抽一条；同一遍内（gen 不变）保持稳定，
+     面板 2 秒轮询不会来回跳。旧缓存没有池子时沿用老规矩：gen 变了就重抓。 */
+  const pool5 = Array.isArray(c.pool) ? c.pool.filter((p) => p && p.text) : [];
+  if (pool5.length > 1) {
+    if (gen != null && Number(c.drawGen) !== Number(gen)) {
+      const p = pool5[Math.floor(Math.random() * pool5.length)];
+      c.text = p.text;
+      c.likes = p.likes;
+      c.nick = p.nick;
+      if (p.hot != null) c.hot = p.hot === true;
+      c.drawGen = Number(gen);
+      c.gen = Number(gen);
+      writeCache(all);
+    }
+    return c;
+  }
   if (gen != null && Number(c.gen) !== Number(gen)) return null;
   return c;
 }
@@ -290,10 +307,12 @@ function flatten(text) {
  * 一条评论读两遍就没意思了。现在把候选池放宽到「热评 + 最新」里点赞前 5 ，
  * 每次生成随机抽一条，缓存期内（6 小时）固定，所以面板和播报不会来回跳。
  */
-function pickOne(j) {
+const cap = (t) => (t.length > MAX_CHARS ? `${t.slice(0, MAX_CHARS - 2)}…` : t);
+
+function collect(j) {
   const hot = Array.isArray(j && j.hotComments) ? j.hotComments : [];
   const recent = Array.isArray(j && j.comments) ? j.comments : [];
-  const all = [...hot, ...recent]
+  return [...hot, ...recent]
     .map((c) => ({
       text: flatten(c && c.content),
       likes: Number.isFinite(c && c.likedCount) ? Math.max(0, c.likedCount) : 0,
@@ -301,11 +320,28 @@ function pickOne(j) {
       hot: hot.includes(c),
     }))
     .filter((c) => usable(c.text));
-  if (!all.length) return null;
+}
 
-  const top = all.slice().sort((a, b) => b.likes - a.likes).slice(0, 5);
-  const p = top[Math.floor(Math.random() * top.length)];
-  return { ...p, text: p.text.length > MAX_CHARS ? `${p.text.slice(0, MAX_CHARS - 2)}…` : p.text };
+/**
+ * 4.0.37（用户口径 2026-12-21）：一次取 5 条存成池子，6 小时内每遍从池子里抽一条。
+ * 原来只存抽中的那一条、换曲就联网重抓 —— 池子留着以后，6 小时内重听同一首不再发请求。
+ */
+const POOL_SIZE = 5;
+
+function pickPool(j) {
+  const all = collect(j);
+  if (!all.length) return [];
+  return all
+    .slice()
+    .sort((a, b) => b.likes - a.likes)
+    .slice(0, POOL_SIZE)
+    .map((p) => ({ ...p, text: cap(p.text) }));
+}
+
+function pickOne(j) {
+  const pool = pickPool(j);
+  if (!pool.length) return null;
+  return pool[Math.floor(Math.random() * pool.length)];
 }
 
 async function run({ title, artist }) {
@@ -333,9 +369,11 @@ async function run({ title, artist }) {
       const j = await api(`/api/v1/resource/comments/R_SO_4_${cand.id}?limit=30&offset=0`);
       if (!j || (j.code && j.code !== 200)) { lastErr = `code ${j && j.code}`; continue; }
       const total = Number(j.total) || 0;
-      const one = pickOne(j);
-      if (!one) { lastErr = 'no-comment'; continue; }
-      const rec = { song: cand, total, one, likes: one.likes, nick: one.nick, text: one.text };
+      /* 4.0.37：整池取 5 条，one 只是「这次先显示的那条」。 */
+      const pool5 = pickPool(j);
+      if (!pool5.length) { lastErr = 'no-comment'; continue; }
+      const one = pool5[Math.floor(Math.random() * pool5.length)];
+      const rec = { song: cand, total, one, pool: pool5, likes: one.likes, nick: one.nick, text: one.text };
       if (!best || total > best.total) best = rec;
       if (total >= 5000) break;
     } catch (e) {
@@ -353,6 +391,8 @@ async function run({ title, artist }) {
     // 把选中的那个版本带出去，面板/日志里能看出「念的是谁唱的」
     songArtist: best.song.artist,
     total: best.total,
+    /* 4.0.37：5 条池子一起落盘，peek 时按「这一遍」从池子里抽。 */
+    pool: best.pool || [],
   };
 }
 
@@ -419,7 +459,13 @@ export function generateComment({ title, artist, gen = null, source = 'netease',
     }
     const c = readCache();
     c[k] = r.ok
-      ? { at: Date.now(), text: r.text, likes: r.likes, nick: r.nick, songId: r.songId, songArtist: r.songArtist || '', total: r.total, gen: Number(gen) || 0 }
+      ? {
+        at: Date.now(), text: r.text, likes: r.likes, nick: r.nick, songId: r.songId, songArtist: r.songArtist || '',
+        total: r.total, gen: Number(gen) || 0,
+        /* 4.0.37：5 条池子 + 这次抽签用的 gen（每遍抽一次，池子 6 小时有效） */
+        pool: Array.isArray(r.pool) ? r.pool : [],
+        drawGen: Number(gen) || 0,
+      }
       : { at: Date.now(), text: '', reason: r.reason || 'fail', error: r.error || '', gen: Number(gen) || 0 };
     writeCache(c);
     return r;

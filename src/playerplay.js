@@ -11,7 +11,6 @@
  *   mpv-kugou     songinfo 取链（要 token，失败落匿名 128k）→ mpv。
  */
 import { spawn, execFileSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { detachOpts } from './detach.js';
 import { launchRecent, noteLaunch } from './launchgate.js';
@@ -31,6 +30,8 @@ import { schedulePlayVerify } from './playerctl.js';
 import { logPlay } from './play.js';
 import { sourceOfBackend, deriveSong, readinessOf, readinessFor, stripPreviewTitle } from './playspec.js';
 import { qqPlaySongid, qqExe } from './qqclient.js';
+import { QQ_MISS_HINT } from './qqlocate.js';
+import { kugouLocate, KUGOU_MISS_HINT } from './kugoulocate.js';
 import { songidOf, rememberMid } from './qqid.js';
 import { findLocalSong } from './localplay.js';
 import { accountOf, accountNote, freeTier } from './acctgate.js';
@@ -66,25 +67,10 @@ function neteaseIdTrusted(id) {
   return true;
 }
 
-const KUGOU_EXE_CANDIDATES = [
-  'D:\\Program Files\\KuGou\\KGMusic\\KuGou.exe',
-  'C:\\Program Files\\KuGou\\KGMusic\\KuGou.exe',
-  'C:\\Program Files (x86)\\KuGou\\KGMusic\\KuGou.exe',
-  'D:\\Program Files (x86)\\KuGou\\KGMusic\\KuGou.exe',
-];
-
-/**
- * 找酷狗主程序。用户可以自己在配置里填 `kugouExe`（文件或目录都行）；
- * 没填就按本机常见安装位置找。返回空串表示没找到。
- */
+/* 4.0.37（2026-12-21 用户口径）：酷狗主程序定位搬到 src/kugoulocate.js
+   （设置项 → 注册表 AppPath/KuGou8 → 各盘 Program Files\KuGou\KGMusic → %LOCALAPPDATA%）。 */
 function resolveKugouExe(c) {
-  const raw = str(c && c.kugouExe);
-  if (raw) {
-    const file = /\.exe$/i.test(raw) ? raw : `${raw.replace(/[\\/]+$/, '')}\\KuGou.exe`;
-    if (existsSync(file)) return file;
-  }
-  for (const p of KUGOU_EXE_CANDIDATES) if (existsSync(p)) return p;
-  return '';
+  return kugouLocate({ manual: c && c.kugouExe }).path;
 }
 
 /** 酷狗在不在跑（tasklist 一次 ~3ms，够快）。 */
@@ -472,7 +458,7 @@ export async function playOnce(cfg, s, by, backendId, opts = {}) {
           source: 'kugou', id: mid, hash: h, title: nm, artist: ar, albumId: str(meta && meta.albumId), durationMs: Number(meta && meta.durationMs) || 0,
         }, 5000)
         : 0;
-      if (!exe) return finish({ ok: false, error: '找不到酷狗客户端 KuGou.exe（配置里可填 kugouExe，或确认装在 D:\\Program Files\\KuGou\\KGMusic）', durationMs: dm, durationSource: 'kugou' });
+      if (!exe) return finish({ ok: false, error: KUGOU_MISS_HINT, durationMs: dm, durationSource: 'kugou' });
       const url = kugouClientUrl({ hash: h, name: nm, artist: ar });
       const r = await openKugou(exe, url);
       if (!r.ok) return finish({ ok: false, error: r.error, durationMs: dm, durationSource: 'kugou' });
@@ -642,7 +628,7 @@ export async function playOnce(cfg, s, by, backendId, opts = {}) {
         ? await fillTrackDuration(c, { source: 'qq', id: sid, songid: sid, title: nm, artist: ar }, 5000)
         : 0;
       if (!qqExe(c)) {
-        return finish({ ok: false, error: '找不到 QQMusic.exe（设置里可填 QQ 音乐路径，或确认装在 Tencent\\QQMusic）', durationMs: dm, durationSource: 'qq' });
+        return finish({ ok: false, error: QQ_MISS_HINT, durationMs: dm, durationSource: 'qq' });
       }
       const r = await qqPlaySongid(c, sid);
       if (!r.ok) {

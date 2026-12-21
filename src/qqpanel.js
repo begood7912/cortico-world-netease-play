@@ -23,10 +23,11 @@
  *    A000 + mid + .ape  → APE
  */
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { DATA_DIR, ensureDir } from './store.js';
 import { mpvExe } from './kugoupanel.js';
+import { qqLocate, QQ_MISS_HINT } from './qqlocate.js';
 import { markAuthLost, markAuthOk, authLostOf, authOkAt } from './authlost.js';
 import { detachOpts } from './detach.js';
 import { launchRecent, noteLaunch } from './launchgate.js';
@@ -36,12 +37,8 @@ const NET_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KH
    body 全空，彻底不用了；搜索只走 musicu.fcg 的 SearchCgiService（匿名也能搜）。 */
 const MUSICU = 'https://u.y.qq.com/cgi-bin/musicu.fcg';
 
-const INSTALL_ROOTS = [
-  'D:\\Program Files (x86)\\Tencent\\QQMusic',
-  'C:\\Program Files (x86)\\Tencent\\QQMusic',
-  'C:\\Program Files\\Tencent\\QQMusic',
-  'D:\\Program Files\\Tencent\\QQMusic',
-];
+/* 4.0.37（2026-12-21）：原来这里还有一份自己的 C/D 盘路径表 ——
+   已和 qqclient.js 一起并到 src/qqlocate.js（设置项 → 注册表 → 全盘 Program Files*）。 */
 
 /* 登录窗口专用调试口 / profile（酷狗用的是 9223，这里避开）。 */
 export const QQ_DEBUG_PORT = 9224;
@@ -155,25 +152,10 @@ export function qqCookieHeader(cfg) {
 /* 客户端发现（MPV 之外，客户端还在用时给「现在在放」兜底）              */
 /* ------------------------------------------------------------------ */
 
-let exeCache = { path: '', at: 0 };
-
-export function qqExe(force = false) {
-  const now = Date.now();
-  if (!force && exeCache.path && existsSync(exeCache.path) && now - exeCache.at < 60000) return exeCache.path;
-  for (const root of INSTALL_ROOTS) {
-    if (!existsSync(root)) continue;
-    const direct = join(root, 'QQMusic.exe');
-    if (existsSync(direct)) { exeCache = { path: direct, at: now }; return direct; }
-    let names = [];
-    try { names = readdirSync(root, { withFileTypes: true }); } catch { names = []; }
-    const dirs = names.filter((d) => d.isDirectory() && /^QQMusic/i.test(d.name)).map((d) => d.name).sort().reverse();
-    for (const d of dirs) {
-      const p = join(root, d, 'QQMusic.exe');
-      if (existsSync(p)) { exeCache = { path: p, at: now }; return p; }
-    }
-  }
-  exeCache = { path: '', at: now };
-  return '';
+/* 4.0.37（2026-12-21）：统一走 src/qqlocate.js。manual 传设置项里的 QQ 客户端路径；
+   qqpanel 有一部分调用（qqPlay/qqControl）拿不到配置，靠 qqlocate 记住上一次的手动路径。 */
+export function qqExe(force = false, manual = '') {
+  return qqLocate({ manual, force }).path;
 }
 
 /** 客户端明文 ini 里的 Uin —— 只当「这台机器登过谁的号」的旁证，不参与取链。 */
@@ -967,6 +949,8 @@ export function qqSnapshot(cfg) {
   const uin = qqUin(c);
   const has = Boolean(keyst && uin);
   const state = has ? QQ_STATE.ok : QQ_STATE.noLogin;
+  /* 4.0.37：定位带上设置项里的手动路径（设置 → 听歌设置 → QQ 客户端路径）。 */
+  const exe = qqExe(false, str(c.qqClientPath));
   return {
     ok: true,
     state,
@@ -983,8 +967,10 @@ export function qqSnapshot(cfg) {
     at: Number(c.qqLoginAt) || 0,
     tier: str(c.qqTier) || '320',
     tiers: QQ_TIERS.map((t) => ({ value: t.value, label: t.label })),
-    installed: Boolean(qqExe()),
-    exe: qqExe(),
+    installed: Boolean(exe),
+    exe,
+    /* 4.0.37：账号卡里那行输入框要能回显「已经存下的路径」（空 = 自动找）。 */
+    clientManual: str(c.qqClientPath),
     clientUin: qqClientUin(),
     port: QQ_DEBUG_PORT,
     profile: QQ_PROFILE,
@@ -1106,9 +1092,9 @@ export function qqPlayArgs(songid) {
   return `cmd_count==1&&id_0==${id}&&songtype_0==0`;
 }
 
-export function qqPlay(songid) {
-  const exe = qqExe(true);
-  if (!exe) return { ok: false, error: '没找到 QQ 音乐（QQMusic.exe）' };
+export function qqPlay(songid, manual = '') {
+  const exe = qqExe(true, str(manual));
+  if (!exe) return { ok: false, error: QQ_MISS_HINT };
   const arg = qqPlayArgs(songid);
   if (!arg) return { ok: false, error: 'songid 不对' };
   try {
@@ -1120,9 +1106,9 @@ export function qqPlay(songid) {
   return { ok: true, songid: String(Number(songid)), arg };
 }
 
-export function qqControl(action) {
-  const exe = qqExe(true);
-  if (!exe) return { ok: false, error: '没找到 QQ 音乐' };
+export function qqControl(action, manual = '') {
+  const exe = qqExe(true, str(manual));
+  if (!exe) return { ok: false, error: QQ_MISS_HINT };
   const map = { pause: ['/playcontrol', 'pause'], resume: ['/playcontrol', 'play'], next: ['/playcontrol', 'next'], prev: ['/playcontrol', 'prev'], stop: ['/stopplay'] };
   const args = map[str(action).toLowerCase()];
   if (!args) return { ok: false, error: `不认识的动作：${action}` };

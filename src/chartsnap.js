@@ -26,7 +26,8 @@ const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML,
 const MOBILE_UA = 'Mozilla/5.0 (Linux; Android 10) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Mobile Safari/537.36';
 
 const HOURS_KEEP = 24;
-const DAYS_KEEP = 7;
+/* 日粒度留 10 天：周对比要取「7 天前」，多留 3 天冗余——中途 1~2 天没开电脑也能退一格取到基线 */
+const DAYS_KEEP = 10;
 const WEEK_KEEP = 7;
 const WEEKS_KEEP = 4;
 
@@ -109,7 +110,7 @@ function pruneSegments(rec, now = new Date()) {
     .sort((a, b) => Number(b.at) - Number(a.at))
     .slice(0, HOURS_KEEP);
 
-  /* 近 7 天：只留以今天为基准的 7 个自然日内 */
+  /* 近 10 天（DAYS_KEEP）：今天往前连算 10 个自然日，周对比的 7 天前那天必须留在里面 */
   const days = (rec.days && typeof rec.days === 'object') ? rec.days : {};
   const today = dateKey(now);
   const from = dateKey(addDays(dayStart(now), -(DAYS_KEEP - 1)));

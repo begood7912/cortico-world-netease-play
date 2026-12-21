@@ -72,6 +72,14 @@ const identCache = new Map();
 const identPending = new Map();
 const looseName = (v) => str(v).toLowerCase().replace(/[\s/、,，.·_-]/g, '');
 const artistParts = (v) => str(v).toLowerCase().split(/[/、,，&]+/).map(looseName).filter(Boolean);
+/** 4.0.37：两个歌名是不是同一首（归一后相等，或一方更具体地包含另一方）。
+    用来挡住「新曲名配旧曲歌手」那种半更新 —— 对不上就整对不用，不拆开拼。 */
+const songLike = (a, b) => {
+  const x = looseName(a);
+  const y = looseName(b);
+  if (!x || !y) return false;
+  return x === y || x.includes(y) || y.includes(x);
+};
 /** 0.2.33：歌手按分隔符拆开比；只要求队列里的歌手都能在官方里找到，允许官方多列。 */
 const sameArtist = (a, b) => {
   const A = artistParts(a);
@@ -218,9 +226,23 @@ export async function mpvIdentity(md, cur, fallbackSource, cfg, mpvDurSec = 0) {
        完全一样（归一后）就不动，照旧信 MPV。 */
     let shownTitle = mdTitle;
     let titleFromMpv = true;
+    /* 4.0.37（用户 2026-12-21：后台切歌时前台没及时反应，有时动了歌名歌手没变、
+       有时动了歌手歌名没变，库也被写脏）：队列这一行是**旧曲**时，它的名字、
+       id/hash 和曲库里那条记录都不能拿来当本首的 —— 否则「库里旧曲名 + MPV 新歌手」
+       就是混装，落库还会把新曲写成旧曲。队列名跟 MPV 名不是同一首，队列一律不认。 */
+    const queueSame = !qTitle || songLike(mdTitle, qTitle);
+    if (!queueSame) {
+      logIdentityError({
+        source, id: qId, hash: qHash,
+        mpvTitle: mdTitle, mpvArtist: mdArtist,
+        queueTitle: qTitle, queueArtist: qArtist,
+        mismatch: ['queue-stale'],
+        note: 'mpv-title-wins-over-queue',
+      });
+    }
     const lm = looseName(mdTitle);
     const lq = looseName(qTitle);
-    if (lq && lm && lm !== lq) {
+    if (queueSame && lq && lm && lm !== lq) {
       const queueWins = lq.includes(lm) || !lm.includes(lq);
       if (queueWins) {
         shownTitle = qTitle;
@@ -242,7 +264,7 @@ export async function mpvIdentity(md, cur, fallbackSource, cfg, mpvDurSec = 0) {
        就把正名写回曲库（retargetTrack 会覆盖 title/artist，次数不动）。
        这就是用户记得的那套「本地有就本地回填、本地没有就去网上取正确的回填」。 */
     const settleName = (recId, recHash) => {
-      if (titleFromMpv || !shownTitle) return;
+      if (!queueSame || titleFromMpv || !shownTitle) return;
       fixDbName(source, { id: recId || qId, hash: recHash || qHash }, shownTitle, mdArtist);
     };
     settleName(qId, qHash);
@@ -250,7 +272,7 @@ export async function mpvIdentity(md, cur, fallbackSource, cfg, mpvDurSec = 0) {
        不再要求队列标题和 MPV 标题完全一致（英文歌差一个 (Explicit) 也要能入库）。
        2026-12-06：库里没有这条就查官方 —— 查到之后**名字照样按队列名收口**
        （官方也可能回同一个内部名，那就再改一次）。 */
-    const known = getTrack(source, { id: qId, hash: qHash });
+    const known = queueSame ? getTrack(source, { id: qId, hash: qHash }) : null;
     if (known) {
       id = str(known.id) || qId || qHash;
       hash = str(known.hash) || qHash;
@@ -273,7 +295,7 @@ export async function mpvIdentity(md, cur, fallbackSource, cfg, mpvDurSec = 0) {
         titleFromMpv = false;
       }
     }
-    if (!id && (qId || qHash)) {
+    if (!id && queueSame && (qId || qHash)) {
       const verified = await ensureTrack(cfg, {
         source, id: qId, hash: qHash, albumId: qAlbumId,
         title: qTitle, artist: qArtist, timeoutMs: 3000,
@@ -305,14 +327,21 @@ export async function mpvIdentity(md, cur, fallbackSource, cfg, mpvDurSec = 0) {
     let hash = '';
     let officialTitle = '';
     let officialDurMs = 0;
-    let db = getTrack(source, { id: qId, hash: qHash });
-    if (!db && (qId || qHash)) {
+    /* 4.0.37（同分支一）：这一步 MPV 只给了歌名，歌手得从队列/曲库补。
+       队列这一行要是旧曲，它的 ID、歌手、库里那条记录全都不能用 —— 否则
+       就拼出「新歌名 + 旧歌手」，还会把新歌名写进旧曲那条库里（用户说的库被污染）。 */
+    const queueSame = !qTitle || songLike(mdTitle, qTitle);
+    let db = queueSame ? getTrack(source, { id: qId, hash: qHash }) : null;
+    if (!db && queueSame && (qId || qHash)) {
       // 曲库没有就查官方；queueTitle 只当提示，标题不一致也照样按 hash/ID 查。
       db = await ensureTrack(cfg, {
         source, id: qId, hash: qHash, albumId: qAlbumId,
         title: qTitle, artist: qArtist, timeoutMs: 3000,
       });
     }
+    /* 库里这条的名字必须也是同一首，才允许用它的歌手；
+       按 ID 查回来的记录歌名差得远，说明 ID 指向的是别的歌（切歌瞬间的旧项）。 */
+    if (db && !songLike(db.title, mdTitle)) db = null;
     if (db) {
       officialTitle = mpvio.cleanMpvTitle(db.title);
       officialDurMs = Number(db.durationMs) || 0;
@@ -320,8 +349,8 @@ export async function mpvIdentity(md, cur, fallbackSource, cfg, mpvDurSec = 0) {
       id = str(db.id) || qId || qHash;
       hash = str(db.hash) || qHash;
     }
-    // 曲库/官方没给歌手时，队列歌手兜底。
-    if (!artist) artist = qArtist;
+    // 曲库/官方没给歌手、且队列这一行确实是这首时，队列歌手兜底。
+    if (!artist && queueSame) artist = qArtist;
 
     /* 0.2.33 核对：歌手、时长（官方只精确到秒，按秒取整，允许 ±1 秒边界）。
        任何一项对不上，就不改 MPV 当前歌名，只记错误流水。 */
@@ -364,9 +393,17 @@ export async function mpvIdentity(md, cur, fallbackSource, cfg, mpvDurSec = 0) {
     let title = '';
     let id = '';
     let hash = '';
+    /* 4.0.37：只有歌手时，歌名只能从队列这一行/库里这条拿。若它们的歌手跟 MPV 报的
+       不是同一个人，这条就不是本首（切歌瞬间队列还指着上一首）—— 名字宁缺不用，
+       免得出现「歌手换了、歌名还是上一首」。 */
+    const sameSinger = (v) => !!(str(v) && mdArtist && sameArtist(str(v), mdArtist));
     const known = getTrack(source, { id: qId, hash: qHash });
-    if (known) {
-      if (usable(known.title)) title = usable(known.title);
+    const knownNameOk = !!(known && usable(known.title) && (!str(known.artist) || sameSinger(known.artist)));
+    if (known && knownNameOk) {
+      title = usable(known.title);
+      id = str(known.id) || qId || qHash;
+      hash = str(known.hash) || qHash;
+    } else if (known) {
       id = str(known.id) || qId || qHash;
       hash = str(known.hash) || qHash;
     }
@@ -376,7 +413,7 @@ export async function mpvIdentity(md, cur, fallbackSource, cfg, mpvDurSec = 0) {
         title: qTitle, artist: mdArtist, timeoutMs: 3000,
       });
       if (verified) {
-        if (!title && usable(verified.title)) title = usable(verified.title);
+        if (!title && usable(verified.title) && (!str(verified.artist) || sameSinger(verified.artist))) title = usable(verified.title);
         id = str(verified.id) || id || qId || qHash;
         hash = str(verified.hash) || hash || qHash;
       }
@@ -394,9 +431,10 @@ export async function mpvIdentity(md, cur, fallbackSource, cfg, mpvDurSec = 0) {
     /* 2026-12-06：名字定了就把库改对 —— 这一支最容易留下脏名：
        MPV 只有歌手（标题被 cleanMpvTitle 挡成空），库里那条的名字如果也是内部名，
        以前就一直烂在库里，按名字永远搜不到它。 */
-    fixDbName(source, { id: id || qId, hash: hash || qHash }, title || qTitle, mdArtist);
+    if (title) fixDbName(source, { id: id || qId, hash: hash || qHash }, title, mdArtist);
+    /* 名字确定不了就不填 —— 空着比挂上一首的名字好。 */
     return {
-      title: title || qTitle, artist: mdArtist,
+      title: title, artist: mdArtist,
       id: id || qId, hash: hash || qHash,
       source, titleFromMpv: false, artistFromMpv: true,
     };
@@ -568,15 +606,26 @@ export async function ctlState(cfg, nowIn) {
     const ident = await mpvIdentity(md, cur, needs.source, cfg, s.duration);
     /* 2026-12-06（用户报障）：显示也吃「切换即回填」定下的正名 —— 同一首（id/hash 对得上）
        就用它，MPV 那份标签只在没有正名时兜底。 */
+    /* 4.0.37（用户 2026-12-21）：回填定的「正名」按 id/hash 认歌 —— 切歌那一瞬
+       id 还指着上一首，就会把上一首的名字贴到新曲上（歌名变了、歌手没变）。
+       正名跟 MPV 这次报的歌名不是同一首就不采用，宁可这一拍还显示 MPV 的写法。 */
     const rfName = refillNameFor(ident.source, ident.id, ident.hash);
-    if (rfName && rfName.title) {
+    const mpvTitleNow = mpvio.cleanMpvTitle(s.title) || mpvio.cleanMpvTitle(md.title);
+    const rfSame = !!(rfName && rfName.title && (!mpvTitleNow || songLike(rfName.title, mpvTitleNow)));
+    if (rfName && rfName.title && rfSame) {
       ident.title = rfName.title;
       ident.artist = rfName.artist || ident.artist;
       ident.titleFromMpv = false;
     }
     // 播放列表里当前这一行也按同一条身份结果显示；其它行没有 MPV 标签，保留队列原值。
-    const shownTitle = ident.title || mpvio.cleanMpvTitle(s.title) || '';
-    const shownArtist = ident.artist;
+    /* 4.0.37：歌名、歌手必须整对来自同一首歌。ident 与 MPV 报的不是同一首时，
+       说明这一拍拿到的是旧曲身份，整对退回 MPV 那一对（MPV 给的 title/artist 是同一次标签）。 */
+    let shownTitle = ident.title || mpvTitleNow || '';
+    let shownArtist = ident.artist;
+    if (ident.title && mpvTitleNow && !songLike(ident.title, mpvTitleNow)) {
+      shownTitle = mpvTitleNow;
+      shownArtist = str(md.artist) || '';
+    }
     const queueNow = q.queue.map((it, i) => (
       i === q.index
         ? { ...it, title: shownTitle || it.title, artist: shownArtist || it.artist }
@@ -887,17 +936,22 @@ export async function refillCurrent(cfg, meta = {}) {
     let authTitle = '';
     let authArtist = '';
     let nameFrom = '';
+    /* 4.0.37：查回来的「权威名」必须跟 MPV 这次报的歌名是同一首才收 ——
+       id/hash 在切歌那一瞬可能还指着上一首，直接采用就会把上一首的名字贴到新曲上
+       （用户 2026-12-21 说的「有时动了歌名歌手没变」就是这一条）。 */
+    const refTitleNow = mpvio.cleanMpvTitle(md && md.title) || str(ident.title);
     if (ident.id || ident.hash) {
       const rec = getTrack(ident.source, { id: ident.id, hash: ident.hash });
       const okName = (v) => mpvio.cleanMpvTitle(v);
-      if (rec && okName(rec.title)) { authTitle = okName(rec.title); authArtist = str(rec.artist); nameFrom = 'db'; }
+      const nameOk = (v) => { const t = okName(v); return !!t && (!refTitleNow || songLike(t, refTitleNow)); };
+      if (rec && nameOk(rec.title)) { authTitle = okName(rec.title); authArtist = str(rec.artist); nameFrom = 'db'; }
       if (!authTitle) {
         try {
           const v = await ensureTrack(cfg, {
             source: ident.source, id: ident.id, hash: ident.hash, albumId: qAlbumIdOf(cur),
             title: str(cur.title) || str(ident.title), artist: str(cur.artist) || str(ident.artist), timeoutMs: 3000,
           });
-          if (v && okName(v.title)) {
+          if (v && nameOk(v.title)) {
             authTitle = okName(v.title);
             authArtist = str(v.artist) || authArtist;
             nameFrom = 'official';

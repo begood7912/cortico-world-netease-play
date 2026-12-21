@@ -1940,7 +1940,14 @@
 .npr-thead .npr-th:nth-child(2) { flex: 1 1 auto; }
 .npr-thead .npr-th:nth-child(3) { flex: 0 0 62px; }
 .npr-thead .npr-th:nth-child(4) { flex: 0 0 78px; }   /* 时长列：文案带源名（「时长 · 酷狗」）要一行放得下 */
-.npr-thead .npr-th:nth-child(5) { flex: 0 0 58px; }
+.npr-thead .npr-th:nth-child(5) { flex: 0 0 86px; }   /* 4.0.37：最近列加宽，放「12-20 03:31」 */
+/* 4.0.37（用户口径）：最近列居中、不贴右边缘；表头文字取「当前歌词」的颜色（系统主色） */
+.npr-thead { color: var(--accent, #d92d7a); }
+.npr-thead .npr-th,
+.npr-thead .npr-ths { color: var(--accent, #d92d7a); }
+.npr-thead .npr-th.r:last-child,
+.npr-thead .npr-tht { text-align: center; padding: 0 6px; }
+.npr-dt { text-align: center; padding: 0 6px; }
 
 .npr-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
 .npr-list.isnet { overflow: hidden; }
@@ -2002,7 +2009,7 @@
   color: #7d838c;
   font-variant-numeric: tabular-nums;
 }
-.npr-dt { flex: 0 0 58px; }
+.npr-dt { flex: 0 0 86px; text-align: center; padding: 0 6px; }   /* 4.0.37：放得下「12-20 03:31」，居中不贴边 */
 /* 单列模式：行里的时长格跟表头「时长 · XX」同宽（78px），右边缘才对得齐；
    dur3 三列模式由下面 .npr-duk 的 54px 覆盖。 */
 .npr-row .npr-du { flex: 0 0 78px; }
@@ -2023,7 +2030,7 @@
 .npr.dur3 .npr-thk { display: none; }
 .npr.dur3 .npr-row .npr-du:not(.npr-duk) { display: none; }
 .npr.dur3 .npr-thn { flex: 0 0 54px; }
-.npr.dur3 .npr-tht { flex: 0 0 58px; }   /* 表头「最近」要和行里 .npr-dt 同宽，否则整张表错位 */
+.npr.dur3 .npr-tht { flex: 0 0 86px; }   /* 表头「最近」要和行里 .npr-dt 同宽，否则整张表错位 */
 .npr.dur3 .npr-n { flex: 0 0 54px; }
 .npr.dur3 .npr-thd {
   display: block;
@@ -2049,14 +2056,14 @@
 
 /* 4.0.36（用户口径）：陪听记忆表在「听歌」前面加一列「音源」。
    表头和行用同一组宽度，否则整张表会错位。 */
-.npr-thead.with-src .npr-ths { flex: 0 0 58px; padding: 0 8px; white-space: nowrap; }
+.npr-thead.with-src .npr-ths { flex: 0 0 58px; padding: 0 8px; white-space: nowrap; text-align: center; }   /* 4.0.37：跟行里音源格同居中 */
 .npr-thead.with-src .npr-thn { flex: 0 0 58px; }
 .npr-thead.with-src .npr-thk { flex: 0 0 78px; }
-.npr-thead.with-src .npr-tht { flex: 0 0 58px; }
+.npr-thead.with-src .npr-tht { flex: 0 0 86px; }   /* 4.0.37：和行里 .npr-dt 同宽（86），表头才跟列对齐 */
 .npr-row.with-src .npr-src {
   flex: 0 0 58px;
   padding: 0 8px;
-  text-align: right;
+  text-align: center;   /* 4.0.37：跟表头「音源」同居中，源名长短不一时也摆得正（用户口径） */
   font-size: 10.5px;
   font-weight: 400;
   color: #8a9099;
@@ -2070,6 +2077,7 @@
 .npr-row.with-src .npr-src.qishui { color: #f0334a; }
 .npr-row.with-src .npr-src.local { color: #8a9099; }
 .npr-row.with-src .npr-n { flex: 0 0 58px; }
+.npr-row.with-src .npr-dt { flex: 0 0 86px; }   /* 和表头同宽 */
 .npr-mini {
   height: 20px;
   padding: 0 8px;
@@ -2133,6 +2141,29 @@
 .npr-ai { flex: 0 0 22px; font-size: 11.5px; color: var(--npr-sub); font-variant-numeric: tabular-nums; }
 .npr-an2 { flex: 1 1 auto; min-width: 0; font-size: 12.5px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .npr-al { flex: 0 0 auto; font-size: 11px; color: #7d838c; font-variant-numeric: tabular-nums; }
+/* 4.0.37（用户口径 2026-12-21）：歌手详情每首补「最近播放的源」和「最近播放时间」两列 */
+.npr-asrc { flex: 0 0 48px; text-align: center; font-size: 10.5px; color: #8a9099; }   /* 4.0.37：源名长短不一，居中摆才整齐（用户口径） */
+.npr-asrc.netease { color: #c62f2f; }
+.npr-asrc.kugou { color: #2ca2f0; }
+.npr-asrc.qq { color: #31a76a; }
+.npr-asrc.qishui { color: #f0334a; }
+.npr-atm { flex: 0 0 78px; text-align: center; font-size: 11px; }
+/* 4.0.37（用户口径 2026-12-21）：歌手详情上面一排字段名 + 一行玩法说明（都取系统主色） */
+.npr-ahead {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 24px;
+  padding: 0 8px;
+  font-size: 11px;
+  border-bottom: 1px solid var(--npr-line);
+}
+.npr-ahead > span { color: var(--accent, #d92d7a); white-space: nowrap; }
+.npr-acnt { flex: 0 0 52px; text-align: right; font-variant-numeric: tabular-nums; }
+.npr-adur { flex: 0 0 46px; text-align: right; font-variant-numeric: tabular-nums; }
+.npr-atip { padding: 5px 8px 3px; font-size: 11px; color: var(--accent, #d92d7a); opacity: .9; }
+
+
 
 /* 底部播放条（2026-12-05 用户口径：按他给的参考图放大，图标同比放大、位置重排）
    参考图里条高约 104 CSS 像素、封面 54、播放键 48、进度条 9 —— 这里照这个量。 */

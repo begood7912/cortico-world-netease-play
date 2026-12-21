@@ -644,9 +644,10 @@ export const PLAYER_CTL_DECL = {
   description:
     '控制当前播放器。对方说「停止播放 / 别放了 / 先停一下」时用 action=stop；'
     + 'stop 只暂停出声，不退出客户端、也不关 MPV。也支持 pause / play / toggle / next / prev / volume。'
-    /* 4.0.28（用户口径 2026-12-12）：自动推荐开着时，「下一首 / 换一首」是**让推荐给下一首**，不是队列切歌。 */
-    + '对方说「下一首 / 换一首」时一律用 action=next：打开自动推荐（接力点歌）时它会直接按推荐挑下一首放上，'
-    + '关着时才把播放队列往前切一首 —— 别自己另外去点歌，也别改口说成「切歌」。'
+    /* 2026-12-18（用户口径）：上一首 / 下一首 / 暂停 / 继续是硬控制 —— 说「下一首」就直接切播放器，
+       不交给自动推荐（自动推荐只在歌自然放完后接力）。文案必须跟实现一致，别让模型说成「推荐下一首」。 */
+    + '对方说「下一首 / 换一首」时一律用 action=next：直接切播放器队列的下一首，跟自动推荐开没开无关；'
+    + '自动推荐（接力点歌）只在歌自然放完后接着挑，不接管显式切歌。别自己另外去点歌，也别改口说成「推荐下一首」。'
     + '队列（只有 MPV 那三档有）：action=list 报队列和播到第几首；jump 跳到第 N 首（index 从 1 数）；'
     + 'remove 删掉第 N 首；mode 切播放模式（off 顺序 / loop 列表循环 / shuffle 随机 / single 单曲循环）。'
     + '当前是 QQ 音乐档时，这五个动作都走它自己的命令行（约 0.2 秒）；'
@@ -658,7 +659,7 @@ export const PLAYER_CTL_DECL = {
       action: {
         type: 'string',
         enum: ['stop', 'pause', 'play', 'toggle', 'next', 'prev', 'volume', 'list', 'jump', 'remove', 'mode'],
-        description: 'stop 和 pause 都是暂停；play 继续；toggle 切换；next 下一首（自动推荐开着时＝推荐下一首并放）、prev 上一首；volume 需要同时给 volume；'
+        description: 'stop 和 pause 都是暂停；play 继续；toggle 切换；next 下一首（直接切播放器，不走推荐）、prev 上一首；volume 需要同时给 volume；'
           + 'list 读队列；jump/remove 需要同时给 index（第几首，从 1 数）；mode 需要同时给 mode',
       },
       volume: { type: 'number', description: 'action=volume 时的目标音量 0-100' },

@@ -77,7 +77,7 @@ export const TEXT = {
   'set.clientExe.title': {"zh": "网易云客户端路径（可选）", "en": "NetEase client path"},
   'set.clientExe.desc': {"zh": "客户端没开时，她会用这个路径自己启动它。留空就用默认安装位置。", "en": "Used to launch the client when it is closed. Empty = default path."},
   'set.qqClientPath.title': {"zh": "QQ 音乐路径（可选）", "en": "QQ Music client path"},
-  'set.qqClientPath.desc': {"zh": "只在「QQ 音乐」这个播放器上用。留空会自己找：安装目录常在 Tencent\\QQMusic 下，带版本号的那层子目录也会扫。", "en": "Only for the QQ Music client backend. Empty = auto-detect under Tencent\\QQMusic."},
+  'set.qqClientPath.desc': {"zh": "只在「QQ 音乐」这个播放器上用。留空会自己找：先读注册表里的安装路径，再扫所有盘符的 Program Files 与 %LOCALAPPDATA% 下的 Tencent\\QQMusic（带版本号的那层子目录也会扫）。自动找不到就填 ...\\QQMusic.exe 或所在目录。", "en": "Only for the QQ Music client backend. Empty = auto-detect (registry install path, then every drive's Program Files and %LOCALAPPDATA% under Tencent\\QQMusic, including the versioned subfolder). Fill the exe or folder if auto-detect misses."},
   'set.modelSource.title': {"zh": "模型来源（本机 / 云端）", "en": "Model source"},
   'set.modelSource.desc': {"zh": "只管卡②③④的文字生成，和向量服务无关。二选一，选哪边就只用哪边，不会偷偷换过去。选「云端」而云端报错时三张卡会一起停摆并显示原因，这是故意的。云端地址 / Key / 模型在「模型」页签里填。", "en": "Controls chat generation for cards ②③④ only; embeddings are independent. Pick one source. Cloud errors stop all three cards instead of falling back. Cloud URL / key / model are set on the Model tab."},
   'set.ollamaUrl.title': {"zh": "向量服务 · Ollama 地址", "en": "Embedding · Ollama endpoint"},

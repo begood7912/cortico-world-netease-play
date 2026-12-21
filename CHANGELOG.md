@@ -1,5 +1,100 @@
 # Changelog
 
+## 4.0.37 — 2026-12-21 · 客户端路径进各音源卡 + 此刻页后台预热 + 评论池 5 选 1 + 切歌身份成对
+
+**① 跨平台榜「周窗」永远没有基线**
+- `src/chartsnap.js`：`DAYS_KEEP` 7 → 10。日粒度原来只留「今天往前 7 个自然日（含今天）」，而周对比要取「7 天前那天」，正好被裁掉；`week` 段又只有快照落在上一周才写，永远为空，兜不了底。多留 3 天冗余，中途 1～2 天没开电脑也能退到 8 天前取到基线。
+- 实测（合成 10 天数据，`local/_scratch/_t_snap10.mjs`）：保留 10 天、今天-10 被裁、周基线命中 2026-12-14、周名次有值、删掉 7 天前那版仍能取到。
+
+**② 记忆页（点击/最近播放）点歌按这一行自己的音源放**
+- `webui/panel.js`、`webui/web.html`：列表没给 `onClick` 时默认 `play(item)` 会落回「当前播放器」的音源；改成 `play(x, navSrc || playSrcOf(x))`。分栏页仍用那一栏的源，不分栏的页面按这行右边显示的音源放。
+- 音源格补 tooltip「点一下：用XX放这首」，说明这格可点。
+
+**③ 《太阳》点 QQ 报「取不到可用直链」**
+- 前端 `songmid` 只在记录没有 `id` 时才用 `qmid`：12-09 那条记录的 `qmid` 是个老 mid（`001Poq0d0H314C`，实际指向姚晓棠版），拿它盖掉能取链的 `id`（`0020EsCs3jHwB8`）必然失败。
+- 实测：`MPV 正在放：太阳（320k）`，539ms 起播，来源 `mpv-qq`。
+
+**④ 播放记录「最近」按本地时间显示**
+- 原来把 `lastAt`（ISO UTC）直接 `slice(5,10)` 当日期，03:31（本地 12-21）显示成 `12-20` 还丢了时分；改成按本地时区：今天 `HH:MM`、更早 `MM-DD HH:MM`、往年 `YYYY-MM-DD`。
+
+**⑤ 播放记录「时长」不再跟当前播放器走**
+- 点击 / 最近播放 / 记录页原来只显示「当前播放器那一档」的时长，歌是酷狗/网易云放的、当前是 QQ 时那格就空（截图里《西海情歌》《蜉蝣志》）。改成先用这首歌最近放过的源，再取 `durByClient` 里 `at` 最新的一格，最后任一源；三栏页仍只显示各自那一列。
+- `src/listening.js` 开新段时 MPV 报 `durSec=0`（换歌那一跳常见）→ 先按曲库（源+ID，找不到按歌名+歌手）补，之后 MPV 报到真时长再盖。
+- 表头与行同宽对齐：`with-src`、`dur3` 的「最近」列统一 86px，和行里 `.npr-dt` 一致。
+**⑥ 表头配色与「最近」列对齐、歌手详情补两列（同一批，仍记 4.0.37）**
+- 表头文字改取「当前歌词」那一格的颜色（`var(--accent)`，也就是系统主色），不再用灰 `--npr-sub`；「最近」列表头与行内时间都改居中并留 6px 内边距，不再贴右边缘（三份前端同步）。
+- 歌手详情（点左侧歌手）每首歌在「N 次」「时长」后面补两列：这一首**最近一次是从哪家源放的**（按 `durByClient.at` 最新那家，颜色跟音源列一套）和**最近播放时间**（`lastListenAt`，按 `md()` 本地时区出：今天 `HH:MM`、更早 `MM-DD HH:MM`）。实测《春不晚》酷狗 3:56 / 12-01 07:48、《冬眠》网易云 4:30 / 12-18 07:11。
+**⑦ 音源列改居中（先试过左对齐，最终按用户口径居中） + 「按音源」分栏口径修正**
+- 音源列原来是右对齐：`QQ`（2 字）和 `网易云`（3 字）右端齐、左端差一截。先改成左对齐，用户看过仍觉得不齐，最终定为居中：歌手详情 `.npr-asrc`、主表 `.npr-row.with-src .npr-src`、两处表头统一 `text-align: center`。实测歌手页每行文字中心 = 格子中心 698，表头同样 698。
+- 「按音源」分栏 = **这家放过的歌**（`srcsOf`，含换源前听过的）。
+- 分栏页里的音源格统一显示**这一家**（`navSrc`），不再混进酷狗/QQ 的名字；只有「点击 / 最近播放 / 播放记录」这种不分栏的页面才显示每首最近用过的那一家。左栏徽标同口径：网易云 500、酷狗 425、QQ 478、汽水 22。
+- 实测：点「汽水」→ `汽水 / 22 首`，整页 22 行音源全写汽水；《海阔天空》《偏爱》《恋人》《谢谢一辈子》这些换过源的也都在（汽水流水共 27 行，其中 5 行 listens=0 不进步「最近播放」口径）。
+
+**⑧ 歌词窗 AI 行「字音同步」：不再按固定字速跑完，字号变大也不跑偏**
+- 老口径把 AI 那句的时长卡在「每秒 3.5~8 字」，长句子被硬压短：日志里 120 字、真实念 54 秒的一句，`ms` 被压成 34286ms，字早早打完、声音还要再念 20 秒。现在以客户端报的真实时长为唯一依据，只挡明显不合理的值（快过每秒 12 字、慢过每字 1.25 秒）。
+- 打字进度改成「已过时间 / 整句时长」线性摊到全句，再按字符占比落到当前那一屏；不再按「每屏单独计时 + 85% 打字窗」推，分屏越多也不会提前结束。实测 54 秒那句：`ai done at 54502ms / end 54000`，说完才消失。
+- 字号中途改动只重排分屏、不重置计时：以前 `aiT0` 跟着重置，后半句会从第一屏重新开始、跟声音越走越远。实测 21 号→30 号：`pages=5`→`pages=8`、`new=0`，进度接着走，仍在 54 秒收尾。
+- 客户端没传时长的兜底节奏从「每帧 0.34 字」（≈21 字/秒，比人声快四五倍）降到「每帧 0.09 字」（≈5.6 字/秒）。
+
+**⑨ QQMusic.exe 定位：从「只认 C/D 盘两处」改成「设置项 + 注册表 + 全盘」**
+- 起因是网友截图：陪听记忆页全 0，底部弹「找不到 QQMusic.exe（设置里可以填 QQ 音乐路径）」，但歌明明在 QQ 音乐里放着。原来 `qqclient.js` 与 `qqpanel.js` 各抄了一份路径表，只扫 `C:/D:` 的 `Program Files(x86)/Program Files` 下 `Tencent\QQMusic`；装在 E 盘、自定义目录、绿色版、商店版一律漏掉。
+- 新增 `src/qqlocate.js`，两处统一调它，顺序是：① 设置项 `qqClientPath`（给 exe 直接用，只给目录就补 `QQMusic.exe` 或扫带版本号的子目录）→ ② 注册表 `HKLM\SOFTWARE\WOW6432Node\Tencent\QQMusic` 等四个键里 `Install / Path / Exe` 这类值（本机实测该键 `Install = d:\Program Files (x86)\Tencent\QQMusic\QQMusic2282.10.44.10\`，`AppData` 那条是用户数据目录，按值名过滤掉）→ ③ 所有盘符 ×（`Program Files` / `Program Files (x86)` / `Tencent`）下的 `Tencent\QQMusic` → ④ `%LOCALAPPDATA% / %APPDATA% / %ProgramData%` 下同路径。命中缓存 60 秒，文件不在了自动失效。
+- `qqpanel.js` 里的 `qqPlay / qqControl` 原来拿不到配置，现在由 `panel.js` 把 `c.qqClientPath` 传进去；`qqlocate` 还会记住上一次手动路径，无 cfg 的调用也能用上。
+- 报错文案统一成 `QQ_MISS_HINT`（列出「已查设置项、注册表、各盘 Program Files、%LOCALAPPDATA%」和下一步去哪填），不再只说一句「找不到」。
+- 设置项说明同步（`set.qqClientPath.desc`）：讲清留空会先读注册表、再扫所有盘符。
+- 实测（`local/_scratch/_t_qqfind.mjs`）：注册表命中 `...\QQMusic2282.10.44.10\QQMusic.exe`，**94~100ms**，走缓存后 0ms；手动只给安装根目录 `D:\Program Files (x86)\Tencent\QQMusic` 也能扫到版本子目录（1ms）；手动路径写错时 `force` 会正常回落到注册表。`node --check` 全部 0 错误，结构测试「全部通过（114 个模块都有归属）」。
+
+**⑩ 客户端路径从「设置 → 听歌设置」搬进「模型」页对应账号卡**
+- 用户找不到入口：`clientExe`（网易云）和 `qqClientPath`（QQ）原来挂在设置页第③张卡「听歌设置」里，而这张卡在「播放器 ≠ 网易云客户端」时**整卡变灰并自动收起**（`playerpanel.js` 的 `dim.listeningCard`），QQ/酷狗/汽水用户根本看不到这两项。
+- 改动（三份前端同步：`webui/panel.js`、`web.html`、`web-search.html`）：设置页那张卡里两项直接删掉；「网易云账号」卡加「客户端路径」一行（留空按 `Program Files\Netease\CloudMusic`），「QQ 音乐账号」卡加同样一行（留空自动找：设置项 → 注册表 → 各盘 `Program Files` → `%LOCALAPPDATA%`）。每行都是「输入框 + 保存并重找」，下面一行直接说「已找到：<完整 exe>」或「没找到」。
+- 后端补两个回显字段：`qqSnapshot` 加 `clientManual`（卡里输入框回显已存值），`neteaseSnapshot` 加 `clientPath` / `clientManual`。
+- 顺带改掉两句引导旧位置的文案：网易云卡里的「先在『听歌设置』里填客户端 exe」→「先在这张卡上面填 cloudmusic.exe」。
+- 汽水卡本来就有「客户端」一行（显示 `SodaMusic` 的目录，只读，自动找三处）；酷狗没有客户端 exe 这一环（登录走浏览器 CDP，出声走 MPV），所以这两家不放输入框。
+- 三份前端补丁用 `local/_scratch/_t_movepath.cjs` 打（每处要求命中 1 次，`panel.js` 是 CRLF、两份 html 是 LF，脚本按 LF 匹配再还原行尾）；`node --check webui/panel.js` 0 错误；宿主吐出的页面已确认「设置项残留 = false、卡内写入 = true、pathTitle 6 处」。
+
+**⑪ 四家的客户端路径统一放到各自卡的最下面 + 酷狗补上这一项**
+- 用户口径：「客户端的选择放到每个卡的最下面」「酷狗客户端也要加进去」。
+- 位置：`网易云账号` / `QQ 音乐账号` 卡里的「客户端路径」（标题 + 输入框 + 保存并重找 + 状态行）从卡顶挪到 `foot` 之前，即这张卡的最后一块可操作内容；`汽水音乐` 卡里只读的「客户端」行从 `rows` 第一条挪到最后一条（`qsRow` 顺序改成 state → tier → client）。
+- 酷狗：`src/settings.schema.js` 新增 `kugouExe`（`group: 'music'`）；`src/kugoulocate.js`（新建）统一找 `KuGou.exe` —— 设置项 → 注册表 `Software\KuGou` 的 `AppPath` / `LastInstallDirX64` / `KuGou8`（值名里带 appdata/log/cache 的脏值已过滤）→ 所有盘符 × `Program Files`、`Program Files (x86)`、`KuGou` 下的 `KuGou\KGMusic`（含带版本号的子目录）→ `%LOCALAPPDATA%\KuGou\KGMusic`，命中缓存 60 秒；`playerplay.js` 里那张旧的硬编码 C/D 盘表删除，改调 `kugoulocate.js`，报错文案统一成 `KUGOU_MISS_HINT`。
+- `src/kugoupanel.js` 的 `kugouSnapshot` 补 `clientPath` / `clientManual`；酷狗账号卡最下面加「客户端路径」块（输入框 + 保存并重找 + 一行状态），保存走 `set { key: 'kugouExe' }` 后重读账号卡。
+- `src/manifest.js` 的 `kugou` 块 `entry` 登记 `kugoulocate.js`（结构测试从 114 个模块变成 115 个，41 块全通过）。
+- 实测：`kugouRegistryPaths()` 取到 `D:\Program Files\KuGou\KGMusic\20.1.61.28014` 与 `d:\Program Files\KuGou\KGMusic`；`kugouLocate({force:true})` → `D:\Program Files\KuGou\KGMusic\20.1.61.28014\KuGou.exe`（via 注册表，75ms），手动给安装目录 1ms 命中。重启宿主后 `POST /api/invoke {"panel":"model","method":"kugouSnapshot"}` 返回 `clientPath` 为该 exe、`clientManual` 为空；`set {kugouExe:''}` 返回 `ok:true`（schema 认这个键）。
+- 三份前端补丁用 `local/_scratch/_t_movepath2.cjs` 打（6 处 × 3 份，每处命中 1 次），`node --check webui/panel.js` 0 错误。
+
+**⑫ 此刻页卡②③④ 改成后台预热（不再等页签打开）**
+- 现象（用户 2026-12-21）：只开了卡④，停在排行榜或别的页签时点进此刻页，评论那一刻才开始读、她看完那句还挂着「正在计算」，要等一会儿。用户以为「应该在后台算好、点开直接读快照」。
+- 真因：卡②③④ 的生成**只由「此刻」页前端每 2 秒轮询 `now.snapshot` 驱动**（`webui/panel.js` 5836 的 `ctx.interval`）——`nowSnapshot` 是「顺带 fire-and-forget 触发生成」的快照函数，页签不挂载就没人调它，后端一次都不算；网页版每页单独挂载，停在 `#rank` 时更彻底。所以首帧必然是 `pending`：评论要走接口（0.5～2 秒），她的话要等评论到手再调模型（几秒～十几秒）。
+- 改法：`src/world.js` 构造器里起一个 10 秒一轮的后台预热（`warmNowCards()` 调 `panelInvoke('now','snapshot',{})`，`fresh=false` 吃 track 5s / nowplaying 8s 缓存，结果丢弃），带 busy 锁 + `unref()`，不阻塞退出。三处生成（`take.js` / `comment.js` / `her-reply.js`）本来就有 inflight 合并，重复调用不会重复打模型或接口；推荐、天气池、留言数都走自己的缓存与节流。
+- 实测：重启宿主后**不打开此刻页**，当前曲的评论在 15:58:08（重启后第一轮预热）自动落进 `data/comments.json`；随后模拟点开此刻页 `now.snapshot` 耗时 117ms，返回 `title=坠落`、`commentState=ready`、`replyState=ready`，`likeState/takeState=off`（用户只开了卡④）。70 秒内没有多余写入 —— 缓存命中就不再算。
+
+**⑬ 评论改「一次存 5 条、6 小时内每遍 5 选 1」，她的话每遍重算**
+- 用户口径（2026-12-21）：评论存 5 条、存 6 小时，6 小时内每听一遍都是 5 选 1，并且她那句话每次都重新算。
+- 原实现：三家（网易云 / QQ / 酷狗）`pickOne` 现抽一条，缓存里只存**抽中的那一条**；`peek*` 一旦发现 `gen` 变了就返回 `null` → 面板立刻联网重抓。6 小时内重听同一首，等于每遍都要打一次接口。
+- 改法：`pickOne` 拆成 `pickPool`（点赞前 5 整批返回，上限仍按文本截断 `MAX_CHARS`）+ `pickOne`（从池子里抽一条）；`run` 把 `pool` 一起带出，`generateComment` / `generateQqComment` / `generateKgComment` 落盘时写 `pool` 与 `drawGen`。
+- `peekComment` / `peekQqComment` / `peekKgComment`：池子 ≥ 2 条时，`gen` 与 `drawGen` 不同就**在本地从池子里抽一条**（写回 `text/likes/nick/hasPic/pic` 与 `drawGen`），不再返回 `null` 去联网；同一遍（`gen` 不变）保持稳定，面板 2 秒轮询不会来回跳。池子只有 1 条（或旧缓存没有 `pool` 字段）时继续走老规矩：`gen` 变返回 `null` 重新抓 —— 平滑过渡。
+- 带图口径不变：酷狗 / QQ 有图优先，有图不足 5 条就有几条抽几条，一条有图的都没有才回退纯文字；池子按「这次实际用的那套」整批存。
+- 她的话（`src/her-reply.js`）：`generateReply` 增加 `gen`（写盘存 `gen`，`inflight` 合并键也带上 `gen`，避免新一遍复用上一遍的请求）；`peekReply` 增加 `gen`，不一致即作废重算（旧缓存没有 `gen` 字段按 0 算，所以升级后第一次进入会重算一遍并补上 `gen`）；同一遍内仍命中缓存，12 小时 TTL 只当上限。`src/panel.js` 1015/1021 与 `src/world.js` 1170/1172 四处调用都补传 `gen`。
+- 实测（`local/_scratch/_t_pool5.mjs`，用 `NETEASE_DATA_DIR` 指到临时目录，不碰真实 data）：造 5 条池子后，`gen` 从 2 连跑到 40，三家每遍都命中池内文本、`drawGen` 每遍更新、40 遍共出现 5 种不同文本、同一遍内两次读取文本稳定；`peekReply` 在 `gen` 变号后返回 `null`、不传 `gen` 仍命中。结构测试 115 模块 / 41 块全通过。
+
+**⑭ 点歌切歌瞬间「歌名/歌手/ID」混装（显示上一首、曲库串号）**
+- 现象（用户 2026-12-21 报障）：点《晴天》后，此刻页一度显示《偏爱》、歌手却是周杰伦；流水多出一条「偏爱 / 周杰伦」；曲库里网易云 `86369`（《偏爱》）的歌手被写成了周杰伦。
+- 真因：点歌是「插到当前项之后并立即播放」，切歌那一瞬间 MPV 的窗口列表还没把 `current` 指到新项，`status()` 里按 `loadedUrl` 反查也命中旧项；而 `media-title` 已经是新曲。于是 `mpvio.current()` 仍返回旧项（id `86369` / 偏爱），`mpvIdentity` 拿到「标题=晴天、歌手=周杰伦」却配着旧项的 ID，`refillNameFor(86369)` 又把标题覆盖回库里那条「偏爱」，采集器落库时再把「周杰伦」写进 `86369`。
+- `src/mpvio.js` 的 `status()`：`media-title` 与当前项歌名不符时，按名字在队列里找**唯一**同名片把 `state.index` 挪过去（同名多首认不出唯一就不挪，宁可慢一拍也不乱认）。
+- `src/listening.js` 的 MPV 落库段：库里这条的名字与 MPV 报的完全是两首歌、且 MPV 名又不是内部资源名（全 ASCII）时，不写库 —— 防切歌瞬间把新曲歌手写进旧曲记录，等下一跳下标对齐后自然补正。
+- 实测：重启后连切两首（只为你着迷 → 晴天、晴天 → 后来），350ms 采样：切歌后约 2 秒内就落到正确的「歌名 / 歌手」，全程没有混合值；`identity-errors.jsonl` 08:30 之后 0 条新记录；流水记成「晴天 / 周杰伦」「只为你着迷 / 李秉成」。
+- 追加（用户指出真因后）：根子不只在 `mpvio` 的下标，还在「歌名、歌手是分两条路取的」——
+  MPV 的 `media-title` 和 `metadata` 是两次独立读的，切歌那一瞬会一新一旧；再叠上队列还指着上一首，
+  就会出现「动了歌名、歌手没变」或反过来。四处一起收口，**要求输出的 (歌名, 歌手) 必须整对来自同一首歌**：
+  1. `src/mpvio.js` 的 `status()`：`metadata` 与 `media-title` 明显不是同一首时，`metadata` 整块当旧的丢掉（`metaStale`），不再给上层拿去配。
+  2. `src/playerctl.js` 的 `mpvIdentity()`：队列那一行与 MPV 报的歌名不是同一首时（`songLike` 判），队列名、id/hash、库里那条记录一律不认 —— 不覆盖标题、不补歌手、不 `fixDbName`（以前正是这一步把新曲歌手写进旧曲记录）。只有歌名、只有歌手的两个分支同样加这道守卫，补不到的歌手/歌名宁缺不混。
+  3. `ctlState()`：回填定的「正名」与 MPV 这次报的歌名不同一首就不采用；`ident` 与 MPV 不是同一首时整对退回 MPV 那一对。
+  4. `refillCurrent()`：查回来的「权威名」也必须跟 MPV 这次报的歌名同一首才收。
+- 离线单测 `local/_scratch/_t_identity_pair.mjs`（`NETEASE_DATA_DIR` 指临时目录）：造「MPV=晴天/周杰伦、队列=偏爱/张芸京(id 86369)」等 5 组，10 项断言全过 —— 混装、「新歌手配旧歌名」、「新歌名配旧歌手」都被挡住。
+- 现场复测：150ms 密采样连切三首（晴→后来→遥远的她→只为你着迷→晴天），每次都是整对跳变，无任何混合帧；`identity-errors.jsonl` 不再新增混装记录。
+- 顺带（用户指出「数据库污染是全量测试脚本切歌时出现的」）：全量入口 `_t_all.mjs` 加「数据护栏」—— 跑之前把会被写到的 11 个数据文件（曲库、流水、评论、她的话、身份日志、MPV 队列/当前，含宿主那份 data 各一份）备份到 `local/_scratch/_guard/`，跑完（含被中断）无条件还原。测试照样验落库逻辑，但用户自己的库和流水回到跑之前。`--no-guard` 可关掉。
+
+
+
 ## 4.0.36 — 2026-12-19～20 · 汽水歌名清洗 + 随机一轮重洗 / 单曲插当前后面
 
 - `src/qishui.js` 新增 `cleanTrackName(name, artist)`：汽水搜索结果和详情里的标题常把歌手拼在尾部（如 `空空如也 - 任然`），现在把固定的 ` - 歌手` / ` – 歌手` / ` — 歌手` 尾巴剥掉，歌手仍走独立 `artist` 字段。

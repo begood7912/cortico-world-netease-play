@@ -21,6 +21,7 @@ import { join, dirname } from 'node:path';
 import { DATA_DIR, ensureDir } from './store.js';
 import { detachOpts, childEnv } from './detach.js';
 import { launchRecent, noteLaunch } from './launchgate.js';
+import { kugouLocate } from './kugoulocate.js';
 import { markAuthLost, markAuthOk, authLostOf, authOkAt } from './authlost.js';
 
 export const KUGOU_DEBUG_PORT = 9223;
@@ -193,6 +194,10 @@ export function kugouSnapshot(cfg) {
     browser: findBrowser(),
     mpv: Boolean(existsSync(mpvExe())),
     mpvPath: mpvExe(),
+    /* 4.0.37（2026-12-21 用户口径）：酷狗客户端路径也搬进这张卡最下面，要能回显。
+       设置项 kugouExe 优先；没填就走 kugoulocate（注册表 AppPath/KuGou8 → 各盘 Program Files）。 */
+    clientPath: kugouLocate({ manual: str(c.kugouExe) }).path,
+    clientManual: str(c.kugouExe),
     /* 0.2.70：会员到期日（缓存里那份；没缓存就先空着，卡片上会写「点一下查」）。 */
     vip: has ? kugouVipCached(kugouUserid(c)) : null,
     vipReady: Boolean(str(c.kugouPwd)),

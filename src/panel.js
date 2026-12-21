@@ -1012,7 +1012,7 @@ async function nowSnapshot(cfg, ctx, fresh = true) {
          但「她看完这条评论说几句」是模型生成，没模型时一次都不发。 */
       replyState = 'no-model';
     } else if (comment && comment.text) {
-      const hitReply = peekReply(title, artist, c, comment.text);
+      const hitReply = peekReply(title, artist, c, comment.text, gen);
       if (hitReply) {
         reply = hitReply;
         replyState = 'ready';
@@ -1024,6 +1024,7 @@ async function nowSnapshot(cfg, ctx, fresh = true) {
           comment: comment.text,
           persona,
           cfg: c,
+          gen,
         }).catch(() => { /* 失败会落到负缓存 */ });
       }
     } else if (commentState === 'pending') {
@@ -2245,8 +2246,9 @@ export async function panelInvoke(cfg, panel, method, args, ctx, worldIn) {
     if (method === 'qqVkey') return qqVkey(c, a.songmid, a);
     /* 0.2.70：QQ 会员到期日 —— userInfo.VipQueryServer / SRFVipQuery_V2（musicu.fcg）。 */
     if (method === 'qqVip') return qqVipInfo(c, a);
-    if (method === 'qqPlay') return qqPlay(a.songid);
-    if (method === 'qqControl') return qqControl(a.action);
+    /* 4.0.37：带上设置项里的 QQ 客户端路径，别让面板自己那两条命令瞎找。 */
+    if (method === 'qqPlay') return qqPlay(a.songid, c.qqClientPath);
+    if (method === 'qqControl') return qqControl(a.action, c.qqClientPath);
     /* 0.2.48/0.2.49：网易云账号卡 —— 本地 Cookies 解密 + 明文 session；失效自动重读。 */
     if (method === 'neteaseSnapshot') return neteaseSnapshot(c);
     if (method === 'neteaseFetch') return neteaseFetch(ctx, c);

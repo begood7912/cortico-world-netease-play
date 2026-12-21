@@ -717,6 +717,7 @@ public class LyricWin32 {
   $script:aiAvailW = 0
   $script:aiPages = @()
   $script:aiSig = ''
+  $script:aiTxtSig = ''
   $script:aiPageIdx = 0
   $script:aiHoldUntil = $null
   $script:aiHoldUntil = $null
@@ -935,31 +936,38 @@ public class LyricWin32 {
     & $aiSiz $as
     # 换了新的一句、或者字号/窗口宽度变了：重新按宽度切屏（一屏一屏替换，不滚动）
     # 只按「字号 + 这句文本 + 语音时长」判重排；窗口宽度随歌词行高微抖不该把进度打回第一屏
-    $sig = [string]$as + '|' + [string]$script:ai + '|' + [string][int]$script:aiFileMs
+    # 4.0.37：字号变了只重排分屏，不重置计时（否则后半句会从第一屏重新开始，跟声音越走越远）
+    $txtSig = [string]$script:ai + '|' + [string][int]$script:aiFileMs
+    $sig = [string]$as + '|' + $txtSig
     if ($sig -ne [string]$script:aiSig) {
+      $newSay = ($txtSig -ne [string]$script:aiTxtSig)
       $script:aiSig = $sig
+      $script:aiTxtSig = $txtSig
       $script:aiFull = [string]$script:ai
       $script:aiPages = & $splitPages $script:aiFull
       # 字音匹配：这句实际念多久，就把打字进度铺多长
-      # 语音时长按字节估的，可能偏大/偏小；用「每秒 3.5~8 字」兜一圈，避免字被拖得太慢或跑太前
+      # 4.0.37：以客户端报的真实时长为准（之前卡在「每秒 3.5 字」上限，120 字念 54 秒会被压成 34 秒，
+      # 字早早打完、声音还在念）；只挡明显不合理的值：快过每秒 12 字、慢过每字 1.25 秒
       $script:aiMs = [double]$script:aiFileMs
       $chSum = 0
       foreach ($pg in $script:aiPages) { $chSum += ([string]$pg).Length }
       if ($chSum -gt 0 -and $script:aiMs -ge 600) {
-        $lo = [double]$chSum / 8 * 1000
-        $hi = [double]$chSum / 3.5 * 1000
+        $lo = [double]$chSum / 12 * 1000
+        $hi = [double]$chSum / 0.8 * 1000
         if ($script:aiMs -lt $lo) { $script:aiMs = $lo }
         if ($script:aiMs -gt $hi) { $script:aiMs = $hi }
       }
-      Write-Log ('ai reflow pages=' + $script:aiPages.Count + ' ms=' + [int]$script:aiMs + ' raw=' + [int]$script:aiFileMs + ' ch=' + $chSum + ' w=' + [int]$script:aiAvailW + ' as=' + $as)
-      $script:aiT0 = Get-Date
-      $script:aiPageIdx = 0
-      $script:aiReveal = 0
-      $script:aiHoldUntil = $null
-      $script:aiDone = $false
-      & $aiSet ''
-      $script:aiSlide.X = 0
-      $aiHost.Width = [double]::NaN
+      Write-Log ('ai reflow pages=' + $script:aiPages.Count + ' ms=' + [int]$script:aiMs + ' raw=' + [int]$script:aiFileMs + ' ch=' + $chSum + ' w=' + [int]$script:aiAvailW + ' as=' + $as + ' new=' + [int][bool]$newSay)
+      if ($newSay) {
+        $script:aiT0 = Get-Date
+        $script:aiPageIdx = 0
+        $script:aiReveal = 0
+        $script:aiHoldUntil = $null
+        $script:aiDone = $false
+        & $aiSet ''
+        $script:aiSlide.X = 0
+        $aiHost.Width = [double]::NaN
+      }
       if ($script:aiPages.Count -gt 1) {
         & $aiAln ([System.Windows.HorizontalAlignment]::Left) ([System.Windows.TextAlignment]::Left)
       } else {
@@ -1291,47 +1299,54 @@ public class LyricWin32 {
       if ($idx -lt 0 -or $idx -ge $script:aiPages.Count) { return }
       $cur = [string]$script:aiPages[$idx]
       # 字音匹配：知道这句念多久，就按语音把打字进度铺开，说完正好打完
+      # 4.0.37：按「已过时间 / 整句时长」算总进度，再按字符占比落到某一屏，
+      # 不再用固定字速、也不按每屏单独计时 —— 字号变大分屏变多也不会提前念完。
       $dur = [double]$script:aiMs
       $totalCh = 0
       for ($k = 0; $k -lt $script:aiPages.Count; $k++) { $totalCh += ([string]$script:aiPages[$k]).Length }
       if ($dur -ge 600 -and $totalCh -gt 0) {
-        $before = 0
-        for ($k = 0; $k -lt $idx; $k++) { $before += ([string]$script:aiPages[$k]).Length }
-        $pStart = $dur * $before / $totalCh
-        $pEnd = $dur * ($before + $cur.Length) / $totalCh
         $elapsed = ((Get-Date) - [datetime]$script:aiT0).TotalMilliseconds
-        $tail = 0
-        if ($idx -eq ($script:aiPages.Count - 1)) { $tail = 500 }
-        if ($elapsed -ge ($pEnd + $tail)) {
-          Write-Log ('ai page ' + $idx + ' -> ' + ($idx + 1) + ' at ' + [int]$elapsed + 'ms / end ' + [int]$pEnd)
-          $script:aiPageIdx = $idx + 1
-          $script:aiReveal = 0
-          $script:aiHoldUntil = $null
-          if ([int]$script:aiPageIdx -ge $script:aiPages.Count) {
+        if ($elapsed -ge ($dur + 500)) {
+          if (-not $script:aiDone) {
             $script:aiDone = $true
+            Write-Log ('ai done at ' + [int]$elapsed + 'ms / end ' + [int]$dur)
             & $aiVis 'Collapsed'
             & $repaint
-          } else {
-            & $aiSet ''
           }
           return
         }
-        $typeWin = [Math]::Max(300, ($pEnd - $pStart) * 0.85)
-        $frac = ($elapsed - $pStart) / $typeWin
-        if ($frac -lt 1) {
-          $f = [Math]::Max([double]0, [double]$frac)
-          $n = [int][Math]::Ceiling([double]$cur.Length * $f)
-          if ($n -lt 1) { $n = 1 }
-          $s2 = $cur.Substring(0, $n)
-          if ($s2 -ne [string]$aiText.Text) { & $aiSet $s2 }
-          return
+        $frac = ([double]$elapsed) / $dur
+        if ($frac -lt 0) { $frac = 0 }
+        if ($frac -gt 1) { $frac = 1 }
+        $shown = [int][Math]::Ceiling([double]$totalCh * $frac)
+        if ($shown -lt 1) { $shown = 1 }
+        if ($shown -gt $totalCh) { $shown = $totalCh }
+        $acc = 0
+        $pi = 0
+        $len = 0
+        for ($k = 0; $k -lt $script:aiPages.Count; $k++) {
+          $len = ([string]$script:aiPages[$k]).Length
+          if ($shown -le ($acc + $len)) { $pi = $k; break }
+          $acc = $acc + $len
+          $pi = $k + 1
         }
-        if ([string]$aiText.Text -ne $cur) { & $aiSet $cur }
+        if ($pi -ge $script:aiPages.Count) {
+          $pi = $script:aiPages.Count - 1
+          $len = ([string]$script:aiPages[$pi]).Length
+          $acc = $totalCh - $len
+        }
+        $script:aiPageIdx = $pi
+        $cur = [string]$script:aiPages[$pi]
+        $n = $shown - $acc
+        if ($n -lt 1) { $n = 1 }
+        if ($n -gt $cur.Length) { $n = $cur.Length }
+        $s2 = $cur.Substring(0, $n)
+        if ($s2 -ne [string]$aiText.Text) { & $aiSet $s2 }
         return
       }
-      # 时长未知（比如老客户端没传）：退回每帧 0.34 字 + 停顿的老节奏
+      # 时长未知（比如老客户端没传）：退回「每秒约 5.6 字」慢慢吐字的老节奏
       if ([double]$script:aiReveal -lt $cur.Length) {
-        $script:aiReveal = [Math]::Min([double]$cur.Length, [double]$script:aiReveal + 0.34)
+        $script:aiReveal = [Math]::Min([double]$cur.Length, [double]$script:aiReveal + 0.09)
         $n = [int][Math]::Floor([double]$script:aiReveal)
         if ($n -lt 1) { $n = 1 }
         $s2 = $cur.Substring(0, $n)

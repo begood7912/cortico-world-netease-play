@@ -314,15 +314,27 @@ async function scrapeHot(songmid) {
 /* ------------------------------------------------------------------ */
 
 /** 点赞最高的 5 条里随机挑 1 条（和网易云/酷狗同一套规则）；带图模式取点赞最高的图评论。 */
-function pickOne(items, withPic = false) {
+/* 4.0.37（用户口径 2026-12-21）：一次存 5 条池子，6 小时内每遍从池子里抽一条（不再联网）。 */
+const POOL_SIZE = 5;
+
+function pickPool(items, withPic = false) {
   const all = (Array.isArray(items) ? items : [])
     .map((c) => ({ text: flatten(c.text), likes: Math.max(0, Number(c.likes) || 0), nick: str(c.nick), hasPic: c.hasPic === true, pic: str(c.pic) }))
     .filter((c) => usable(c.text));
   const pool = withPic ? all.filter((c) => c.hasPic) : all;
-  if (!pool.length) return null;
+  if (!pool.length) return [];
   const sorted = pool.slice().sort((a, b) => b.likes - a.likes);
-  const p = withPic ? sorted[0] : sorted.slice(0, Math.min(5, sorted.length))[Math.floor(Math.random() * Math.min(5, sorted.length))];
-  return { ...p, text: p.text.length > MAX_CHARS ? `${p.text.slice(0, MAX_CHARS - 2)}…` : p.text };
+  return sorted.slice(0, Math.min(POOL_SIZE, sorted.length)).map((p) => ({
+    ...p, text: p.text.length > MAX_CHARS ? `${p.text.slice(0, MAX_CHARS - 2)}…` : p.text,
+  }));
+}
+
+function pickOne(items, withPic = false) {
+  const pool = pickPool(items, withPic);
+  if (!pool.length) return null;
+  /* 带图模式以前固定取第一条（点赞最高的图评论），保持原口径 */
+  if (withPic) return pool[0];
+  return pool[Math.floor(Math.random() * pool.length)];
 }
 
 async function findSongmid(title, artist) {
@@ -435,6 +447,8 @@ async function run({ title, artist, songmid = '', songid = '', withPic = false }
   const picFellBack = withPic && !one;
   if (!one && withPic) one = pickOne(items, false);
   if (!one) return { ok: false, reason: 'no-comment', error: '' };
+  /* 4.0.37：池子按「这次实际用的那套」（带图 / 纯文字）整批存下去。 */
+  const pool5 = pickPool(items, withPic && one.hasPic === true);
   return {
     ok: true,
     text: one.text,
@@ -442,6 +456,7 @@ async function run({ title, artist, songmid = '', songid = '', withPic = false }
     nick: one.nick,
     hasPic: one.hasPic === true,
     pic: one.pic || '',
+    pool: pool5.length ? pool5 : [one],
     songId: sid,
     songmid: mid,
     songArtist: str(artist),
@@ -455,9 +470,26 @@ async function run({ title, artist, songmid = '', songid = '', withPic = false }
 }
 
 export function peekQqComment(title, artist, gen = null) {
-  const c = readCache()[key(title, artist)];
+  const all = readCache();
+  const c = all[key(title, artist)];
   if (!fresh(c) || !c.text) return null;
   if (Date.now() - (c.at || 0) > TTL_MS) return null;
+  /* 4.0.37（用户口径）：一次存 5 条、6 小时内每遍 5 选 1，不联网重抓。 */
+  const pool5 = Array.isArray(c.pool) ? c.pool.filter((p) => p && p.text) : [];
+  if (pool5.length > 1) {
+    if (gen != null && Number(c.drawGen) !== Number(gen)) {
+      const p = pool5[Math.floor(Math.random() * pool5.length)];
+      c.text = p.text;
+      c.likes = p.likes;
+      c.nick = p.nick;
+      c.hasPic = p.hasPic === true;
+      c.pic = p.pic || '';
+      c.drawGen = Number(gen);
+      c.gen = Number(gen);
+      writeCache(all);
+    }
+    return c;
+  }
   if (gen != null && Number(c.gen) !== Number(gen)) return null;
   return c;
 }
@@ -519,6 +551,9 @@ export function generateQqComment({ title, artist, gen = null, songmid = '', son
         at: Date.now(), ver: CMT_VER, text: r.text, likes: r.likes, nick: r.nick,
         songId: r.songId, songmid: r.songmid, songArtist: r.songArtist || '',
         total: r.total, hasPic: r.hasPic === true, pic: r.pic || '', cmtTotal: r.cmtTotal || 0, gen: Number(gen) || 0,
+        /* 4.0.37：5 条池子 + 这次抽签用的 gen */
+        pool: Array.isArray(r.pool) ? r.pool : [],
+        drawGen: Number(gen) || 0,
       }
       : { at: Date.now(), ver: CMT_VER, text: '', reason: r.reason || 'fail', error: r.error || '', gen: Number(gen) || 0 };
     writeCache(c);

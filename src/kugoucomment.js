@@ -93,7 +93,11 @@ function hasPic(c) {
   return typeof im === 'string' && /^https?:\/\//i.test(im.trim());
 }
 
-function pickOne(j, withPic = false) {
+/* 4.0.37（用户口径 2026-12-21）：一次存 5 条池子，6 小时内每遍从池子里抽一条（不再联网）。
+   带图模式仍是「有图优先、一条有图的都没有才回退纯文字」，与 run() 同口径。 */
+const POOL_SIZE = 5;
+
+function pickPool(j, withPic = false) {
   const list = Array.isArray(j && j.list) ? j.list : [];
   const all = list
     .map((c) => ({
@@ -104,14 +108,15 @@ function pickOne(j, withPic = false) {
     }))
     .filter((c) => usable(c.text));
   const pool = withPic ? all.filter((c) => c.hasPic) : all;
+  if (!pool.length) return [];
+  const sorted = pool.slice().sort((a, b) => b.likes - a.likes).slice(0, Math.min(POOL_SIZE, pool.length));
+  return sorted.map((p) => ({ ...p, text: p.text.length > MAX_CHARS ? `${p.text.slice(0, MAX_CHARS - 2)}…` : p.text }));
+}
+
+function pickOne(j, withPic = false) {
+  const pool = pickPool(j, withPic);
   if (!pool.length) return null;
-  const sorted = pool.slice().sort((a, b) => b.likes - a.likes);
-  /* 4.0.26（用户口径 2026-12-11「酷狗这边是不是每次都会取同一条评论」+「带图不一定」）：
-     原来带图走 `sorted[0]` —— 同一首歌不论播几遍，永远是点赞最高那一条，卡④ 像死住了。
-     现在带图也跟纯文字同一套：按点赞取前 5 条随机抽；有图的评论不足 5 条就有几条抽几条，
-     一条有图的都没有时才返回 null，交给 run() 回退纯文字。 */
-  const p = sorted.slice(0, 5)[Math.floor(Math.random() * Math.min(5, sorted.length))];
-  return { ...p, text: p.text.length > MAX_CHARS ? `${p.text.slice(0, MAX_CHARS - 2)}…` : p.text };
+  return pool[Math.floor(Math.random() * pool.length)];
 }
 
 /**
@@ -161,12 +166,14 @@ async function run({ title, artist, withPic = false }) {  const hit = await kugo
       const j = await page(hit.hash, rank);
       const one = pickOne(j, withPic);
       if (!one) { lastErr = withPic ? 'no-pic-comment' : 'no-comment'; continue; }
+      const pool5 = pickPool(j, withPic && one.hasPic === true);
       return {
         ok: true,
         text: one.text,
         likes: one.likes,
         nick: one.nick,
         hasPic: one.hasPic === true,
+        pool: pool5.length ? pool5 : [one],
         songId: hit.mixSongId,
         songArtist: String(hit.name && hit.artist ? `${hit.artist}` : artist || ''),
         total: Number((j && j.count) || 0),
@@ -189,9 +196,25 @@ async function run({ title, artist, withPic = false }) {  const hit = await kugo
 }
 
 export function peekKgComment(title, artist, gen = null, withPic = false) {
-  const c = readCache()[key(title, artist, withPic)];
+  const all = readCache();
+  const c = all[key(title, artist, withPic)];
   if (!c || !c.text) return null;
   if (Date.now() - (c.at || 0) > TTL_MS) return null;
+  /* 4.0.37（用户口径）：一次存 5 条、6 小时内每遍 5 选 1，不联网重抓。 */
+  const pool5 = Array.isArray(c.pool) ? c.pool.filter((p) => p && p.text) : [];
+  if (pool5.length > 1) {
+    if (gen != null && Number(c.drawGen) !== Number(gen)) {
+      const p = pool5[Math.floor(Math.random() * pool5.length)];
+      c.text = p.text;
+      c.likes = p.likes;
+      c.nick = p.nick;
+      c.hasPic = p.hasPic === true;
+      c.drawGen = Number(gen);
+      c.gen = Number(gen);
+      writeCache(all);
+    }
+    return c;
+  }
   if (gen != null && Number(c.gen) !== Number(gen)) return null;
   return c;
 }
@@ -243,7 +266,13 @@ export function generateKgComment({ title, artist, gen = null, withPic = false }
     }
     const c = readCache();
     c[k] = r.ok
-      ? { at: Date.now(), text: r.text, likes: r.likes, nick: r.nick, songId: r.songId, songArtist: r.songArtist || '', total: r.total, hasPic: r.hasPic === true, gen: Number(gen) || 0 }
+      ? {
+        at: Date.now(), text: r.text, likes: r.likes, nick: r.nick, songId: r.songId, songArtist: r.songArtist || '',
+        total: r.total, hasPic: r.hasPic === true, gen: Number(gen) || 0,
+        /* 4.0.37：5 条池子 + 这次抽签用的 gen */
+        pool: Array.isArray(r.pool) ? r.pool : [],
+        drawGen: Number(gen) || 0,
+      }
       : { at: Date.now(), text: '', reason: r.reason || 'fail', error: r.error || '', gen: Number(gen) || 0 };
     writeCache(c);
     return r;

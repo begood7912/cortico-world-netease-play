@@ -16,59 +16,19 @@
  * 音量也走它（Core Audio 按进程，QQ 音乐不上报音量）。
  */
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, readdirSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { PY_DIR, POWERSHELL, parseLastJson, runProc } from './proc.js';
+import { qqLocate, QQ_MISS_HINT } from './qqlocate.js';
 import { detachOpts } from './detach.js';
 import { launchRecent, noteLaunch } from './launchgate.js';
 
 const str = (v) => String(v == null ? '' : v).trim();
 const NUM = /^\d{4,}$/;
 
-/** 常见安装位置；设置项 qqClientPath 优先。 */
-const EXE_CANDIDATES = [
-  'd:\\Program Files (x86)\\Tencent\\QQMusic\\QQMusic.exe',
-  'C:\\Program Files (x86)\\Tencent\\QQMusic\\QQMusic.exe',
-  'C:\\Program Files\\Tencent\\QQMusic\\QQMusic.exe',
-  'D:\\Program Files (x86)\\Tencent\\QQMusic\\QQMusic.exe',
-  'D:\\Program Files\\Tencent\\QQMusic\\QQMusic.exe',
-];
-
-/** 安装目录下是「QQMusic<版本号>」这种子目录，扫一层取版本最高的那个。 */
-function scanTencent() {
-  const roots = [
-    'd:\\Program Files (x86)\\Tencent\\QQMusic',
-    'C:\\Program Files (x86)\\Tencent\\QQMusic',
-    'C:\\Program Files\\Tencent\\QQMusic',
-    'D:\\Program Files (x86)\\Tencent\\QQMusic',
-    'D:\\Program Files\\Tencent\\QQMusic',
-  ];
-  for (const root of roots) {
-    try {
-      if (!existsSync(root)) continue;
-      const dirs = readdirSync(root, { withFileTypes: true })
-        .filter((d) => d.isDirectory() && /^QQMusic/i.test(d.name))
-        .map((d) => d.name)
-        .sort((a, b) => b.localeCompare(a, 'en', { numeric: true }));
-      for (const d of dirs) {
-        const f = join(root, d, 'QQMusic.exe');
-        if (existsSync(f)) return f;
-      }
-      const direct = join(root, 'QQMusic.exe');
-      if (existsSync(direct)) return direct;
-    } catch { /* 没权限就跳过 */ }
-  }
-  return '';
-}
-
+/* 4.0.37（2026-12-21 网友反馈口径）：定位逻辑搬到 src/qqlocate.js ——
+   设置项 → 注册表 → 全盘 Program Files* / %LOCALAPPDATA%，不再只认 C/D 盘那 4 处。 */
 export function qqExe(cfg) {
-  const raw = str(cfg && cfg.qqClientPath);
-  if (raw) {
-    const file = /\.exe$/i.test(raw) ? raw : join(raw, 'QQMusic.exe');
-    if (existsSync(file)) return file;
-  }
-  for (const p of EXE_CANDIDATES) if (existsSync(p)) return p;
-  return scanTencent();
+  return qqLocate({ manual: cfg && cfg.qqClientPath }).path;
 }
 
 /**
@@ -78,7 +38,7 @@ export function qqExe(cfg) {
 export function qqSend(exe, args, { timeoutMs = 2000 } = {}) {
   return new Promise((resolve) => {
     const t0 = Date.now();
-    if (!exe) return resolve({ ok: false, error: '找不到 QQMusic.exe（设置里可以填 QQ 音乐路径）' });
+    if (!exe) return resolve({ ok: false, error: QQ_MISS_HINT });
     let done = false;
     const fin = (r) => { if (!done) { done = true; resolve({ ...r, ms: Date.now() - t0 }); } };
     try {
@@ -130,7 +90,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 export async function qqEnsureClient(cfg, { waitMs = 20000 } = {}) {
   if (qqRunning(true)) return { ok: true, started: false, ms: 0 };
   const exe = qqExe(cfg);
-  if (!exe) return { ok: false, started: false, error: '找不到 QQMusic.exe（设置里可以填 QQ 音乐路径）' };
+  if (!exe) return { ok: false, started: false, error: QQ_MISS_HINT };
   const t0 = Date.now();
   /* 跨进程闸：另一条进程刚冷启过它，就只等，不再拉第二只（单实例会互相抢焦点）。 */
   if (launchRecent('qq', 45000)) {

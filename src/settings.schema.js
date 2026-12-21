@@ -119,6 +119,9 @@ export const SETTING_SCHEMA = Object.fromEntries([
   def('clientExe', 'str', '', { group: 'music', affects: ['account'] }),
   /* 0.2.79：QQ 客户端安装目录常带版本号子目录（QQMusic2282.10.44.10），自动扫描兜不住时手填。 */
   def('qqClientPath', 'str', '', { group: 'music', affects: ['account'] }),
+  /* 4.0.37（2026-12-21 用户口径）：酷狗客户端 KuGou.exe 也进酷狗账号卡。
+     留空走 kugoulocate（注册表 Software\KuGou 的 AppPath/KuGou8 → 各盘 Program Files\KuGou\KGMusic → %LOCALAPPDATA%）。 */
+  def('kugouExe', 'str', '', { group: 'music', affects: ['account', 'chain'] }),
   /* 3.0.6（用户口径）：此刻页「下载」存到哪。默认 D:\陪听MP3，
      用户可以在「播放器」卡里改，也可以点「选择文件夹…」走系统对话框挑。 */
   def('dlDir', 'str', 'D:\\陪听MP3', { group: 'music', affects: ['panel'] }),

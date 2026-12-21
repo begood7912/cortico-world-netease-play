@@ -471,6 +471,10 @@ function snapshotBase(cfg) {
     vip: neteaseVipCached(),
     localAvailable: neteaseProfiles().length > 0,
     clientFound: Boolean(neteaseClientPath(cfg)),
+    /* 4.0.37（用户口径 2026-12-21）：客户端路径两项从「设置 → 听歌设置」搬到账号卡，
+       卡里那行输入框回显已存的值，下面一行报「这次找到的是哪个 exe」。 */
+    clientPath: neteaseClientPath(cfg),
+    clientManual: str(cfg && cfg.clientExe),
     error: r && !r.ok ? r.error : '',
     /* 4.0.29（用户口径）：放歌时被判登录失效 —— 账号卡那一行要在会员日期后面说出来 */
     loginLost: Boolean(authLostOf('netease')),

@@ -639,9 +639,37 @@ export async function status() {
       if (qByUrl >= 0) state.index = qByUrl;
     }
   }
+  /* 4.0.37（2026-12-21 实测：点《晴天》时此刻页一度显示《偏爱》，曲库里《偏爱》那条也被写成周杰伦）：
+     点歌是「插到当前项之后并立即播放」，切歌那一瞬间 MPV 的窗口列表还没把 current 指到新项，
+     loadedUrl 也命中旧项；而 media-title 已经是新曲。下标留在旧项就会出现
+     「标题=新曲、ID/歌手=旧项」的混装，落库时还会把新曲歌手写进旧曲的库里。
+     兜底：media-title 与当前项的歌名不符时，按名字在队列里找**唯一**同名片，把下标挪过去；
+     同名多首（不同歌手/版本）认不出唯一，就不挪，宁可慢一拍也不乱认。 */
+  if (idle !== true) {
+    const nameKey = (v) => String(cleanMpvTitle(v) || '').replace(/\s+/g, ' ').trim().toLowerCase();
+    const mt = nameKey(title);
+    const ct = nameKey((current(-1) || {}).title);
+    if (mt && ct && mt !== ct) {
+      const q = state.queue.length ? state.queue : readList();
+      const hits = [];
+      for (let i = 0; i < q.length; i += 1) {
+        if (nameKey(q[i] && q[i].title) === mt) hits.push(i);
+      }
+      if (hits.length === 1) state.index = hits[0];
+    }
+  }
   const mode = on(loopFile) ? 'single' : readMode();
   /* 0.2.45：MPV 对 outer/url 报的是 obj%2F...mp3；先清洗，再用队列里对齐后的当前条目兜底。 */
   const curTitle = String((current(-1) || {}).title || '').trim();
+  /* 4.0.37（用户 2026-12-21：后台切歌时前台没及时反应，「有时动了歌名歌手没变，
+     有时动了歌手歌名没变」）：media-title 和 metadata 是两次独立读的，切歌那一瞬
+     会一新一旧。metadata 一次读回来整块是自洽的一对，只要它跟 media-title 明显
+     不是同一首，就整块当旧的丢掉 —— 免得上层把新歌名配旧歌手拼成一条。 */
+  const metaTitle = cleanMpvTitle(metadata && metadata.title);
+  const keyOf = (v) => String(v || '').replace(/\s+/g, ' ').trim().toLowerCase();
+  const mtKey = keyOf(cleanMpvTitle(title));
+  const mdKey = keyOf(metaTitle);
+  const metaStale = !!(mtKey && mdKey && mtKey !== mdKey && !mtKey.includes(mdKey) && !mdKey.includes(mtKey));
   return {
     ok: true,
     pause: pause === true,
@@ -655,7 +683,8 @@ export async function status() {
     playlistPos: state.index,
     mpvPos: pos,
     mode,
-    metadata: metadata && typeof metadata === 'object' ? metadata : {},
+    metadata: (!metaStale && metadata && typeof metadata === 'object') ? metadata : {},
+    metaStale,
   };
 }
 

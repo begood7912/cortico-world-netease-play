@@ -518,7 +518,13 @@ async function tick() {
             const known = getTrack(src, { id: tr.id, hash: tr.hash, songmid: tr.songmid });
             const sameTitle = known && String(known.title || '').trim() === String(libTitle).trim();
             const sameArtist = known && String(known.artist || '').trim() === String(tr.artist).trim();
-            if (!known || !sameTitle || !sameArtist) {
+            /* 4.0.37（2026-12-21 实测：曲库里《偏爱》被写成周杰伦）：
+               切歌那一瞬间当前项的下标可能还指着上一首 —— 这时 MPV 报的是新曲名/新曲歌手，
+               配上旧曲的 id 落库，就等于把新曲歌手写进旧曲记录。名字跟库里这条完全是两首歌、
+               而 MPV 名又不是内部资源名（全 ASCII）时，宁可不写库（下一跳下标对齐后自然会补正）。 */
+            const looksInternal = /^[\x20-\x7E]+$/.test(libTitle) && !/[\u3400-\u9FFF]/.test(libTitle);
+            const nameConflict = !!known && !sameTitle && !looksInternal;
+            if ((!known || !sameTitle || !sameArtist) && !nameConflict) {
               putTrack({
                 source: src, id: tr.id, hash: tr.hash,
                 songmid: tr.songmid, mediaMid: tr.mediaMid,
@@ -709,6 +715,19 @@ async function tick() {
         artistFromMpv: !!(tr && tr.artistFromMpv),
         pendingIdentity: !!(needs && needs.backend === 'mpv' && (!segId || !title || !artist)),
       };
+      /* 4.0.37（用户口径 2026-12-21）：MPV 换歌那一跳常常报不出时长（durSec=0），
+         这一遍就整段没有「歌曲时长」，播放记录那一格一直空着。先按曲库里这条
+         （源 + ID，找不到再按歌名+歌手）补上，后面 MPV 报到真时长还会再盖一次。 */
+      if (!(seg.d > 0)) {
+        try {
+          const known = (src === 'netease' || src === 'kugou' || src === 'qq' || src === 'qishui')
+            ? (getTrack(src, { id: seg.id, hash: seg.hash, songmid: seg.songmid })
+              || getTrackByName(src, title, artist))
+            : null;
+          const ms = Number(known && known.durationMs) || 0;
+          if (ms > 0) seg.d = Math.round(ms / 1000);
+        } catch { /* 曲库读不到不影响记时 */ }
+      }
       // 只有网易云的歌才值得去查网易云 id；酷狗/MPV 的歌查了也是错号
       if (!seg.id && src === 'netease') {
         const wantKey = seg.key;
