@@ -1287,6 +1287,14 @@ export async function resolveQueueUrl(cfg, item) {
   const src = String((item && item.source) || '');
   const s = item || {};
   try {
+    /* 4.0.38（用户口径 2026-12-21）：整单改成「用到才取链」后，汽水也必须能从队列条目
+       现取链 —— 以前这里只认 QQ/酷狗/网易云，汽水是靠 playAll 逐首预取链才放得出来。 */
+    if (src === 'qishui') {
+      const id = str(s.id || s.qsId);
+      if (!/^\d{6,}$/.test(id)) return '';
+      const meta = await qishuiUrl(cfg, { id, name: str(s.title), artist: str(s.artist) });
+      return meta && meta.ok && meta.url ? String(meta.url) : '';
+    }
     if (src === 'qq') {
       const mid = str(s.songmid) || str(s.id);
       if (!mid) return '';

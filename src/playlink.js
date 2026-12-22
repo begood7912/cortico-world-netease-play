@@ -236,7 +236,10 @@ export function rankCandidate(cand, wantName) {
   /* 4.0.27：点的是普通版（歌名不带任何版本词）时，别再挑到「Live/翻唱」那条 ——
      以前只按时长，演唱会版比录音室长，会被排到前面（实测《晴天》挑中 2004 演唱会 Live）。 */
   const offVer = (!wantTags.size && !toks.length && candTags.size) ? 500 : 0;
-  return (hit ? 10000 : 0) + (exact ? 1000 : 0) - offVer + Math.min(999, (Number(cand && cand.duration) || 0) / 100);
+  /* 4.0.38（用户口径 2026-12-22）：超过 360 秒的（加长版/整轨/串烧，《不醉不会》QQ 437 秒那条）
+     不再靠「越长越优先」占便宜；360 秒以内照旧按长度做细微区分。 */
+  const durPart = Number(cand && cand.duration) > 360 ? 0 : Math.min(999, (Number(cand && cand.duration) || 0) / 100);
+  return (hit ? 10000 : 0) + (exact ? 1000 : 0) - offVer + durPart;
 }
 
 function exactTitle(candName, wantName) {
@@ -304,6 +307,9 @@ export function scoreSong(cand, want = {}, opts = {}) {
   if (dur && dur < 60) { pts -= 35; reasons.push(`时长 ${Math.round(dur)}s 太短 -35`); }
   else if (dur && dur < 150) { pts -= 25; reasons.push(`时长 ${Math.round(dur)}s 疑似片段 -25`); }
   else if (dur >= 150) { pts += 8; reasons.push('时长正常 +8'); }
+  /* 4.0.38（用户口径 2026-12-22）：超过 360 秒只轻减 3 分，不当第一选择；
+     歌名+歌手都对的长曲（本来就 6 分多钟）加分仍在，不会因此被翻唱挤掉。 */
+  if (dur > 360) { pts -= 3; reasons.push(`时长 ${Math.round(dur)}s 偏长 -3`); }
 
   /* 0.3.0：命中的版本词不扣；对不上的版本词只扣 8 一次（封顶 24），
      这样"目标不带 Live、候选只有 Live 版"仍然能过线被放出来。 */

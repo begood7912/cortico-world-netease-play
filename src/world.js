@@ -288,8 +288,8 @@ export class NeteasePlayWorld {
           id: 'search',
           title: zh ? '排行榜' : 'Charts',
           description: zh
-            ? '网易云 / 酷狗 / QQ 三家的榜单目录都在这里：选榜看曲目，点一行就用那一家的 MPV 放。'
-            : 'Chart catalog for NetEase, Kugou and QQ: pick a chart, click a row to play it from that source.',
+            ? '网易云 / 酷狗 / QQ / 汽水 四家的榜单目录都在这里：选榜看曲目，点一行就用那一家的播放后端放。'
+            : 'Chart catalog for NetEase, Kugou, QQ and Qishui: pick a chart, click a row to play it from that source.',
         },
         {
           /* 4.0.34（用户口径）：网页版歌单页搬进 World，排在「排行榜」后面。 */
@@ -363,7 +363,18 @@ export class NeteasePlayWorld {
        让模型自己挑 play / chart / ctl / search，不再先猜一句话。 */
     if (!this._allTools) this._allTools = makeTools(this);
     if (!this._tools) this._tools = makeIntentTools(this, this._allTools);
-    return [...this._allTools, ...this._tools];
+    /* 4.0.38（用户口径 2026-12-22）：对外**只留 netease_do 一个**。
+       原来是 14 个（12 个内部动作 + do + help），工具表每轮固定吃掉约 4.6k 词元。
+       现在全部动作走 do：
+       - 有第一行标记的（[S]/[B]/[P]/[Q]）走 takeMark，确定性地分派；
+       - 没标记的（看榜 / 歌词窗 / 音量 / 队列 / 换源 / 口味 / 推荐 / 接力 / 两平台同升…）
+         走 hardRoute + 向量路由，命中哪个就按名字转给哪个 handler。
+       36 句覆盖测试（点歌 7、读榜 4、跨平台 2、搜索 1、口味 2、账本 1、安静 1、推荐 2、
+       播放器控制 8、接力 1、换源 2、歌词 5）**36/36 都落到正确的内部工具和参数**。
+       **实现一个都没删**：仍在 _allTools 里；要临时放出来调，把 VISIBLE 加名字即可。 */
+    const VISIBLE = ['netease_do'];
+    const vis = (list) => list.filter((d) => d && VISIBLE.includes(d.name));
+    return [...vis(this._allTools), ...vis(this._tools)];
   }
 
   /**
@@ -378,9 +389,9 @@ export class NeteasePlayWorld {
     const one = (src) => searchOne(c, { kw, page: 1, src }).catch((e) => ({
       ok: false, src, mode: 'title', col: { list: [], error: String((e && e.message) || e) },
     }));
-    const [ne, kg, qq] = await Promise.all([one('netease'), one('kugou'), one('qq')]);
-    const SRC = ['netease', 'kugou', 'qq'];
-    const rowOf = { netease: ne, kugou: kg, qq };
+    const [ne, kg, qq, qs] = await Promise.all([one('netease'), one('kugou'), one('qq'), one('qishui')]);
+    const SRC = ['netease', 'kugou', 'qq', 'qishui'];
+    const rowOf = { netease: ne, kugou: kg, qq, qishui: qs };
     const pools = {};
     for (const s of SRC) {
       const list = (rowOf[s] && rowOf[s].col && rowOf[s].col.list) || [];
@@ -389,19 +400,19 @@ export class NeteasePlayWorld {
     /* 2026-12-11（用户口径）：有特定语种就**先走酷狗**（语种标签只有酷狗给得出来），
        酷狗这一栏只留该语种、排在最前面；网易云 / QQ 没有单曲语种标签，
        但不能因此把它们整栏丢掉 —— 排在酷狗后面兜底，标题/清单里照样能看到。
-       没点名语种时保持原来的三源对比。 */
+       没点名语种时按四源（网易云 / 酷狗 / QQ / 汽水）对比。 */
     const wantLang = String(lang || '').trim();
     if (wantLang) {
       pools.kugou = pools.kugou.filter((it) => String(it.lang || '') === wantLang);
     }
-    /* 0.2.93（用户口径）：总数固定凑满 9 条 —— 每家先拿 3 条；某家挂了/条数不够，
-       差额由其余几家轮流补（例如只剩两家 → 5+4）。
-       指定语种时：酷狗先占到 9 条（够就整栏是酷狗），不够再由另外两家按顺序补。 */
-    const target = Math.max(9, limit * 3);
+    /* 0.2.93（用户口径）；4.0.38：四源（网易云 / 酷狗 / QQ / 汽水）—— 总数固定凑满 12 条，
+       每家先拿 3 条；某家挂了/条数不够，差额由其余几家轮流补（例如只剩两家 → 6+6）。
+       指定语种时：酷狗先占到 12 条（够就整栏是酷狗），不够再由另外几家按顺序补。 */
+    const target = Math.max(12, limit * 4);
     const items = [];
-    const used = { netease: 0, kugou: 0, qq: 0 };
+    const used = { netease: 0, kugou: 0, qq: 0, qishui: 0 };
     const plan = wantLang
-      ? [{ s: 'kugou', quota: target }, { s: 'netease', quota: limit }, { s: 'qq', quota: limit }]
+      ? [{ s: 'kugou', quota: target }, { s: 'netease', quota: limit }, { s: 'qq', quota: limit }, { s: 'qishui', quota: limit }]
       : SRC.map((s) => ({ s, quota: limit }));
     for (const p of plan) {
       for (let i = 0; i < p.quota && used[p.s] < pools[p.s].length; i += 1) {
@@ -471,9 +482,9 @@ export class NeteasePlayWorld {
     const base = (s) => norm(s).replace(/(\([^)]*\)|\[[^\]]*\]|（[^）]*）)$/g, '');
     const wantBase = base(name);
     const one = (src) => searchOne(c, { kw: name, page: 1, src }).catch(() => ({ col: { list: [] } }));
-    const [ne, kg, qq] = await Promise.all([one('netease'), one('kugou'), one('qq')]);
-    const SRC = ['netease', 'kugou', 'qq'];
-    const pools = [ne, kg, qq].map((r) => ((r && r.col && r.col.list) || []));
+    const [ne, kg, qq, qs] = await Promise.all([one('netease'), one('kugou'), one('qq'), one('qishui')]);
+    const SRC = ['netease', 'kugou', 'qq', 'qishui'];
+    const pools = [ne, kg, qq, qs].map((r) => ((r && r.col && r.col.list) || []));
     /* 0.2.98：光看网易云会被翻唱刷屏（搜「晴天」前 20 条没有周杰伦）。
        所以三家一起收，按「几个源都有这个歌手 + 最好名次」排：原唱通常在三个源里都靠前。 */
     const agg = new Map();

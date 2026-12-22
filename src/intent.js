@@ -87,7 +87,7 @@ export const CAPS = [
   },
   {
     id: 'cross.crossUp', tool: 'netease_cross', say: '两平台以上同升',
-    examples: ['哪个歌三个平台都在涨', '两平台都在升的有哪些', '全网都在涨的是哪首'],
+    examples: ['哪个歌三个平台都在涨', '两平台都在升的有哪些', '全网都在涨的是哪首', '四家都在涨的有吗'],
   },
   {
     id: 'cross.risers', tool: 'netease_cross', say: '涨幅最大',
@@ -116,7 +116,7 @@ export const CAPS = [
   },
   {
     id: 'taste.song', tool: 'netease_taste', say: '某首听过没',
-    examples: ['动物世界我听过没', '这首我听过几次', '上次听晴天是什么时候'],
+    examples: ['动物世界我听过没', '这首我听过几次', '上次听晴天是什么时候', '晴天我听过吗', '《晴天》我听过没', '这首歌我听过没有'],
   },
   {
     id: 'ledger.query', tool: 'netease_ledger', say: '点歌次数',
@@ -129,7 +129,7 @@ export const CAPS = [
   {
     id: 'reco.read', tool: 'netease_reco', say: '看当前推荐',
     examples: ['你现在推荐什么', '推荐里有什么', '看看推荐的歌', '你帮我播放什么歌', '我想听什么歌',
-      '放点什么好呢', '给我推荐点歌', '我现在不知道听什么'],
+      '放点什么好呢', '给我推荐点歌', '我现在不知道听什么', '再看看现在的推荐'],
   },
   {
     id: 'reco.refresh', tool: 'netease_reco', say: '重算一批推荐',
@@ -168,11 +168,11 @@ export const CAPS = [
   },
   {
     id: 'ctl.mode', tool: 'netease_ctl', say: '播放模式',
-    examples: ['开随机模式', '切到单曲循环', '列表循环', '改成顺序播放'],
+    examples: ['开随机模式', '切到单曲循环', '列表循环', '改成顺序播放', '播放模式改成随机', '切到随机播放'],
   },
   {
     id: 'ctl.jump', tool: 'netease_ctl', say: '跳到队列第 N 首',
-    examples: ['切到第六首', '跳到队列第 4 首'],
+    examples: ['切到第六首', '跳到队列第 4 首', '跳到第5首'],
   },
   {
     id: 'ctl.remove', tool: 'netease_ctl', say: '从队列删第 N 首',
@@ -180,7 +180,7 @@ export const CAPS = [
   },
   {
     id: 'source.status', tool: 'netease_source', say: '现在用哪个源',
-    examples: ['现在走的是哪个来源', '现在用哪个播放器', '现在是酷狗在放吗'],
+    examples: ['现在走的是哪个来源', '现在用哪个播放器', '现在是酷狗在放吗', '现在用的哪个音源'],
   },
   {
     id: 'source.switch', tool: 'netease_source', say: '换音源/播放器',
@@ -204,7 +204,7 @@ export const CAPS = [
   },
   {
     id: 'lyric.opacity', tool: 'netease_lyric', say: '不透明度',
-    examples: ['歌词透明一些', '歌词不透明度调到 60'],
+    examples: ['歌词透明一些', '歌词不透明度调到 60', '歌词淡一点'],
   },
   {
     id: 'none', tool: '', say: '闲聊 / 不该触发动作',
@@ -212,6 +212,51 @@ export const CAPS = [
       '给我讲个笑话', '这首歌是谁写的'],
   },
 ];
+
+/* 2026-12-22（用户口径）：do 单独给一个 ask 字段，查询类先在这里报「查哪个域」，
+   域内细分与参数仍交给 hardRoute / buildArgs，不再让模型靠自由文本猜。 */
+const CAP_TOOL = new Map(CAPS.map((c) => [c.id, c.tool]));
+const ASK_DEFAULT = {
+  chart: 'chart.top', taste: 'taste.overview', ledger: 'ledger.query', source: 'source.status',
+  lyric: 'lyric.toggle', reco: 'reco.read', queue: 'ctl.queue', cross: 'cross.risers',
+  search: 'search.query', quiet: 'quiet.read',
+};
+const ASK_DOMAINS = Object.keys(ASK_DEFAULT);
+const domainOfCap = (cap) => (String(cap || '').startsWith('ctl.queue') ? 'queue' : String(cap || '').split('.')[0]);
+/* 域内细分：只认文本里明确说了的那几个词，其余落默认值 */
+function askCapOf(d, t) {
+  const s = String(t || '');
+  switch (d) {
+    case 'chart':
+      if (/新歌|新上榜|新出来的/.test(s)) return 'chart.new';
+      if (/涨|上升|爬得|飙升/.test(s)) return 'chart.rise';
+      if (/第\s*(?:[0-9]{1,2}|[一二三四五六七八九十]{1,2})\s*首/.test(s)) return 'chart.play_index';
+      if (/有没有|搜|找一下/.test(s)) return 'chart.play_keyword';
+      return 'chart.top';
+    case 'lyric':
+      if (/[0-9]{1,3}|字号|大小/.test(s)) return 'lyric.size';
+      if (/行|几行/.test(s)) return 'lyric.rows';
+      if (/竖|横/.test(s)) return 'lyric.layout';
+      if (/淡|透明|不透明/.test(s)) return 'lyric.opacity';
+      return 'lyric.toggle';
+    case 'cross':
+      if (/稳|没动|持平/.test(s)) return 'cross.steady';
+      if (/跌|降|掉/.test(s)) return 'cross.movers';
+      if (/新/.test(s)) return 'cross.newSongs';
+      return 'cross.risers';
+    case 'taste':
+      if (/听过|几次|什么时候|听过没|听过吗/.test(s)) return 'taste.song';
+      return 'taste.overview';
+    case 'reco':
+      if (/换|再推|重算|不像|重新/.test(s)) return 'reco.refresh';
+      return 'reco.read';
+    case 'source':
+      if (/换|切|改成|用\s*(?:酷狗|网易云|QQ|MPV)/.test(s)) return 'source.switch';
+      return 'source.status';
+    default:
+      return ASK_DEFAULT[d] || '';
+  }
+}
 
 /* 同簇：句意等价，选哪个都对，比较时必须按簇比 */
 const CLUSTER = {
@@ -238,7 +283,7 @@ const BOOST = [
 ];
 
 /* 动作门禁：句子里得真有「要干点什么」，而且不是在问「怎么算 / 是谁写的」 */
-const CUE = /(放|播|听|来一首|来点|换|停|暂停|继续|下一首|上一首|切到|音量|声音|大点|小点|队列|搜|找|查|榜|歌词|字号|显示|随机|随便|任意|默认|来源|收藏|加一|删|拿掉|涨|升|动得|变化|循环|模式|次数|点过|听过|听没|自动点歌|自动推荐|接力点歌|自动接|接力)/;
+const CUE = /(放|播|听|来一首|来点|换|停|暂停|继续|下一首|上一首|切到|音量|声音|大点|小点|队列|搜|找|查|榜|歌词|字号|显示|随机|随便|任意|默认|来源|音源|播放器|推荐|跳到|透明|淡一点|收藏|加一|删|拿掉|涨|升|动得|变化|循环|模式|次数|点过|听过|听没|自动点歌|自动推荐|接力点歌|自动接|接力)/;
 const INFO_Q = /(怎么算|是怎么|为什么|是谁写|什么意思|怎么回事|为什么这么|为什么要|几点|多少|叫什么|怎么打开|怎么弄|听清|听见|听懂|听到|说了什么|说什么)/;
 const gateBlocked = (text) => !CUE.test(text) || INFO_Q.test(text);
 
@@ -681,6 +726,72 @@ function hardRoute(text) {
   ];
   for (const [re, cap, args] of CTL) if (re.test(ctlLine)) return { cap, args };
 
+  /* 4.0.38（用户口径 2026-12-22）：只留 netease_do 之后，非点歌的动作也得在这一层兜住。
+     实测（36 句覆盖测试）这几类原来全靠向量： 「跳到第5首」「现在用的哪个音源」
+     「播放模式改成随机」落空或被当歌名、「《晴天》我听过吗」被当成点歌放出来。
+     统一在这里给确定性规则，别让它猜。 */
+  /* a) 播放模式：只有带「模式 / 循环 / 随机播放」才算，避免吞掉叫「循环」的歌名 */
+  if ((/模式/.test(body) || /循环|随机播放|顺序播放/.test(body)) && /随机|单曲|列表|循环|顺序/.test(body)
+      && !/第\s*[0-9一二三四五六七八九十]/.test(body)) {
+    const mode = /单曲/.test(body) ? 'single' : /列表/.test(body) ? 'loop' : /随机/.test(body) ? 'shuffle' : 'off';
+    return { cap: 'ctl.mode', args: { action: 'mode', mode } };
+  }
+  /* b) 队列跳转 / 删除第 N 首 */
+  const qJump = body.match(/跳(?:到|去)?\s*第?\s*([0-9]{1,2}|[一二三四五六七八九十]{1,2})\s*(?:首|个|条)/);
+  if (qJump) {
+    const n = Number(qJump[1]) || CN_NUM[qJump[1]] || 0;
+    if (n > 0) return { cap: 'ctl.jump', args: { action: 'jump', index: n } };
+  }
+  const qDel = body.match(/(?:删掉|删了|去掉|拿掉)\s*第?\s*([0-9]{1,2}|[一二三四五六七八九十]{1,2})\s*(?:首|个|条)/);
+  if (qDel) {
+    const n = Number(qDel[1]) || CN_NUM[qDel[1]] || 0;
+    if (n > 0) return { cap: 'ctl.remove', args: { action: 'remove', index: n } };
+  }
+  /* c) 现在用的是哪个音源 / 播放器 —— 只是问，不是换 */
+  if (/哪(?:个|家|一种)?\s*(?:音源|播放器|源)|音源.*(?:是|用)\s*哪/.test(body) && !/换|切到|改成|用\s*(?:酷狗|网易云|QQ|MPV)/.test(body)) {
+    return { cap: 'source.status', args: {} };
+  }
+  /* d) 「听过没 / 听过几次 / 上次什么时候听的」—— 查口味，不是放歌。
+     「《晴天》我听过吗」原来会被当成歌名直接放出来。 */
+  if (/听过没|听过吗|听过么|听过没有|听没听过|听过几次|什么时候听的|听了多久/.test(body)) {
+    const kw0 = body.replace(/[《》「」]/g, '')
+      .replace(/^(?:我|你)?\s*(?:上次|刚才|以前)?\s*(?:听|听过|听了|听听)?\s*/g, '')
+      .replace(/(?:这首歌|那首歌|这首|那首)?\s*(?:我|你)?\s*(?:听过没|听过吗|听过么|听过没有|听没听过|听过几次|是什么时候|是什么时候听的|什么时候听的|听了多久|听的|了|呢|吗|没|么|没有)+.*$/, '')
+      .trim();
+    /* 「我最近听了多久」抽出来的「最近」不是歌名，别塞进 keyword 当歌去查 */
+    const kw = /^(?:最近|这阵子|这段时间|平时|现在|一般|都|这|那)$/.test(kw0) ? '' : kw0;
+    return { cap: 'taste.song', args: kw && kw.length <= 20 ? { keyword: kw } : {} };
+  }
+  /* e) 「再来三首听听」这种没点名的条数点名 → 随机几首 */
+  const nSongs = body.match(/^(?:再|给我|帮我|你)?\s*(?:来|放|听)\s*([二两三四五六七八九十0-9]{1,2})\s*首(?:听听|歌|听听看|吧)?$/);
+  if (nSongs) {
+    const n = Number(nSongs[1]) || CN_NUM[nSongs[1]] || 0;
+    if (n >= 2 && n <= 10) return { cap: 'play.random_n', args: { random: true, count: n } };
+  }
+  /* g) 点歌账本 / 常点 —— 「邓紫棋我点过哪些歌」「我常点的是哪几首」「看下点歌账本」
+     2026-12-22 实测：第一句被当推荐、第二三句落空；「我最近听得多的是什么」还被拆成歌名
+     「得多的是什么」直接放出去。账本工具原来只按歌名匹配，所以「邓紫棋」这类歌手词查不到，
+     handler 那边同步改成歌名或歌手都算命中。 */
+  const ledHead = body.match(/^(?:那|这)?\s*([^，,。？?！!我你]{1,12}?)\s*(?:我|你)?\s*(?:都|一共|总共)?\s*(?:点过|点了几次|点过几次|点了几回|点过几回)/);
+  if (ledHead && ledHead[1]) {
+    const kw0 = ledHead[1].trim();
+    /* 「这首 / 那首 / 它」不是名字，别塞进 keyword */
+    const kw = /^(?:这首歌|那首歌|这首|那首|这|那|它)$/.test(kw0) ? '' : kw0;
+    return { cap: 'ledger.query', args: kw ? { keyword: kw } : {} };
+  }
+  if (/点歌账本|账本|点歌次数|点歌记录|常点|点得最多|点得多的是/.test(body) && !/听过|听得|听得多/.test(body)) {
+    return { cap: 'ledger.query', args: {} };
+  }
+  /* h) 「我最近听得多的是什么」「最常听谁」→ 口味总览，别再被拆成歌名 */
+  if (/听得最多|听得多的是|听得最多的是|最常听|最爱听/.test(body) && !/点过|点得|账本/.test(body)) {
+    return { cap: 'taste.overview', args: {} };
+  }
+  /* i) 「放了几首了」「还有几首」是问队列，不是点歌 */
+  if (/^(?:放了几首|还有几首|剩几首|还剩几首|几首了|队列剩)/.test(body)) {
+    return { cap: 'ctl.queue', args: { action: 'list' } };
+  }
+  /* f) 「放晴天和七里香」在下面 V 定义之后再判（那里才有动词表） */
+
   /* 0f) 明确的「搜索 / 查找 / 找一下」先走搜索，别被下面的点歌、读榜规则抢走。
      2026-12-16 实测：`搜索周杰伦` 被判成 play.artist、`找一下起风了` 被当成歌名、
      `搜一下网易云热歌榜` 被读榜规则抢走且榜名带上「搜一下」。 */
@@ -712,6 +823,12 @@ function hardRoute(text) {
   const V = '(?:放|播放|播|听|想听|我要听|点歌|点播|点一首|来一首|要听)';
   /* ASR 常在动词后插入「呃/嗯」：播放呃网易云热歌榜 → 播放网易云热歌榜 */
   body = body.replace(new RegExp('^(' + V + ')\\s*(?:呃|嗯|啊|哎|额)[\\s，,、]*'), '$1');
+
+  /* f) 「放晴天和七里香」——没书名号的并列两首，别整串当一个歌名去搜 */
+  const andBatch = body.match(new RegExp('^' + V + '\\s*([^，,。：:]{2,20}?)\\s*(?:和|跟|与)\\s*([^，,。：:《》]{2,20})$'));
+  if (andBatch && !/的/.test(`${andBatch[1]}${andBatch[2]}`) && !/几首|首(?:歌)?$/.test(andBatch[2])) {
+    return { cap: 'play.batch', args: { songs: [{ name: andBatch[1] }, { name: andBatch[2] }] } };
+  }
 
   /* 「放欧美榜首 Dua Lipa 的 Go Easy」：榜名只是定语，真名在后面 ——
      把「…榜上/…榜里」这一段剥掉再当点歌处理，别回落成「放第 1 名」。 */
@@ -767,7 +884,7 @@ function hardRoute(text) {
     + '(' + GENRE_ALT + ')', 'i'));
   if (genreLead && !/榜/.test(body) && !/培训|教学|教程|怎么做|怎么弄/.test(body)) {
     const query = hotLabel(body);
-    if (query) return { cap: 'playlist.hot', args: { hotPlaylist: { query, limit: 100 } } };
+    if (query) return { cap: 'playlist.hot', args: { hotPlaylist: { query } } };
   }
   /* 只在句首说口味、没点曲风：「我想听经典 / 经典歌曲」→ 老歌；「最新歌曲」→ 热歌。
      仍然要求口味就在动词后面，别把「周杰伦的经典歌曲」按歌单放。 */
@@ -777,7 +894,7 @@ function hardRoute(text) {
     + '(' + FLAVOR_ALT + ')\\s*(?:歌曲|音乐|歌|歌单|曲)?\\s*$', 'i'));
   if (flavorLead && !/榜/.test(body)) {
     const query = hotLabel(body);
-    if (query) return { cap: 'playlist.hot', args: { hotPlaylist: { query, limit: 100 } } };
+    if (query) return { cap: 'playlist.hot', args: { hotPlaylist: { query } } };
   }
 
   /* 0'') 没有具体歌名的热门歌单：「我想听点经典老歌 / 来点热歌 / 放点热门歌」。
@@ -834,7 +951,7 @@ function hardRoute(text) {
      必须放在歌手规则前面，否则「80 年代」会被当成歌手名走 play.artist。 */
   const decadeLead = body.match(/(?:放|播放|播|听|来点|来几首|我想听|我要听)[^，,。]{0,12}?((?:[0-9]{2}|[一二三四五六七八九]0)\s*年代?)(?:的)?(?:歌(?:曲)?|老歌|歌单)?/);
   if (decadeLead && !/榜/.test(body)) {
-    return { cap: 'playlist.hot', args: { hotPlaylist: { query: decadeLead[1].replace(/\s+/g, ''), limit: 100 } } };
+    return { cap: 'playlist.hot', args: { hotPlaylist: { query: decadeLead[1].replace(/\s+/g, '') } } };
   }
 
   const artistSong = body.match(new RegExp('^(?:我?想听|我要听|来点|来几首|点几首|放点|播放|放|播|听点|听|点播|点一首|推荐|有没有|有什么|有哪些)\\s*(?:点|一些|几首)?\\s*([一-龥A-Za-z0-9·][一-龥A-Za-z0-9· .]{0,19}?)\\s*(?:唱)?的歌曲?$'))
@@ -847,7 +964,7 @@ function hardRoute(text) {
   if (!/榜/.test(body) && (hotLead.test(body)
       || /(不知道听什么|不知道听啥|没想好).{0,10}(热歌|热门|老歌)/.test(body)
       || /(推荐|有没有|有什么).{0,8}(好听|不错).{0,8}(老歌|热歌|热门)/.test(body))) {
-    return { cap: 'playlist.hot', args: { hotPlaylist: { query: body, limit: 100 } } };
+    return { cap: 'playlist.hot', args: { hotPlaylist: { query: body } } };
   }
 
   /* 0a) 「播放热歌榜前 10」「新歌榜前 10」：榜名 + 数量 → 整批排上（第一首起播，其余入队）。
@@ -956,7 +1073,7 @@ function hardRoute(text) {
       && (/^(看|读|打开|查|看看|我想看|来|要)/.test(t) || /榜$/.test(t))) {
     const b = t.match(/([^\s，,。.]{1,14}榜)/);
     if (b) {
-      let board = b[1].replace(/^(看|读|打开|查|看看|我要看|想看|来|用)/, '')
+      let board = b[1].replace(/^(看看|看|读|打开|查|我要看|想看|来|用)/, '')
         .replace(/(网易云|酷狗|QQ\s*音乐|QQ)/g, '').replace(/榜$/, '');
       if (board) {
         /* 「看英文榜」→ 欧美榜（目录里没有叫「英文」的榜） */
@@ -1178,12 +1295,12 @@ function buildArgs(capId, text, cfg) {
       /* 曲风优先、口味其次：戏曲 / 经典戏曲 / 最新戏曲 / 经典DJ / 经典翻唱…
          「经典」「最新」不再单独决定歌单类型。 */
       const label = hotLabel(t);
-      if (label) return { hotPlaylist: { query: label, limit: 100 } };
+      if (label) return { hotPlaylist: { query: label } };
       /* 「80 年代 / 90 年代」不是曲风表里的词，但它是明确的歌单主体，不能掉回「热门歌曲」。 */
       const decade = t.match(/(?:[0-9]{2}|[一二三四五六七八九]0)\s*年代?/);
-      if (decade) return { hotPlaylist: { query: decade[0].replace(/\s+/g, ''), limit: 100 } };
+      if (decade) return { hotPlaylist: { query: decade[0].replace(/\s+/g, '') } };
       const query = /抖音|短视频/.test(t) ? '抖音热歌' : '热门歌曲';
-      return { hotPlaylist: { query, limit: 100 } };
+      return { hotPlaylist: { query } };
     }
     case 'playlist.more': return { playlistMore: true };
     case 'play.source_once': {
@@ -1557,28 +1674,28 @@ function logRoute(rec) {
 }
 
 /* ---------------- 对外：两个工具 ---------------- */
+/* 2026-12-22（用户口径）：标记的写法与判定口径**只在 `ENV_PROMPT.md`（面板「陪听 · 用法」）里维护**，
+   这份工具说明只留「怎么用 text」+ 一条用法页没写死的边界，别再在这里重抄一遍标记表
+   （原来两份各讲一遍，62 段 10 字以上重合成白占上下文）。以后改标记 = 改用法页，这里不用动。 */
 export const DO_DECL = {
   name: 'netease_do',
-  description: '听歌助手。**先把语音错字、同音字改成正确写法，再判断这句话要的是「单曲」还是「歌单」**；'
-    + 'text 第一行写标记，第二行起写纠正后的原话。\n'
-    + '单曲标记：[S]歌名|歌手（歌手可空，如 [S]告白气球|周杰伦、[S]起风了|）\n'
-    + '多首标记：[B]歌名1|歌手1;歌名2|歌手2;…（一次 2 首以上用它，最多 20 首，按播放顺序写）\n'
-    + '歌单标记：[P]主体|口味|起点（后两项可空，如 [P]吴语|、[P]经典戏曲|、[P]周杰伦||告白气球）\n'
-    + '搜索标记：[Q]关键词（用户说「找 / 搜 / 有没有 / 有哪些 / 谁唱的」时用，只搜不播，千万别写成 [S]）\n'
-    + '「主体」可以是曲风、方言、歌手、热歌、老歌；越小众的曲风/方言越要走歌单，例如吴语、评弹、沪语。\n'
-    + '歌单标记只判到「要一批歌」这一层，具体挑哪张歌单、哪个音源、加多少首由后台决定，你不要填。\n'
-    + '用户点名音源（网易云 / QQ / 酷狗 / 汽水）时，原话里的「用网易云播放」要原样保留，不要删成普通点歌。\n'
-    + '控制命令（上一首 / 下一首 / 暂停 / 继续 / 播放）不要写标记，原样传；后台按硬控制执行，不会被推荐截走。\n'
-    + '纠正只改错别字和同音字，保留动词、语序和「从…开始」这类限定；拿不准就别写标记，只传纠正后的原话。',
+  description: '陪听的全部入口，不止放歌。text 第一行写标记，第二行起原样写纠正错字后的原句；'
+    + '**`[S]` / `[B]` / `[P]` / `[Q]` 的写法、判定口径与各种口吻怎么套，全在系统前缀「陪听 · 用法」里，照它判，别自己另立一套。**\n'
+    + '歌单标记只判到「要一批歌」这一层 —— 挑哪张歌单、用哪个音源、加多少首，都由后台决定，你不要填。',
   parameters: {
     type: 'object',
     properties: {
       text: { type: 'string', description: '第一行是标记（[S]… / [B]… / [P]… / [Q]…），第二行起是纠正错别字后的用户原话；判断不了就不写标记，只传原话' },
       now: { type: 'string', description: '可选：在放什么/第几秒' },
+      ask: {
+        type: 'string',
+        enum: ['chart', 'taste', 'ledger', 'source', 'lyric', 'reco', 'queue', 'cross', 'search', 'quiet'],
+        description: '查询类的域（取值与口径见系统前缀「陪听 · 用法」）；放歌不填，别再自己编参数。',
+      },
       route: {
         type: 'string',
         enum: ['artist_all', 'artist_start', 'artist_one', 'song', 'playlist'],
-        description: '可选。有标记时不用填；没有标记时按你判断填：整批歌/歌手歌单/曲风/方言=playlist，具体一首歌=song，其余细分用 artist_all / artist_start / artist_one。',
+        description: '可选。只有放歌类才填，查榜单/口味/账本/音源/歌词/推荐/接力一律不填。有标记时也不用填；没有标记时按你判断填：整批歌/歌手歌单/曲风/方言=playlist，具体一首歌=song，其余细分用 artist_all / artist_start / artist_one。',
       },
       artist: { type: 'string', description: '可选：route 对应的歌手名；必须是原句里出现的名字' },
       song: { type: 'string', description: '可选：route=song 时具体歌名；必须是原句里出现的歌名' },
@@ -1679,6 +1796,22 @@ export function parseCandidates(text) {
   return out.slice(0, 6);
 }
 
+/* 2026-12-22（用户口径）：查询类不走自由文本猜 —— 模型在 ask 里直接报域，
+   域内细分交给 askCapOf，参数交给 hardRoute / buildArgs，返回真数据。
+   放歌类不受影响（标记、route、向量三条原路都保留）。 */
+function askPlan(args, text) {
+  const d = String((args && args.ask) || '').trim().toLowerCase();
+  if (!d || !ASK_DOMAINS.includes(d)) return null;
+  const hard = hardRoute(text);
+  const cap = hard && domainOfCap(hard.cap) === d ? hard.cap : askCapOf(d, text);
+  if (!cap) return null;
+  const a = (hard && hard.cap === cap ? hard.args : null) || buildArgs(cap, text) || {};
+  return {
+    hit: true, cap, cluster: domainOfCap(cap), tool: CAP_TOOL.get(cap) || '', args: a,
+    score: 1, margin: 1, how: 'llm-ask', top: [{ id: cap, score: 1 }],
+  };
+}
+
 export function makeIntentTools(world, allTools) {
   const byName = new Map(allTools.map((x) => [x.name, x]));
   const cfg = () => (world && world.ctx && world.ctx.cfg) || {};
@@ -1693,13 +1826,14 @@ export function makeIntentTools(world, allTools) {
     ...DO_DECL,
     handler: async (args) => {
       const text = String((args && args.text) || '').trim();
-      /* 有第一级标记时，标记优先：route 字段再填也别把标记判的结果盖掉。 */
+      /* 有第一级标记时，标记优先：route / ask 字段再填也别把标记判的结果盖掉。
+         查询类（ask 有值）优先于 route：模型报域，后台自己细分动作。 */
       const picked = playSourceOf(text);
-      const plan0 = takeMark(text) ? null : planFromArgs(args, text);
+      const plan0 = takeMark(text) ? null : (askPlan(args, text) || planFromArgs(args, text));
       const plan = plan0 ? { ...plan0, args: withSource(plan0.args, picked.src, plan0.cap) } : null;
       const r = plan || await routeText(text, cfg(), allTools);
       if (plan) {
-        logRoute({ text, hit: true, how: 'llm', cap: plan.cap, route: String(args.route || ''), tool: plan.tool, args: plan.args });
+        logRoute({ text, hit: true, how: plan.how || 'llm', cap: plan.cap, route: String(args.route || ''), tool: plan.tool, args: plan.args });
       } else if (args && args.route) {
         /* 大模型填了 route 但字段对不上原句：复核不通过，按原路由走，不硬信。 */
         logRoute({ text, hit: false, how: 'llm-reject', reason: 'route 字段复核不通过', cap: '', top: [] });

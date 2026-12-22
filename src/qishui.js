@@ -520,7 +520,10 @@ export async function trackComments(trackId, { count = 20, cursor = 0 } = {}) {
     likes: Number(c.count_digged) || 0,
     at: Number(c.time_created) || 0,
   }));
-  return { ok: true, list, total: Number(j.total) || list.length, hasMore: j.has_more === true };
+  /* 4.0.38 修：全量评论数在 `count`（字符串，如 "18923"），`total` 字段根本不存在。
+     以前 `Number(j.total) || list.length` 等于把列表条数当总数（30 条就写 30），
+     卡②「N 条留言」和卡④ 都读到的是这一批的条数。改成先读 count。 */
+  return { ok: true, list, total: Number(j.count) || Number(j.total) || list.length, hasMore: j.has_more === true };
 }
 
 /* ---------------- 榜单（4 个官方榜） ---------------- */
@@ -698,23 +701,38 @@ async function handleProxy(req, res) {
     }
     if (!range) {
       res.writeHead(200, { 'Content-Type': st.mime, 'Accept-Ranges': 'bytes', 'Content-Length': st.total });
-      const buf = await readRange(st, 0, Math.min(st.total, 300000));
-      res.end(buf);
+      await streamRange(st, res, 0, st.total);
+      res.end();
       return;
     }
     const m = /bytes=(\d*)-(\d*)/.exec(range);
     const s = m[1] ? Number(m[1]) : 0;
-    const e = m[2] ? Number(m[2]) : Math.min(st.total - 1, s + 500000);
-    const buf = await readRange(st, s, e + 1);
+    /* 4.0.37 2026-12-21：尾端不给时以前只回 s+500000，Content-Range 也跟着截断。
+       MPV（ffmpeg）只发一次 `Range: bytes=0-` 就靠它播，于是每首只播到 ~300KB（约 20~30 秒）
+       就 EOF、自动跳下一首。现在缺省给到文件末尾，按 1MB 分块边解密边写。 */
+    const e = m[2] ? Math.min(st.total - 1, Number(m[2])) : st.total - 1;
     res.writeHead(206, {
       'Content-Type': st.mime,
       'Accept-Ranges': 'bytes',
-      'Content-Range': `bytes ${s}-${s + buf.length - 1}/${st.total}`,
-      'Content-Length': buf.length,
+      'Content-Range': `bytes ${s}-${e}/${st.total}`,
+      'Content-Length': e - s + 1,
     });
-    res.end(buf);
+    await streamRange(st, res, s, e + 1);
+    res.end();
   } catch (e) {
     try { res.writeHead(500); res.end(); } catch { /* 连接已断 */ }
+  }
+}
+
+/** 按 1MB 一块把 [start,end) 解密后写给客户端；客户端断开就停。 */
+async function streamRange(st, res, start, end) {
+  const CHUNK = 1048576;
+  for (let cur = start; cur < end; cur += CHUNK) {
+    const stop = Math.min(end, cur + CHUNK);
+    const buf = await readRange(st, cur, stop);
+    if (!buf.length) break;
+    if (!res.write(buf)) await new Promise((r) => res.once('drain', r));
+    if (res.destroyed) return;
   }
 }
 

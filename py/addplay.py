@@ -322,6 +322,10 @@ def score_song(so, detail, want_name, want_artist):
     elif dur >= 150:
         pts += 8
         reasons.append("时长正常 +8")
+    # 4.0.38（用户口径 2026-12-22）：超过 360 秒只轻减 3 分，不当第一选择（加长版/整轨/串烧）
+    if dur > 360:
+        pts -= 3
+        reasons.append("时长 %.0fs 偏长 -3" % dur)
 
     # 0.3.0：版本词按「目标要不要」判 —— 对上 +18；对不上只扣 8（封顶 24），不再一票否决。
     want_tags = version_tags(want_name)

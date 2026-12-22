@@ -172,7 +172,7 @@ const VIP_QS = (it) => it.vip === true;
  * 三家并行搜。
  * @returns {{ok:boolean, kw:string, page:number, mode:'title'|'artist', cols:object}}
  */
-export async function searchAll(cfg, { kw = '', page = 1 } = {}) {
+export async function searchAll(cfg, { kw = '', page = 1, capMs = 0 } = {}) {
   const key = str(kw).trim().slice(0, 60);
   const p = Math.max(1, Number(page) || 1);
   if (!key) return { ok: false, kw: '', page: p, mode: 'title', error: '先打歌名或歌手名', cols: {} };
@@ -187,13 +187,41 @@ export async function searchAll(cfg, { kw = '', page = 1 } = {}) {
     }
   };
 
-  const [ne0, kg0, qq0, qs0] = await Promise.allSettled([
-    grab(neteaseSearch, 'netease'),
-    grab(kugouSearch, 'kugou'),
+  /* 4.0.38（用户口径 2026-12-22）：点歌挑版四源最多等 1 秒——哪个源（通常汽水，0.9s 左右）
+     超过 1 秒还没回来就不等了，先拿已有结果挑版；但**已回来的源全都空**（比如这首歌只在汽水有，
+     或者刚封顶时汽水还没吐数据）时不能就此收手，要继续等剩下的源真正回来，免得因为封顶反而搜不到。
+     搜索页不传 capMs，行为不变（由各源自己的 AbortSignal 8 秒兜底）。 */
+  const jobs = [
+    ['netease', () => grab(neteaseSearch, 'netease')],
+    ['kugou', () => grab(kugouSearch, 'kugou')],
     /* 0.2.89：QQ 搜索改成必须带登录凭据（musicu.fcg），不带只能拿到空列表或旧接口 500。 */
-    grab(qqSearch, 'qq', { uin: cfg && cfg.qqUin, keyst: cfg && cfg.qqKeyst }),
-    grab(qishuiSearch, 'qishui'),
-  ]).then((rs) => rs.map((r) => (r.status === 'fulfilled' ? r.value : { tag: '', ok: false, total: 0, list: [], error: '搜索失败' })));
+    ['qq', () => grab(qqSearch, 'qq', { uin: cfg && cfg.qqUin, keyst: cfg && cfg.qqKeyst })],
+    ['qishui', () => grab(qishuiSearch, 'qishui')],
+  ];
+  const got = new Map();
+  const emptyOf = (tag) => ({ tag, ok: false, total: 0, list: [], error: '超时没回来' });
+  const runs = jobs.map(([tag, run]) => Promise.resolve()
+    .then(run)
+    .then((v) => { got.set(tag, v); return v; })
+    .catch(() => { const v = { tag, ok: false, total: 0, list: [], error: '搜索失败' }; got.set(tag, v); return v; }));
+  if (capMs > 0) {
+    /* 计时起点是「第一个源出结果」，不是发请求那一刻（用户口径 2026-12-22 补充）：
+       高峰期网速慢时四源都可能要等到 8 秒，这时候不该把 1 秒算在等待前面白跑掉。
+       所以先等第一个源回来 → 从那刻起再给 1 秒 → 到点有结果就走，没结果就接着等剩下的。 */
+    if (runs.length) await Promise.race(runs);
+    let timer = null;
+    const soft = new Promise((res) => { timer = setTimeout(res, capMs); if (timer.unref) timer.unref(); });
+    await Promise.race([Promise.all(runs), soft]);
+    if (timer) clearTimeout(timer);
+    const hit = [...got.values()].some((v) => v.list && v.list.length);
+    if (!hit && got.size < jobs.length) await Promise.all(runs);
+  } else {
+    await Promise.all(runs);
+  }
+  const ne0 = got.get('netease') || emptyOf('netease');
+  const kg0 = got.get('kugou') || emptyOf('kugou');
+  const qq0 = got.get('qq') || emptyOf('qq');
+  const qs0 = got.get('qishui') || emptyOf('qishui');
 
   /* 搜的是歌手还是歌名：把「歌名里含这个词」和「歌手名里含这个词」比一下。
      搜歌名时标题命中占多数；搜歌手时几乎每条的歌手都命中、标题基本不含词。 */

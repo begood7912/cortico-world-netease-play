@@ -64,7 +64,7 @@ export const MANIFEST = [
      0.2.69：加上榜单目录与 MPV 取链（匿名接口，不需要客户端在跑）。 */
   { id: 'qq', layer: 'L3', status: 'current', kind: 'mixed', endpoints: ['proc'], entry: ['qqpanel.js', 'qqcharts.js', 'qqlyric.js', 'qqcomment.js', 'qqclient.js', 'qqid.js', 'qqlocate.js'], affects: ['panel', 'account', 'chain', 'reco'], note: 'QQ 音乐客户端发现、匿名搜索（songid/歌手/专辑/时长/付费标记）、榜单目录与取榜、vkey 取直链、命令行点歌与控制（/playbysongid、/playcontrol、/seekto）、客户端状态与音量（SMTC + Core Audio）、songmid→songid 换算（落盘，先用 ID 再搜索）、歌词（fcg_query_lyric_new）、精彩评论（music.globalComment 明文接口，按数字 songid）。4.0.37 起 QQMusic.exe 定位统一在 qqlocate.js（设置项 → 注册表 Install → 所有盘符 Program Files* 与 %LOCALAPPDATA%），qqclient 与 qqpanel 不再各抄一份' },
   /* 4.0.30：汽水音乐 —— 客户端 cookie + 客户端签名模块取接口，spade 解密后本机代理给 MPV。 */
-  { id: 'qishui', layer: 'L3', status: 'current', kind: 'mixed', endpoints: ['proc'], entry: ['qishui.js'], affects: ['panel', 'account', 'chain', 'reco'], note: '汽水音乐：客户端发现与 cookie（DPAPI 解密）、客户端签名桥、搜索 / 详情 / 歌词 / 评论、4 个官方榜、spade 解密与本机流式代理（MPV 播放）、深链起播' },
+  { id: 'qishui', layer: 'L3', status: 'current', kind: 'mixed', endpoints: ['proc'], entry: ['qishui.js', 'qishuicomment.js'], affects: ['panel', 'cards', 'account', 'chain', 'reco'], note: '汽水音乐：客户端发现与 cookie（DPAPI 解密）、客户端签名桥、搜索 / 详情 / 歌词 / 评论、4 个官方榜、spade 解密与本机流式代理（MPV 播放）、深链起播。4.0.38 起卡④/卡② 的评论与留言数走 qishuicomment.js（按 trackId 直查 /luna/pc/comments，总数取 count 字段，单独一份 comments-qs.json 缓存）' },
   /* 0.2.87（用户口径）：「听歌排名」后面那页「音乐搜索」——
      一次搜三家、三栏并列、四档相关度重排，点哪栏用哪栏的 MPV 后端。
      自己没有 adapter，三家的搜索各自留在 netease / kugou / qq 三块里。 */

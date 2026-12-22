@@ -25,7 +25,7 @@ export const TEXT = {
   'set.cardsOn.title': {"zh": "②③④ 一起开关（总闸）", "en": "All three at once"},
   'set.cardsOn.desc': {"zh": "关掉之后三张卡都只显示「打开单独开关就显示内容」，本机模型不再被调用，评论区也不再抓。下面各张卡的单项只在它开着时才有效；数据不会丢，打开就回来。", "en": "Off hides all three cards and stops every model call behind them."},
   'set.showLiked.title': {"zh": "② 顶上显示「多少条留言」", "en": "Show comment count on ②"},
-  'set.showLiked.desc': {"zh": "在这一卡标题下加一行「XX的《XX》歌 8.5 万条留言」，听满 30 秒念这句时开头也先这么点一句。数字是三家评论区的总条数（网易云 total / 酷狗 count / QQ TotalCmNum），一万以上按「万」显示。读不到（没在放歌 / 搜不到原唱）就整行不出现、播报也只点歌名。关掉就整行不读、不显示、不点。", "en": "Shows the total comment count under card ② (NetEase / Kugou / QQ), and opens the spoken line with it."},
+  'set.showLiked.desc': {"zh": "在这一卡标题下加一行「XX的《XX》歌 8.5 万条留言」，听满 30 秒念这句时开头也先这么点一句。数字是各家评论区的总条数（网易云 total / 酷狗 count / QQ TotalCmNum / 汽水 total），一万以上按「万」显示。读不到（没在放歌 / 搜不到原唱）就整行不出现、播报也只点歌名。关掉就整行不读、不显示、不点。", "en": "Shows the total comment count under card ② (NetEase / Kugou / QQ), and opens the spoken line with it."},
   'set.sayBody.title': {"zh": "② 后面那段她怎么说", "en": "② Say her take"},
   'set.sayBody.desc': {"zh": "接着念的那段听感正文。取消勾选就不念它 —— 面板上照旧显示，只是不出声。两个都不勾 = 这张卡整个不生成、也不出声（省一次本机模型调用）。", "en": "The feeling line itself. Both unchecked = this card does nothing at all."},
   'set.sayBodyFirst.title': {"zh": "② 先说话，再播歌名", "en": "② Her line before the title"},

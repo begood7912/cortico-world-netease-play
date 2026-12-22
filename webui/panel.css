@@ -381,10 +381,12 @@
 .np-playable:active {
   opacity: 0.6;
 }
-/* 正在起播：别再让它点第二次 */
+/* 正在起播：别再让它点第二次
+   4.0.38（用户口径 2026-12-21）：原来这里带 cursor:progress —— 在 Windows 上就是
+   鼠标箭头旁边一直转圈，去掉「▶ 全部 / 点歌」后鼠标停在元素上时看着像卡死。
+   忙只留半透明，光标不换成等待样式。 */
 .np-busy {
   opacity: 0.5;
-  cursor: progress;
 }
 
 .np-muted {

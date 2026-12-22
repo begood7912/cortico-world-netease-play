@@ -5439,7 +5439,7 @@ ctl.append(srcRow, btnRow, altRow, volWrap, progWrap);
               commentCard.append(el('p', 'np-muted np-cm-total', t.commentTotal(fmtLikes(cm.total))));
             }
             /* 她看完这条评论，自己说几句 —— 原文整段在上面，这里直接接她的话。
-               0.0.1.6.6 起不再挂「她听完说」这种标签：话本身就带「我觉得 / 我认为」开头，
+               0.0.1.6.6 起不再挂「她听完说」这种标签：话本身就带「看到这段话 / 这些话」开头（4.0.38 起），
                再挂一个引子反而像转述。 */
             const rp = st.reply;
             if (rp && rp.text) {
@@ -8945,7 +8945,7 @@ ctl.append(srcRow, btnRow, altRow, volWrap, progWrap);
             id: 'comment',
             title: zh ? '④ 别人怎么说' : '④ What others say',
             desc: zh
-              ? '程序把一条热评原文塞进来，她再说两三句自己的看法。想让她别一开口就「我觉得」，改这里就行。'
+              ? '程序把一条热评原文塞进来，她再说两三句自己的看法。想改她的腔调，改这里就行。'
               : 'Program inserts one hot comment; she replies with her own take.',
             head: 'promptCommentHead',
             headLabel: zh ? '开头怎么说（引导她的角度）' : 'Opening (the angle)',
@@ -10380,14 +10380,16 @@ ctl.append(srcRow, btnRow, altRow, volWrap, progWrap);
           if (firstTrack) {
             state.now = { ...firstTrack, src: o.src };
             state.nowIndex = 0;
-            state.nowStatus = zh ? '正在起播并排队…' : 'Starting…';
+            state.nowStatus = zh ? '正在起播…' : 'Starting…';
             markActive();
             paintSide();
           }
           rememberOpened();
           try {
-            const r = await ctx.invoke('playAll', [{ src: o.src, id: o.id, limit: 500 }]);
-            if (r && r.ok) state.nowStatus = zh ? `正在播放 · ${NAME[o.src]}，其余排队中` : 'Playing, queueing…';
+            /* 4.0.38：不传 limit —— 歌单有多少首就加多少首。 */
+            const r = await ctx.invoke('playAll', [{ src: o.src, id: o.id }]);
+            /* 4.0.38：整单现在瞬间排好，不用再挂「其余排队中」。 */
+            if (r && r.ok) state.nowStatus = zh ? `正在播放 · ${NAME[o.src]}` : `Playing · ${NAME[o.src]}`;
             else state.nowStatus = (r && (r.message || r.error)) || (zh ? '没放成' : 'Failed');
             toast((r && (r.message || r.error)) || (r && r.ok ? '已开始' : '没放成'), r && r.ok ? '' : 'bad');
           } catch (e) {

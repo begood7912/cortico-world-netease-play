@@ -1,8 +1,8 @@
 /**
  * 4.0.24（用户口径 2026-12-10）：跨平台「变化」计算。
  *
- * 背景：149 个榜每小时落一版快照（data/chartsnap/<源>/<榜id>.json），
- * 平时只有「点开某个榜」时才比对一次，全局是散的。这一层把三源全部读一遍、
+ * 背景：四源（网易云 / 酷狗 / QQ / 汽水）全部榜每小时落一版快照（data/chartsnap/<源>/<榜id>.json），
+ * 平时只有「点开某个榜」时才比对一次，全局是散的。这一层把四源全部读一遍、
  * 按「歌名 + 歌手」归一化合并同一首歌，按**三个时间窗**各产四类清单：
  *
  *   crossUp  两个平台以上同时往上走（单平台刷榜刷不出来的那种）
@@ -15,10 +15,10 @@
  *   day 昨自然日最后一版（dayRank / dayDelta）
  *   week 上周同一天（weekRank / weekDelta）
  *
- * 一次算完约 0.2 秒（149 榜 / 约 1 万条），同步轮结束就重算一份落盘，
+ * 一次算完约 0.3 秒（四源约 155 榜 / 约 1 万条），同步轮结束就重算一份落盘，
  * AI 问话和网页标签都读这一份，不重复算。
  *
- * 逐字比对的前提：三家 id 体系互不相通，只能靠归一化名字匹配；
+ * 逐字比对的前提：四家 id 体系互不相通，只能靠归一化名字匹配；
  * 同名翻唱/Remix 可能被并成一首 —— 结果里带 `plats` 明细，让人自己看得见。
  */
 import fs from 'node:fs';
@@ -32,7 +32,9 @@ import { compareSnap } from './chartsnap.js';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SNAP_DIR = path.join(ROOT, 'data', 'chartsnap');
 const OUT_FILE = path.join(ROOT, 'data', 'crossup.json');
-const SOURCES = ['netease', 'kugou', 'qq'];
+const SOURCES = ['netease', 'kugou', 'qq', 'qishui'];
+/** 四源里「全平台同升」的阈值：四家都升才算全网同升（原来三源时是三家里都升）。 */
+export const PLAT_TOTAL = SOURCES.length;
 /** 三个时间窗。面板上是「小时 / 日 / 周」三个标签，顺序也按这个。 */
 export const WINDOWS = ['h', 'day', 'week'];
 
@@ -118,6 +120,11 @@ export function computeDigest() {
         albumId: String(ex.aid || ''),
         mixSongId: String(ex.mid || row.id || ''),
       };
+    }
+    /* 4.0.38：汽水那 4 个官方榜也进跨平台算了，它的 id 就是 trackId（playspec 认 qsId / id） */
+    if (source === 'qishui') {
+      const sid = String((row && row.id) || '');
+      return { id: sid, qsId: sid };
     }
     return { id: String((row && row.id) || '') };
   };
@@ -205,7 +212,7 @@ export function computeDigest() {
 
   /** 一个窗的四类清单（steady 只在 day 窗算一次，三个窗共用） */
   const listsOf = (w) => {
-    /* 一）跨平台同升：两个平台以上 */
+    /* 一）跨平台同升：两个平台以上（四源里任意 2 家都升就算；4 家全升才是「全网同升」） */
     const crossUp = [];
     for (const e of songs.values()) {
       if (!usable(e)) continue;
@@ -335,6 +342,7 @@ export function computeDigest() {
     tracks,
     songs: songs.size,
     windows: WINDOWS,
+    platsTotal: PLAT_TOTAL,
     /* 三个窗各自的计数（面板徽标按「日」窗显示，其余给 AI/网页切换用） */
     counts: {
       h: { ...w.h.counts, steady: steady.length },

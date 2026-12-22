@@ -387,10 +387,12 @@
 .np-playable:active {
   opacity: 0.6;
 }
-/* 正在起播：别再让它点第二次 */
+/* 正在起播：别再让它点第二次
+   4.0.38（用户口径 2026-12-21）：原来这里带 cursor:progress —— 在 Windows 上就是
+   鼠标箭头旁边一直转圈，去掉「▶ 全部 / 点歌」后鼠标停在元素上时看着像卡死。
+   忙只留半透明，光标不换成等待样式。 */
 .np-busy {
   opacity: 0.5;
-  cursor: progress;
 }
 
 .np-muted {
@@ -1946,7 +1948,7 @@
 .npr-thead .npr-th:nth-child(2) { flex: 1 1 auto; }
 .npr-thead .npr-th:nth-child(3) { flex: 0 0 62px; }
 .npr-thead .npr-th:nth-child(4) { flex: 0 0 78px; }   /* 时长列：文案带源名（「时长 · 酷狗」）要一行放得下 */
-.npr-thead .npr-th:nth-child(5) { flex: 0 0 86px; }   /* 4.0.37 */
+.npr-thead .npr-th:nth-child(5) { flex: 0 0 86px; }   /* 4.0.37：最近列加宽，放「12-20 03:31」 */
 /* 4.0.37（用户口径）：最近列居中、不贴右边缘；表头文字取「当前歌词」的颜色（系统主色） */
 .npr-thead { color: var(--accent, #d92d7a); }
 .npr-thead .npr-th,
@@ -2015,7 +2017,7 @@
   color: #7d838c;
   font-variant-numeric: tabular-nums;
 }
-.npr-dt { flex: 0 0 86px; }   /* 4.0.37：最近列放得下「12-20 03:31」 */
+.npr-dt { flex: 0 0 86px; text-align: center; padding: 0 6px; }   /* 4.0.37：放得下「12-20 03:31」，居中不贴边 */
 /* 单列模式：行里的时长格跟表头「时长 · XX」同宽（78px），右边缘才对得齐；
    dur3 三列模式由下面 .npr-duk 的 54px 覆盖。 */
 .npr-row .npr-du { flex: 0 0 78px; }
@@ -4150,8 +4152,9 @@ globalThis.__NPR_PANELS__ = {
           const s = Math.max(0, Math.round(Number(sec) || 0));
           return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
         };
-        /* 4.0.37：按本地时区出时间——今天的显示时分，更早的显示「月-日 时:分」
-           （原来直接切 ISO 字符串，拿到的是 UTC，会显示成前一天且没有时分） */
+        /* 4.0.37（用户口径 2026-12-21）：原来直接切 ISO 字符串（UTC），后台放的歌
+           记的是 UTC 时间，列表里就显示成「12-20」，比本地时间差 8 小时、还丢了时分。
+           现在按本地时区出：今天的只显示时分（03:31），更早的显示「月-日 时:分」。 */
         const md = (v) => {
           if (v === undefined || v === null || v === '') return '';
           const d = v instanceof Date ? v : new Date(typeof v === 'number' ? v : String(v));
@@ -4474,8 +4477,10 @@ globalThis.__NPR_PANELS__ = {
         /* 记忆页口径：按「当前选中的那一栏的音源」取时长 —— 2026-12-06（用户口径）
            「点了源以后，只显示当前选的那个记录的时间」。不在三栏里（点击/最近播放/本地）
            就还是跟播放器那档。没记到这首的时长就留空。 */
-        /* 4.0.37：不在三栏里的页面（点击 / 最近播放 / 记录）时长按这首歌自己有的算 ——
-           先用它最近放过的源，再取 durByClient 里最新的一格，最后任一源，别只跟播放器那档走。 */
+        /* 4.0.37（用户口径 2026-12-21）：「时长」不能只认当前播放器那个源 —— 后台放的歌
+           经常是酷狗/网易云的，播放器那档是 QQ，一格就空着（用户截图里第二首就是这样）。
+           不在三栏里（点击 / 最近播放 / 记录）→ 先用这首歌自己最近放过的那个源，
+           再按 durByClient 里 at 最新的一格，最后任一源，谁有就显示谁。 */
         const durOf = (x) => {
           const navSrc = NAV_SRC[nav];
           if (navSrc) { const s = durSec(x, navSrc); return s ? fmtClock(s) : ''; }
@@ -5009,9 +5014,9 @@ globalThis.__NPR_PANELS__ = {
             mid.append(tg);
           }
           row.append(mid);
+          row.classList.add('with-src');
           /* 4.0.36：音源列（放在「听歌」次数前面）。
              4.0.37：这一格也能点 —— 格子里的源就是这首按哪家放。 */
-          row.classList.add('with-src');
           const srcSpan = el('span', `npr-src ${opts.srcKind || ''}`, opts.srcLabel || '—');
           if (opts.srcKind) {
             srcSpan.title = zh ? `点一下：用${opts.srcLabel}放这首` : `Click to play with ${opts.srcLabel}`;
@@ -5109,7 +5114,9 @@ globalThis.__NPR_PANELS__ = {
               localFile: false,
               /* 2026-12-06（用户口径）：陪听记忆页 = 我们自己库里攒的记录 → db（放之前要核对）。 */
               origin: 'db',
-              /* 4.0.37：QQ 的 songmid 优先用记录自己的 id，别拿老 qmid 盖掉它 */
+              /* 4.0.37：QQ 的 songmid 优先用记录自己的 id。老记录里的 qmid 可能是个
+                 「mid」而不是能取链的 songmid（12-09 那条《太阳》就是），拿它盖掉 id
+                 会让后端直接回「取不到可用直链」。id 为空时才退回 qmid。 */
               ...(item.qmid && !item.id ? { songmid: item.qmid } : {}),
               /* 带上封面地址：后端会记进 data/covers.json，之后队列/播放条/历史都靠它出图 */
               ...(item.cover ? { cover: item.cover } : {}),
@@ -6388,8 +6395,7 @@ globalThis.__NPR_PANELS__ = {
                  当前榜单（实时拉的源）= live，源头就是准的，不核对。 */
               origin: inListen ? 'db' : 'live',
               // 0.2.71：QQ 的直链会过期，重播要凭 songmid 重新取链（记录行里这个字段叫 qmid）
-              // 4.0.37：只有在没有记录 id 时才用 qmid，别让旧 qmid 盖掉能取链的 id
-              ...(item.qmid && !item.id ? { songmid: item.qmid } : {}),
+              ...(item.qmid ? { songmid: item.qmid } : {}),
               needDuration,
               durationSource: kind,
             })]);
@@ -8655,7 +8661,7 @@ ctl.append(srcRow, btnRow, altRow, volWrap, progWrap);
               commentCard.append(el('p', 'np-muted np-cm-total', t.commentTotal(fmtLikes(cm.total))));
             }
             /* 她看完这条评论，自己说几句 —— 原文整段在上面，这里直接接她的话。
-               0.0.1.6.6 起不再挂「她听完说」这种标签：话本身就带「我觉得 / 我认为」开头，
+               0.0.1.6.6 起不再挂「她听完说」这种标签：话本身就带「看到这段话 / 这些话」开头（4.0.38 起），
                再挂一个引子反而像转述。 */
             const rp = st.reply;
             if (rp && rp.text) {
@@ -12086,16 +12092,16 @@ ctl.append(srcRow, btnRow, altRow, volWrap, progWrap);
             title: zh ? '模型与语音' : 'Model & voice',
             en: 'models & tts',
             desc: zh
-              ? '模型从哪来、用哪个、显存怎么省，以及用哪种方式出声。这一块改完第一次调用会重新加载模型，会多等几秒。'
-              : 'Where the model comes from, which one to use, and how she speaks.',
+              ? '聊天模型从哪来、用哪个，以及用哪种方式出声。向量服务已经单独放到下一张卡，和这里的「模型来源」互不影响。'
+              : 'Where the chat model comes from, which one to use, and how she speaks. Embeddings now have their own card and are independent of this source switch.',
             items: [
               /* 4.0.31（用户口径 2026-12-15）：「跟随当前已加载模型」放到这张卡最上面第一条。 */
               { key: 'followLoadedModel', kind: 'bool' },
               { key: 'modelSource', kind: 'select' },
-              { key: 'ollamaUrl', kind: 'line' },
-              { key: 'embedModel', kind: 'select' },
-              { key: 'vramMode', kind: 'select' },
-              { key: 'chatModel', kind: 'select' },
+              /* 4.0.36（用户口径 2026-12-19）：本机聊天这几项单独框起来，
+                 明确只在本机来源时有效；向量服务已经搬到下面独立的第④张卡。 */
+              { key: 'vramMode', kind: 'select', group: 'localChat', groupLabel: zh ? '本机聊天 · 仅“模型来源 = 本机 Ollama”时有效' : 'Local chat only' },
+              { key: 'chatModel', kind: 'select', group: 'localChat' },
               /* 0.1.07：选项不再写死，改成从后端登记表（settingsOptions.ttsEngine）取，
                  以后加引擎只改后端一处。音色紧跟引擎后面，地址放最后。
                  0.1.08（用户口径）：音色框只在「这一路真有多个音色可选」时才出现 ——
@@ -12108,6 +12114,18 @@ ctl.append(srcRow, btnRow, altRow, volWrap, progWrap);
               },
               { key: 'ttsVoice', kind: 'select', showIf: (_v, o) => o.ttsVoicePickable === true },
               { key: 'ttsUrl', kind: 'line', showIf: (_v, o) => o.ttsUrlNeeded !== false },
+            ],
+          },
+          {
+            id: 'embed',
+            title: zh ? '向量服务（独立）' : 'Embedding service',
+            en: 'vector / embeddings',
+            desc: zh
+              ? '只给「今天听点什么」推荐、相似度、AI 点歌用。它始终走本机 Ollama，和上面「模型来源」选本机还是云端无关；就算聊天切到云端，这里也要留着。'
+              : 'Used only for recommendations, similarity and AI song picking. Always local Ollama; independent of the chat model source.',
+            items: [
+              { key: 'ollamaUrl', kind: 'line' },
+              { key: 'embedModel', kind: 'select' },
             ],
           },
         ];
@@ -12149,7 +12167,7 @@ ctl.append(srcRow, btnRow, altRow, volWrap, progWrap);
             id: 'comment',
             title: zh ? '④ 别人怎么说' : '④ What others say',
             desc: zh
-              ? '程序把一条热评原文塞进来，她再说两三句自己的看法。想让她别一开口就「我觉得」，改这里就行。'
+              ? '程序把一条热评原文塞进来，她再说两三句自己的看法。想改她的腔调，改这里就行。'
               : 'Program inserts one hot comment; she replies with her own take.',
             head: 'promptCommentHead',
             headLabel: zh ? '开头怎么说（引导她的角度）' : 'Opening (the angle)',
@@ -12550,6 +12568,11 @@ ctl.append(srcRow, btnRow, altRow, volWrap, progWrap);
             return zh
               ? `${src}${m ? ' · ' + m : ' · 没选模型'} · 出声：${v.ttsUrl ? '已配' : '未配'}`
               : `${src}${m ? ' · ' + m : ' · no model'} · tts: ${v.ttsUrl ? 'set' : 'none'}`;
+          }
+          if (id === 'embed') {
+            return zh
+              ? `向量：${v.embedModel || '没选模型'} · 地址：${v.ollamaUrl || '默认 127.0.0.1:11434'} · 只影响推荐 / 相似度 / AI 点歌`
+              : `embed: ${v.embedModel || 'none'} · ${v.ollamaUrl || 'default 127.0.0.1:11434'}`;
           }
           return '';
         };
@@ -12977,6 +13000,7 @@ ctl.append(srcRow, btnRow, altRow, volWrap, progWrap);
           nowStatus: '',
           lastKey: '',
           lastPending: false,
+          scrollKey: '',
         };
 
         const fmt = (n) => {
@@ -13230,6 +13254,19 @@ ctl.append(srcRow, btnRow, altRow, volWrap, progWrap);
             const same = state.now && state.opened && state.now.src === state.opened.src && Number(row.dataset.idx) === state.nowIndex;
             row.classList.toggle('on', !!same);
           });
+          /* 4.0.31（用户口径）：歌单歌曲列表自动定位到正在播的那首；
+             同一首不重复滚，免得每 3 秒把用户手动翻走的位置抢回来。 */
+          const row = view.querySelector('.pl-lvrow.on');
+          if (!row) return;
+          const sk = `${state.opened ? `${state.opened.src || ''}|${state.opened.id || ''}` : ''}|${state.nowIndex}|${String((state.now && state.now.src) || '')}`;
+          if (sk === state.scrollKey) return;
+          state.scrollKey = sk;
+          const box = row.closest('.pl-lv-tracks');
+          if (!box) { row.scrollIntoView({ block: 'center' }); return; }
+          const rr = row.getBoundingClientRect();
+          const br = box.getBoundingClientRect();
+          if (rr.top >= br.top && rr.bottom <= br.bottom) return;
+          box.scrollTop += (rr.top - br.top) - Math.max(0, (box.clientHeight - rr.height) / 2);
         };
 
         const paintGrid = () => {
@@ -13238,6 +13275,7 @@ ctl.append(srcRow, btnRow, altRow, volWrap, progWrap);
         };
 
         const paintLeft = () => {
+          state.scrollKey = '';
           view.replaceChildren(leftView());
           markActive();
         };
@@ -13564,14 +13602,16 @@ ctl.append(srcRow, btnRow, altRow, volWrap, progWrap);
           if (firstTrack) {
             state.now = { ...firstTrack, src: o.src };
             state.nowIndex = 0;
-            state.nowStatus = zh ? '正在起播并排队…' : 'Starting…';
+            state.nowStatus = zh ? '正在起播…' : 'Starting…';
             markActive();
             paintSide();
           }
           rememberOpened();
           try {
-            const r = await ctx.invoke('playAll', [{ src: o.src, id: o.id, limit: 500 }]);
-            if (r && r.ok) state.nowStatus = zh ? `正在播放 · ${NAME[o.src]}，其余排队中` : 'Playing, queueing…';
+            /* 4.0.38：不传 limit —— 歌单有多少首就加多少首。 */
+            const r = await ctx.invoke('playAll', [{ src: o.src, id: o.id }]);
+            /* 4.0.38：整单现在瞬间排好，不用再挂「其余排队中」。 */
+            if (r && r.ok) state.nowStatus = zh ? `正在播放 · ${NAME[o.src]}` : `Playing · ${NAME[o.src]}`;
             else state.nowStatus = (r && (r.message || r.error)) || (zh ? '没放成' : 'Failed');
             toast((r && (r.message || r.error)) || (r && r.ok ? '已开始' : '没放成'), r && r.ok ? '' : 'bad');
           } catch (e) {

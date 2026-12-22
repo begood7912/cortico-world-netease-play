@@ -5,9 +5,10 @@
  *   - **引用原文，不转述** —— 面板上先把评论一大段原文摆出来（comment.js 负责），
  *     她的话只跟在后面，所以这里不让她概括、也不让她复述。
  *   - 就着这条评论说，**不许跑题到别的歌**、不许评价文笔好不好。
- *   - 不少于 30 个字、不多于 60 个字。
- *   - **开口就是「我觉得」或「我认为」**（0.0.1.6.6）。评价前面不再挂「她听完说」这种引子：
- *     播报是「<昵称>说：<原文><我觉得……>」，面板上也只摆原文和这句话。
+ *   - 35 到 65 个字（4.0.38 起；原来 30–60）。
+ *   - **开口就是「看到这段话」或「这些话」**（4.0.38 起；原来 0.0.1.6.6 定的「我觉得 / 我认为」）。
+ *     评价前面不再挂「她听完说」这种引子：播报是「<昵称>说：<原文><看到这段话……>」，
+ *     面板上也只摆原文和这句话。
  *
  * 为什么不做「我看到有人说……然后就……」这种拼句：
  * 试过让模型自己写「我看到有人说」开头，4B 会变成分析评论的写法
@@ -30,22 +31,15 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const FILE = cachePath('her-reply.json');
 const TTL_MS = 12 * 60 * 60 * 1000;
 const FAIL_TTL_MS = 60 * 60 * 1000;
-/** 用户要求不少于 30 字；上限 60，再长一条评论念不完。 */
-const MIN_CHARS = 30;
-const MAX_CHARS = 60;
+/** 用户口径 2026-12-22 定稿：35–65 字（提示词里写 35 到 65）。 */
+const MIN_CHARS = 35;
+const MAX_CHARS = 65;
 /** 判断「评论换了没」只看开头这么多字 —— 够区分，又不怕尾部被截断改动。 */
 const STAMP_CHARS = 40;
-/** 缓存格式版本。2 = 评价必须以「我觉得 / 我认为」开头（0.0.1.6.6）。 */
-const VER = 2;
+/** 缓存格式版本。3 = 评价改成「看到这段话 / 这些话」开头，且字数窗改成 35–65（4.0.38）。 */
+const VER = 3;
 
-const OPENERS = ['我觉得', '我认为'];
-
-const SYS = '你在听歌，看到评论区一条热评。就着这条评论说两三句你自己的看法：\n'
-  + '开口第一句话用「我觉得」或「我认为」开头，然后再讲下去。\n'
-  + '同意就讲同意在哪，不同意就讲为什么。说大白话，像跟朋友聊天。\n'
-  + '不要复述评论原文，不要评价文笔好不好，不要扯到别的歌。\n'
-  + '评论里那个人的经历是那个人的，不要写成你自己的经历。\n'
-  + '不少于30个字，不多于60个字。只输出这几句话，不加引号，不写名字。';
+const OPENERS = ['看到这段话', '这些话'];
 
 let cache = null;
 const inflight = new Map();
@@ -73,7 +67,7 @@ function writeCache(obj) {
 export function peekReply(title, artist, cfg, comment, gen = null) {
   const c = readCache()[key(title, artist)];
   if (!c || !c.text) return null;
-  // 旧格式（没有「我觉得 / 我认为」开头）不认，让它按新规矩重算一次
+  // 旧格式（ver 不是 3）不认，让它按新规矩重算一次
   if (Number(c.ver) !== VER) return null;
   if (Date.now() - (c.at || 0) > TTL_MS) return null;
   if (gen != null && Number(c.gen || 0) !== Number(gen)) return null;
@@ -99,7 +93,7 @@ export function isReplyPending(title, artist) {
 }
 
 /**
- * 收成一段话：去 markdown、去引号、并成一行、封顶 60 字。
+ * 收成一段话：去 markdown、去引号、并成一行、封顶 65 字。
  * 超长按句号断，别砍成半句；实在没有句号才硬切加省略号。
  */
 function clean(raw) {
@@ -111,23 +105,23 @@ function clean(raw) {
   t = t.split(/\r?\n/).map((s) => s.trim()).filter(Boolean).join('');
   t = t.replace(/\s+/g, '');
   if (t.length > MAX_CHARS) {
-    const cut = t.match(/^.{10,60}?[。！？]/);
+    const cut = t.match(/^.{10,65}?[。！？]/);
     t = cut ? cut[0] : `${t.slice(0, MAX_CHARS - 1)}…`;
   }
   return t;
 }
 
-/** 是不是已经自己用「我觉得 / 我认为」开头了。 */
+/** 是不是已经自己用「看到这段话 / 这些话」开头了。 */
 function hasOpener(t) {
-  return /^(我觉得|我认为)/.test(String(t || ''));
+  return /^(看到这段话|这些话)/.test(String(t || ''));
 }
 
 /**
  * 兜底补开头词。
  *
- * 4B 说了不一定做：prompt 里写了「用『我觉得』或『我认为』开头」，实测有几次还是直接
- * 「这评论说得对……」。补的时候两个词随机挑一个，不然一整晚听下来全是「我觉得」。
- * 补进去会顶掉几个字，所以先把正文截到（60 - 前缀 - 1）以内，别把最后一句砍掉。
+ * 4B 说了不一定做：prompt 里写了「用『看到这段话』或『这些话』开头」，实测有几次还是直接
+ * 「这评论说得对……」。补的时候两个词随机挑一个，不然一整晚听下来全是一句开头。
+ * 补进去会顶掉几个字，所以先把正文截到（65 - 前缀 - 1）以内，别把最后一句砍掉。
  */
 function ensureOpener(t) {
   const s = String(t || '').trim();
@@ -165,8 +159,8 @@ async function run({ title, artist, comment, persona, cfg }) {
     if (text.length >= MIN_CHARS) break;
   }
   if (!text) return { ok: false, reason: 'empty' };
-  // 开口词放最后补：先保证模型把内容说够 30 字，再补前缀（补了只会更长）
-  // 0.16.52：用户在设置里自己写过结尾要求，就别再硬塞「我觉得」——可能和他的风格冲突。
+  // 开口词放最后补：先保证模型把内容说够 35 字，再补前缀（补了只会更长）
+  // 0.16.52：用户在设置里自己写过结尾要求，就别再硬塞开口词 —— 可能和他的风格冲突。
   if (!commentTailCustomized(cfg)) text = ensureOpener(text);
   return {
     ok: true,
@@ -190,8 +184,8 @@ export function generateReply({ title, artist, comment, persona, cfg, gen = null
   const p = (async () => {
     let r = await run({ title, artist, comment, persona, cfg });
     // 一字不差地复述了评论（4B 偶尔会）→ 再要一次。比之前先剥掉刚补的开头词，
-    // 不然「我觉得，」一补，这条判断永远不成立。
-    const bare = (t) => clean(String(t || '').replace(/^(我觉得|我认为)[，,]?\s*/, ''));
+    // 不然「看到这段话，」一补，这条判断永远不成立。
+    const bare = (t) => clean(String(t || '').replace(/^(看到这段话|这些话)[，,]?\s*/, ''));
     if (r.ok && bare(r.text) === clean(comment)) {
       r = await run({ title, artist, comment, persona, cfg });
     }

@@ -29,7 +29,7 @@ import { sourceOfBackend } from './playspec.js';
 import { setListing, findListing } from './lastsongs.js';
 import { playerNeeds, playerMeta, playerSet, playerSnapshot } from './playerpanel.js';
 import { ctlDo } from './playerctl.js';
-import { queueSnapshot } from './mpvio.js';
+import { queueSnapshot, appendMeta as mpvAppendMeta } from './mpvio.js';
 // 4.0.17（用户口径）：听歌事实给 AI，判断由 AI 自己下
 import { tastePack, load as loadStats } from './listenstats.js';
 // 0.1.39（测试3）：酷狗客户端只弹第一首，其余进插件小队列，按「下一首」依次放
@@ -66,17 +66,29 @@ let HOT_BATCH = null;
 
 const hotPause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+/* 4.0.38（用户口径 2026-12-21）：AI 点歌的歌单也改成「一口气加全部」——
+   只把歌名 / 歌手 / 音源 / 平台 ID 灌进队列，不再逐首取链；链留到切歌时现取。 */
 async function queueHotRest(c, rest, backend) {
-  for (const s of rest) {
-    try {
-      await playOnBackend(c, { ...s, origin: 'db' }, 'ai', backend, { enqueue: true });
-    } catch { /* 一首取链失败不挡后面 */ }
-    await hotPause(120);
-  }
+  const items = (Array.isArray(rest) ? rest : []).map((s) => {
+    const one = s || {};
+    return {
+      title: one.title || one.name || '',
+      artist: one.artist || '',
+      source: String(one.src || String(one.source || '').replace(/^mpv-/, '')),
+      id: one.id || one.qsId || '',
+      hash: one.hash || '',
+      albumId: one.albumId || '',
+      mixSongId: one.mixSongId || '',
+      songmid: one.songmid || '',
+      mediaMid: one.mediaMid || '',
+      songid: one.songId || '',
+    };
+  });
+  try { mpvAppendMeta(items); } catch { /* 排不进去也不影响正在放的那首 */ }
 }
 
 function hotPickLine(n, freeOnly, firstTitle) {
-  return `先默认加了 ${n} 首${freeOnly ? '免费歌' : ''}，第一首《${firstTitle}》已经开始放了。要整张全部加进来，再发一句「全部加进来」就行。`;
+  return `这张歌单 ${n} 首${freeOnly ? '免费歌' : ''}已经全部排进队列，第一首《${firstTitle}》已经在放，其余边播边取链。`;
 }
 
 /* 4.0.31：热门歌单 / 歌手歌单共用同一条起播与入队链路。
@@ -145,7 +157,7 @@ async function startPlaylistPickOnce(c, got, opts = {}) {
     if (strict) return { ok: false, message: `${src} 源前 ${tried} 首都没放出来（${why}），没有换到别家。` };
     /* QQ 放不出来：整张换酷狗；酷狗再失败会由下面的递归继续换网易云。 */
     if (!qqDead && depth < 2 && src === 'qq') {
-      const alt = await pickSrcPlaylist(c, { query: got.kw, src: 'kugou', limit: 100 });
+      const alt = await pickSrcPlaylist(c, { query: got.kw, src: 'kugou' });
       if (alt && alt.ok) {
         const rr = await startPlaylistPickOnce(c, alt, { depth: depth + 1 });
         if (rr.ok) return { ok: true, message: `QQ 音乐这次放不出来，已换到酷狗。\n\n${rr.message}`, used: rr.used };
@@ -155,7 +167,7 @@ async function startPlaylistPickOnce(c, got, opts = {}) {
     }
     /* 酷狗放不出来（或 QQ 换酷狗也没换成）：再换网易云。 */
     if (depth < 2 && (src === 'qq' || src === 'kugou')) {
-      const alt = await pickSrcPlaylist(c, { query: got.kw, src: 'netease', limit: 100 });
+      const alt = await pickSrcPlaylist(c, { query: got.kw, src: 'netease' });
       if (alt && alt.ok) {
         const rr = await startPlaylistPickOnce(c, alt, { depth: depth + 1 });
         if (rr.ok) return { ok: true, message: `这张歌单放不出来，已换到网易云。\n\n${rr.message}`, used: rr.used };
@@ -177,12 +189,12 @@ async function startPlaylistPickOnce(c, got, opts = {}) {
     added: picked.length,
     rest,
   };
-  /* 跳过前面放不出来的那些，只把当前这首之后的排进队列，免得反复取链拖慢入队。 */
+  /* 跳过前面放不出来的那些，只把当前这首之后的排进队列（只灌元数据，取链留到切歌时）。 */
   void queueHotRest(c, picked.slice(usedIdx + 1), backend);
   const wantStart = String(got.startSong || '').trim();
   const skipLine = usedIdx > 0 ? `前 ${usedIdx} 首因版权或只给试听放不了，已跳过，` : '';
   const startLine = wantStart && got.startFound
-    ? `先默认加了 ${picked.length} 首，按你说的从《${firstTitle}》开始放。要整张全部加进来，再发一句「全部加进来」就行。`
+    ? `${picked.length} 首已经全部排进队列，按你说的从《${firstTitle}》开始放，其余边播边取链。`
     : `${wantStart ? `这张歌单里没找到《${wantStart}》，` : ''}${hotPickLine(picked.length, got.freeOnly, firstTitle)}`;
   return { ok: true, message: `这张歌单一共 ${got.total} 首。\n\n` + skipLine + startLine, used: got, firstTitle, added: picked.length };
 }
@@ -405,7 +417,7 @@ export const DEFAULT_PLAY_PROMPT = PLAY_DECL.description;
 /**
  * 0.2.91（用户口径）：AI 侧的「搜一下」，只搜不点歌。
  * 触发窄：对方只是要看、要挑、要问版本时用；他明确说"放某首"仍旧走 netease_play。
- * 结果三家各取前 3 条，同时在他面板上弹出选择框 —— 他点哪条就按那一栏的音源放。
+ * 结果四家各取前 3 条（共 12 条），同时在他面板上弹出选择框 —— 他点哪条就按那一栏的音源放。
  */
 /**
  * 4.0.38（用户口径 2026-12-09）：把榜单交给 AI ——
@@ -426,17 +438,18 @@ export const DEFAULT_PLAY_PROMPT = PLAY_DECL.description;
 export const CROSS_DECL = {
   name: 'netease_cross',
   description:
-    '跨平台变化：把网易云 / 酷狗 / QQ 三家 149 个榜的今日变动合起来看。**这三类问法用它，别用 netease_chart：**'
+    '跨平台变化：把网易云 / 酷狗 / QQ / 汽水四家约 155 个榜的今日变动合起来看。**这三类问法用它，别用 netease_chart：**'
     + '「三个平台都上升的歌 / 哪些歌在多平台一起涨 / 全网都在涨的是哪首」→ `kind: "crossUp"`；'
     + '「今天涨得最猛的 / 上升幅度最大」→ `kind: "risers"`；'
     + '「有什么新歌好听 / 最近有什么新歌上榜」→ `kind: "newSongs"`；'
     + '「还有什么歌可以听 / 有什么歌好听」→ `kind: "steady"`（多榜在榜、名次稳的那批），'
     + '或者 `kind: "all"` 一次拿四类。'
     + '数据每小时随榜同步重算一次，回执带「统计时间」和他问的类别；回执里每首自带音源，'
-    + '他要放就按那首的音源走 netease_play（不要用别的源放）。'
+    + '他要放就按那首的音源放：用 netease_do 写 [S]歌名|歌手，原话里带上那首的音源（「用酷狗放」），别换源。'
     + '**问「这一小时谁动得最猛 / 全榜什么变化最大」用 `kind: "movers"` + `win: "h"`**：'
     + '这是不分平台、升跌都算的全榜变化榜，按名次变化绝对值排序。'
-    + '**判读口径要照实说**：`crossUp` 里两个平台算「两平台同升」，三个平台才是「全网同升」；'
+    + '**判读口径要照实说**：`crossUp` 是根据 `up` 数说的 —— 2 家算「两平台同升」，3 家算「三家同升」，'
+    + '4 家（网易云 / 酷狗 / QQ / 汽水 全升）才说「全网同升」；'
     + '升幅是榜内名次差，不是播放量。',
   parameters: {
     type: 'object',
@@ -475,8 +488,8 @@ export const CHART_DECL = {
     + '「你现在建议我听什么 / 有什么值得一听的 / 今天听什么」→ `view: "rise"`（这一小时往上冲得最狠的那批，'
     + '没整点基线时自动退回日涨幅），挑三条讲理由；'
     + '「酷狗飙升榜前十念一下」「放热歌榜第 8 首」→ `board` 只给关键词（「飙升」「热歌」「酷狗热歌」「QQ 新歌」）。'
-    + '榜单目录有三家（网易云 / 酷狗 / QQ）共 149 个榜；`limit` 默认 10，多榜时每榜最多 3 条。'
-    + '**别用 netease_search 去搜榜上有什么**，它只搜不读榜。'
+    + '榜单目录有四家（网易云 / 酷狗 / QQ / 汽水）共 155 个榜；`limit` 默认 10，多榜时每榜最多 3 条。'
+    + '**别用 do 的 [Q] 去搜榜上有什么**，那边只搜不读榜。'
     + '没点名榜时，这边会自己弹一个「放还是不放」的确认框给用户（三项：放第一首 / 全都放 / 等一会再说），'
     + '这三项都由这边自己执行 —— 你**不要再说「要不要我放」**，也不用调工具接手；'
     + '只说句「弹了个框，想听哪首点一下」就够了。'
@@ -505,9 +518,9 @@ export const SEARCH_DECL = {
   description:
     '搜歌，兼管「从搜到的里面挑一条放」。对方说「搜一下 X」「帮我找找 X」「有没有这首歌」「有哪些版本」「谁唱的」时用它。'
     + '**他明确说「放某首歌」就别用它**，那走 netease_play（按歌名直接点，会记次数）。'
-    + '它会并发搜网易云 / 酷狗 / QQ 音乐，**凑满 9 条**（每家 3 条；哪家挂了就由另外两家补到 9 条）。'
+    + '它会并发搜网易云 / 酷狗 / QQ 音乐 / 汽水，**凑满 12 条**（每家 3 条；哪家挂了就由另外几家补到 12 条）。'
     + '**选项要用 `pet_ask` 弹出来（气泡里那个三选一的弹窗），不要只念文字、不要让他开面板：**'
-    + '① 先说一句：「我给你找了 9 首歌：A、B、C、D、E 等等。」（只报回执给的 5 个歌名，别念 9 条）'
+    + '① 先说一句：「我给你找了 12 首歌：A、B、C、D、E 等等。」（只报回执给的 5 个歌名，别念 12 条）'
     + '② 立刻调 `pet_ask`：question「你想听哪一首？」，options 正好三条 ——「一、X」「二、Y」「全部都放」。'
     + '③ 等他选：选「一」→ 带 index: 1；选「二」→ index: 2；选「全部都放」→ all: true；'
     + '他自己写字回答的，按意思对上哪条就走哪条。'
@@ -523,7 +536,7 @@ export const SEARCH_DECL = {
       },
       index: {
         type: 'integer',
-        description: '回执那 9 条里的序号（1 起，1-9）。他说放第几条、或说「酷狗那个」你知道是第几条时用。',
+        description: '回执那 12 条里的序号（1 起，1-12）。他说放第几条、或说「酷狗那个」你知道是第几条时用。',
       },
       all: {
         type: 'boolean',
@@ -570,8 +583,8 @@ export const TASTE_DECL = {
     + '问具体某一首（「《晴天》我听过吗」「这首我听了多久」「上次什么时候听的」）就填 keyword，别只看 Top10 猜。'
     + '**它只给计数和排序，不给结论**：谁算「最喜欢」你自己判断，用三套数字说明理由，别说成插件给的答案。'
     + '回话报歌名就好，别把表格整段念出来。'
-    + '三处边界要分清：① 问「某首歌我点过几次」「我最近常点什么」→ 用 netease_ledger，不是它；'
-    + '② 问「给我推荐点我可能爱听的」「随便来几首符合我口味的」→ 先调它看口味，再由你自己挑歌调 netease_play（auto=true），'
+    + '三处边界要分清：① 问「某首歌我点过几次」「我最近常点什么」→ 点歌账本 4.0.38 起不对外，直说现在不记这个；'
+    + '② 问「给我推荐点我可能爱听的」「随便来几首符合我口味的」→ 先调它看口味，再由你自己挑 2~3 首写成 [B] 调 netease_do（自己挑的不记账），'
     + '或者让对方点「换一批」走 netease_reco，别把 Top10 当推荐单直接念；'
     + '③ 表里只有每首歌「最后听到的时间」，没有逐日明细 —— 问「我昨天/今天听了多久」就直说没记这么细，别推算。',
   parameters: {
@@ -591,7 +604,7 @@ export const QUIET_DECL = {
   name: 'netease_quiet',
   description:
     '看她刚才在安静时主动说了想听什么。对方回「放吧」「好啊」「就你说的那首」却没说歌名，'
-    + '或者问「你刚才说想听什么」时，先用它拿到是哪首（带歌曲 id），再调 netease_play。'
+    + '或者问「你刚才说想听什么」时，先用它拿到是哪首（带歌曲 id），再用 netease_do 的 [S]歌名|歌手 放它。'
     + '她没开过口时这里会如实说没有，不要自己编一首顶上去。',
   parameters: {
     type: 'object',
@@ -608,7 +621,7 @@ export const CHAIN_DECL = {
     + '这条命令**只改本次运行、不动设置页的勾也不写盘**，重启后回到设置页原样。打开时她会**马上按卡片现在口径（来源/榜/歌单）挑一首放出来**，'
     + '之后这首快放完时先报一句「即将播放……」，剩约 10 秒直接接下一首；'
     + '关掉就只放他点的歌，不再自己挑下一首。'
-    + '**别用它去点歌**，点歌仍用 netease_play。',
+    + '它只管接力开关，点歌走 netease_do。',
   parameters: {
     type: 'object',
     properties: {
@@ -627,7 +640,7 @@ export const RECO_DECL = {
     + '填了 refresh 之后这个工具会立刻返回、不等算完 —— 不要再调第二次等结果，'
     + '也不要自己去点网易云的界面或者移动鼠标（除非对方明确要求你亲自操作那个界面）：算完她会自己把歌名报出来。'
     + '不填只读当前推荐，不重算。'
-    + '**他要把推荐里的歌放出来时**：别一首一首点，挑 2~5 首放进 netease_play 的 songs 一次调完，'
+    + '**他要把推荐里的歌放出来时**：别一首一首点，挑 2~5 首写成一行 [B]歌名1|歌手1;歌名2|歌手2 一次调 netease_do，'
     + '走批量通道（自动选版本，第 1 首起播、其余排队），回话报第一首 + 排队歌名。',
   parameters: {
     type: 'object',
@@ -652,7 +665,7 @@ export const PLAYER_CTL_DECL = {
     + 'remove 删掉第 N 首；mode 切播放模式（off 顺序 / loop 列表循环 / shuffle 随机 / single 单曲循环）。'
     + '当前是 QQ 音乐档时，这五个动作都走它自己的命令行（约 0.2 秒）；'
     + '客户端没开着会回「QQ 音乐没打开」——**别为了暂停去点歌把客户端拉起来**，把这句话原样告诉对方即可。'
-    + '不要用它点歌；点歌仍用 netease_play。',
+    + '它只管播放器，点歌走 netease_do。',
   parameters: {
     type: 'object',
     properties: {
@@ -693,9 +706,9 @@ export const SOURCE_DECL = {
     + '对方说「换到酷狗」「用 MPV 放」「切回网易云客户端」时用。'
     + '**这个工具会改「以后默认用哪个」**：只有对方明确要改默认（「以后都从酷狗放」「默认换成 MPV」）才调它。'
     + '如果只是**这一首要**从网易云 / 酷狗放（「用网易云放这首」「这首从酷狗放」），'
-    + '**不要**用这个工具 —— 直接在 netease_play 里传 source，播完默认音源一个字都不变。'
+    + '**不要**用这个工具 —— 只要在 netease_do 的原话里带上「用酷狗放」「用网易云放」，播完默认音源一个字都不变。'
     + '不传 target 只报现在用的是哪个、有哪些可选，不切换。'
-    + '切源不会把正在放的这首带过去；要接着听就在切完之后再用 netease_play 放一遍同一首。',
+    + '切源不会把正在放的这首带过去；要接着听就在切完之后再让 netease_do 放一遍同一首。',
   parameters: {
     type: 'object',
     properties: {
@@ -966,7 +979,7 @@ export function makeTools(world) {
           const subject = String(args.playlistSubject.subject || '').trim();
           const flavor = String(args.playlistSubject.flavor || '').trim();
           const start = String(args.playlistSubject.start || '').trim();
-          const limit = Math.max(1, Math.min(Number(args.limit) || 100, 300));
+          /* 4.0.38：整张歌单全部加进来，不再按 100/300 截断。 */
           const pickSrc = String(args.playlistSubject.src || args.source || '').trim();
           const got = await pickSubjectPlaylist(c, { subject, flavor, start, src: pickSrc });
           if (!got || !got.ok) {
@@ -976,7 +989,8 @@ export function makeTools(world) {
         }
         if (args.hotPlaylist && typeof args.hotPlaylist === 'object') {
           const want = String(args.hotPlaylist.query || '热门歌曲');
-          const limit = Math.max(1, Math.min(Number(args.hotPlaylist.limit) || 100, 300));
+          /* 4.0.38（用户口径）：不传 limit 就是整张歌单全部加进来。 */
+          const limit = Number(args.hotPlaylist.limit) > 0 ? Math.max(1, Number(args.hotPlaylist.limit)) : Infinity;
           const pickSrc = String(args.hotPlaylist.src || args.source || '').trim();
           const got = pickSrc
             ? await pickSrcPlaylist(c, { query: want, src: pickSrc, limit })
@@ -1008,7 +1022,7 @@ export function makeTools(world) {
             let top = null;
             try { top = await world.searchArtistTop({ artist: onlyArtist, limit: 5, src: onlyArtistSrc }); } catch { top = null; }
             if (!top || !top.ok || !top.items.length) {
-              return `没搜到${onlyArtist}的歌（${onlyArtistSrc ? '这个源' : '三家都没对上'}），换个写法或者给首歌名。`;
+              return `没搜到${onlyArtist}的歌（${onlyArtistSrc ? '这个源' : '四家都没对上'}），换个写法或者给首歌名。`;
             }
             const it = top.items[0];
             songs = [{
@@ -1021,7 +1035,7 @@ export function makeTools(world) {
             /* 4.0.31（用户口径 2026-12-16）：只点名歌手时，先找这位歌手的（原唱/热门/精选）歌单，
                直接整单起播；找不到歌单才退回原来的「取 5 首让他挑」。 */
             try {
-              const pl = await pickArtistPlaylist(c, { artist: onlyArtist, limit: 100, startSong, src: onlyArtistSrc });
+              const pl = await pickArtistPlaylist(c, { artist: onlyArtist, startSong, src: onlyArtistSrc });
               if (pl && pl.ok && pl.songs && pl.songs.length) {
                 return startPlaylistPick(c, pl, { strictSrc: Boolean(onlyArtistSrc) });
               }
@@ -1029,7 +1043,7 @@ export function makeTools(world) {
             let top = null;
             try { top = await world.searchArtistTop({ artist: onlyArtist, limit: 5, src: onlyArtistSrc }); } catch { top = null; }
             if (!top || !top.ok || !top.items.length) {
-              return `没搜到${onlyArtist}的歌（${onlyArtistSrc ? '这个源' : '三家都没对上'}），换个写法或者给首歌名。`;
+              return `没搜到${onlyArtist}的歌（${onlyArtistSrc ? '这个源' : '四家都没对上'}），换个写法或者给首歌名。`;
             }
             const NAME = { netease: '网易云', kugou: '酷狗', qq: 'QQ', qishui: '汽水' };
             const rows = top.items.map((it, i) => `${i + 1}. 《${it.name}》`
@@ -1041,8 +1055,8 @@ export function makeTools(world) {
               + `\n1）说一句：「找到了${onlyArtist}的 ${top.items.length} 首：`
               + `${top.items.map((x) => `《${x.name}》`).join('、')}。」`
               + `\n2）马上调 **pet_ask**：question「你想听哪首？」，options 就这三条：「${opts.join('」「')}」。`
-              + `\n3）选一 / 二 → 用 netease_play 带 name:「他选的那首」+ artist:「${onlyArtist}」再调一次（这次直接放）；`
-              + `选全部都放 → 同样用 netease_play，把这 ${top.items.length} 首按顺序放进 songs 一次调完（第 1 首起播，其余排队）。`
+              + `\n3）选一 / 二 → 用 netease_do 写「[S]他选的那首|${onlyArtist}」再调一次（这次直接放）；`
+              + `选全部都放 → 用 netease_do 写一行「[B]歌1|歌手;歌2|歌手…」，把这 ${top.items.length} 首按顺序放进去（第 1 首起播，其余排队）。`
               + `\n**别自己替他挑，也别把这 ${top.items.length} 首当歌单念一遍。**`;
           }
         }
@@ -1186,8 +1200,8 @@ export function makeTools(world) {
                 + `\n照这个做：`
                 + `\n1）说一句：「找到了《${want}》，这 ${v.items.length} 个版本：${v.items.map((it) => it.artist || '未知歌手').join('、')}。」`
                 + `\n2）马上调 **pet_ask**：question「你想听哪个版本？」，options 就${howMany}：「${opts.join('」「')}」。`
-                + `\n3）他选一 / 二${pickN === 3 ? ' / 三' : ''}（或自己写了后面几个的名字）→ 用 netease_play 带 name:「${want}」`
-                + ` + artist:「他选的那位歌手」再调一次，这次会直接放。`
+                + `\n3）他选一 / 二${pickN === 3 ? ' / 三' : ''}（或自己写了后面几个的名字）→ 用 netease_do 写「[S]${want}|他选的那位歌手」`
+                + ` 再调一次，这次会直接放。`
                 + `\n**不要自己挑一个版本就放，也不要把 ${v.items.length} 条全念成歌单。**`;
             }
           }
@@ -1536,12 +1550,12 @@ export function makeTools(world) {
         const win = String(args.win || 'day').trim();
         const WINNAME = { h: '近一小时', day: '对比昨天', week: '对比上周同一天' };
         const limit = Math.min(30, Math.max(1, Math.trunc(Number(args.limit) || 12)));
-        const NAME = { netease: '网易云', kugou: '酷狗', qq: 'QQ' };
+        const NAME = { netease: '网易云', kugou: '酷狗', qq: 'QQ', qishui: '汽水' };
         let d = null;
         /* digestView 按 kind 只回 `list` 一个字段；这里四个分支都要读，
            所以固定取 'all' 那份（crossUp / risers / newSongs / movers / steady 全在）。 */
         try { d = digestView('all', 60, win); } catch { d = null; }
-        if (!d) return '跨平台变化还没算出来（三家榜还没同步过一轮）。';
+        if (!d) return '跨平台变化还没算出来（四家榜还没同步过一轮）。';
         const at = d.at ? new Date(Number(d.at)).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) : '';
         /* 2026-12-10（用户口径）：默认只看中文歌 —— 欧美/日韩榜的条目先剔掉，
            对方明确说了「英文歌 / 欧美榜」才由 intent 传 lang:'all' 放回来。 */
@@ -1638,7 +1652,7 @@ export function makeTools(world) {
         const wantSrc = String(args.source || '').trim().toLowerCase();
         const view = String(args.view || '').trim().toLowerCase();
         const limit = Math.min(30, Math.max(1, Math.trunc(Number(args.limit) || 10)));
-        const SRC = { netease: '网易云', kugou: '酷狗', qq: 'QQ' };
+        const SRC = { netease: '网易云', kugou: '酷狗', qq: 'QQ', qishui: '汽水' };
         const home = wantSrc || (() => { try { return chartSourceOf(c); } catch { return 'netease'; } })();
         /* 2026-12-10（用户口径）：语种榜「跨源取」——三家谁有这个榜就用谁的；
            播放按**这首歌所属的那个源**走（MPV 三档都能放）。
@@ -1832,8 +1846,8 @@ export function makeTools(world) {
           if (!one) return `没找到叫「${key}」的榜。可以说成「网易云热歌榜」「酷狗飙升榜」「QQ 新歌榜」这种，或者只给「热歌」「飙升」「新歌」。`;
           boards = [one];
         } else {
-          /* 没点名榜 = 「现在有什么好听的歌」：三家各取一个「热歌」榜（酷狗没有就叫 TOP500），每家前 3 名 */
-          for (const src of ['netease', 'kugou', 'qq']) {
+          /* 没点名榜 = 「现在有什么好听的歌」：四家各取一个「热歌」榜（酷狗没有就叫 TOP500），每家前 3 名 */
+          for (const src of ['netease', 'kugou', 'qq', 'qishui']) {
             const pool = flat.filter((b) => b.source === src);
             /* 酷狗没有「热歌榜」这种叫法，TOP500 才是它的总榜，优先它 */
             const top = (src === 'kugou'
@@ -1949,7 +1963,7 @@ export function makeTools(world) {
         }
 
         /* ⑤ 「有什么好听的歌」这种通问：报完歌就弹一个「放还是不放」的框（用户口径 2026-12-09）。
-           三个选项：① 放《第一首》 ② 全都放（把三家榜的第一名一起排上） ③ 等一会再说。
+           三个选项：① 放《第一首》 ② 全都放（把各家榜的第一名一起排上） ③ 等一会再说。
            只有两家以上拿到第一名才给「全都放」，否则退回「放 / 先安静着 / 等一会」那版。
            点名榜的时候不弹，免得查个榜也来问。 */
         let asked = false;
@@ -2012,9 +2026,9 @@ export function makeTools(world) {
         if (!r || !r.ok) {
           return lang
             ? `「${keyword}」没搜到${lang}版。语种标签只有酷狗那一路有，可以换个写法（歌名 / 歌手），或者干脆说明是哪个榜。`
-            : `「${keyword}」三家都没搜到。换个写法（歌名可能记错了 / 用歌手名）再试。`;
+            : `「${keyword}」四家都没搜到。换个写法（歌名可能记错了 / 用歌手名）再试。`;
         }
-        const NAME = { netease: '网易云', kugou: '酷狗', qq: 'QQ' };
+        const NAME = { netease: '网易云', kugou: '酷狗', qq: 'QQ', qishui: '汽水' };
         /* 4.0.27（用户口径）：搜出来的这份清单要连「源 + ID」一起记下来 ——
            之后他只报歌名（哪怕是点选项卡里的「女生版」），也能按当初那一条的源和 ID 放，
            不用再拿当前后端按名字重搜（那个版本不在当前源就永远搜不到）。 */
@@ -2063,10 +2077,28 @@ export function makeTools(world) {
         const limit = Number.isFinite(args.limit) ? Math.max(1, Math.min(50, args.limit)) : 12;
         const j = await readLedger();
         if (keyword) {
-          const hits = Object.entries(j.songs || {}).filter(([, v]) => String(v.name || '').includes(keyword));
-          if (!hits.length) return `账本里没有名字含「${keyword}」的歌。`;
+          /* 2026-12-22：歌手词也要能查 —— 「邓紫棋我点过哪些歌」原来只匹配歌名，查不到 */
+          const hits = Object.entries(j.songs || {}).filter(([, v]) => String(v.name || '').includes(keyword)
+            || String(v.artist || '').includes(keyword));
+          if (!hits.length) return `账本里没有名字含「${keyword}」的歌，也没有这个名字的歌手。`;
           const lines = [`含「${keyword}」的点歌记录：`];
           for (const [id, v] of hits) lines.push(`- ${v.name}${v.artist ? ` / ${v.artist}` : ''}：${v.count} 次　最后 ${v.last || ''}　id ${id}`);
+          /* 2026-12-22：同一首歌在不同音源各占一条 id（光年之外 就散成 5 条 4+1+18+2+1），
+             模型自己加容易加错 —— 这里直接给一份跨源合计，「点得最多的是哪首」才有准数。 */
+          if (hits.length > 1) {
+            const merged = new Map();
+            for (const [, v] of hits) {
+              const key = `${String(v.name || '').trim()}|${String(v.artist || '').trim()}`;
+              const cur = merged.get(key) || { name: v.name, artist: v.artist, count: 0, n: 0 };
+              cur.count += Number(v.count || 0);
+              cur.n += 1;
+              merged.set(key, cur);
+            }
+            const sum = [...merged.values()].sort((a, b) => b.count - a.count);
+            lines.push('');
+            lines.push(`合计（同名跨音源相加，共 ${hits.length} 条记录）：`);
+            for (const s of sum.slice(0, 8)) lines.push(`- ${s.name}${s.artist ? ` / ${s.artist}` : ''}：${s.count} 次（${s.n} 条）`);
+          }
           return lines.join('\n');
         }
         return fmtLedger(j, limit);
@@ -2109,7 +2141,7 @@ export function makeTools(world) {
         const idle = peekIdle();
         const next = (idle && idle.pick) || null;
         if (next && next.name && !(st && st.offer && st.offer.name)) {
-          lines.push(`要放的话：netease_play songs=[{"name":"${next.name}"${next.artist ? `,"artist":"${next.artist}"` : ''}}]`);
+          lines.push(`要放的话：用 netease_do 写「[S]${next.name}${next.artist ? `|${next.artist}` : '|'}」`);
         }
         // 0.16.86（第 132 节 A8）：这里原来会报"这一轮是自动连播第 n/5 首" —— 队列删了，这段一起去掉
         return lines.join('\n');
@@ -2305,7 +2337,7 @@ export function makeTools(world) {
         const tail = id === 'qq-client'
           ? 'QQ 音乐没开着的话，点歌时会自动把它拉起来（首次多等 3~5 秒），记得客户端要处于登录状态。'
           : '';
-        return `已切到「${label}」。正在放的那首不会跟着换播放器 —— 要接着听，我再用 netease_play 放一遍。${tail}`;
+        return `已切到「${label}」。正在放的那首不会跟着换播放器 —— 要接着听，我再用新的播放器放一遍同一首。${tail}`;
       },
     },
     {

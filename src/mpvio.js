@@ -121,6 +121,8 @@ function writeMode(mode) {
     writeFileSync(MODE_FILE, JSON.stringify({ mode: normMode(mode), at: Date.now() }), 'utf8');
   } catch { /* 写不下就只靠 MPV 的当前值 */ }
 }
+/** 4.0.38：给 panel 用 —— 加歌单前先看当前是哪种播放模式。 */
+export function currentMode() { return readMode(); }
 
 async function prop(name, timeout = 2000) {
   const r = await ipc(['get_property', name], timeout);
@@ -1056,8 +1058,64 @@ export async function enqueueUrl(url, meta = {}) {
   return { ok: true, queued: state.queue.length, insertAt: insertedAt };
 }
 
-export async function toggle() {
-  const s = await status();
+/**
+ * 4.0.38（用户口径 2026-12-21）：整张歌单「播放全部」不再逐首取链再入队。
+ * 这里一次把元数据（歌名/歌手/源/ID/hash）写进队列，**一条链接都不取**，
+ * 也不往 MPV 里塞 —— 随后由 playAt(0) 现取第一首的链起播，之后每次切歌
+ * 由 ensureNext 只补「下一首」。这样点「全部」是瞬间完成，取链全在后台静默进行。
+ */
+export function resetQueue(items = [], { shuffleOrder = false } = {}) {
+  let list = (Array.isArray(items) ? items : [])
+    .filter((x) => x && (x.title || x.name))
+    .map((x) => listEntry({
+      ...x,
+      title: x.title || x.name,
+      url: '',
+      urlAt: 0,
+    }));
+  /* 4.0.38（用户口径 2026-12-21）：加歌单时先看播放模式 ——
+     随机模式下就把整批先洗成随机顺序再排进队列（并落一张恒等 order 表，
+     让「这一遍的顺序」固定下来，不再被下一次 ensureOrder 重洗）；
+     顺序 / 循环 / 单曲这些模式按歌单原顺序一口气排进去。 */
+  const n = list.length;
+  const ordered = shuffleOrder && n > 1;
+  if (ordered) {
+    for (let i = n - 1; i > 0; i -= 1) {
+      const j = Math.floor(Math.random() * (i + 1));
+      const t = list[i]; list[i] = list[j]; list[j] = t;
+    }
+  }
+  state.queue = list;
+  state.index = -1;
+  state.win = [];
+  if (ordered) {
+    orderCache = Array.from({ length: n }, (_, i) => i);
+    writeOrder(orderCache);
+  } else {
+    orderCache = null;
+    try { unlinkSync(ORDER_FILE); } catch { /* 本来就没有 */ }
+  }
+  saveList();
+  return { ok: true, count: list.length, shuffled: ordered, first: (list[0] && list[0].title) || '' };
+}
+
+/** 4.0.38（用户口径 2026-12-21）：AI 点歌「一口气加全部」——
+ *  只把元数据追加到队列尾部（不取链、不碰 MPV、一次落盘），之后由 ensureNext 逐首现取链。
+ *  随机模式下新追加的歌按排进来的先后接在随机顺序表后面（沿用 ensureOrder 的既有口径）。 */
+export function appendMeta(items = []) {
+  const add = (Array.isArray(items) ? items : [])
+    .filter((x) => x && (x.title || x.name))
+    .map((x) => listEntry({ ...x, title: x.title || x.name, url: '', urlAt: 0 }));
+  if (!add.length) return { ok: true, count: 0, total: state.queue.length };
+  state.queue = state.queue.concat(add);
+  saveList();
+  if (readMode() === 'shuffle') ensureOrder();
+  /* 追加完就静默把「下一首」投进窗口（取不到链会自己删歌继续），别等第一首播完才现取。 */
+  void ensureNext().catch(() => {});
+  return { ok: true, count: add.length, total: state.queue.length };
+}
+
+export async function toggle() {  const s = await status();
   if (!s) return { ok: false, error: 'mpv 没在跑' };
   if (s.idle) return { ok: false, error: 'mpv 没在放歌' };
   touch();
@@ -1640,32 +1698,47 @@ async function dropNextInWindow() {
   await rebuildWin();
 }
 
-/** 保证窗口里有「下一首」。没有就现取链、验活、append。 */
+/** 保证窗口里有「下一首」。没有就现取链、验活、append。
+ *  4.0.38（用户口径 2026-12-21）：整张歌单现在只灌元数据、不预取链，
+ *  所以这里必须扛住「这一首取不到链」—— 删掉它、接着试下一首，全程不出声。
+ *  以前只返 no-url，队列就此停住，用户在整单播放时会「放着放着没歌了」。 */
 async function ensureNext() {
   if (state.index < 0) return { ok: false, reason: 'no-current' };
-  /* 先跟 MPV 对一次账：enqueueUrl / 外部按键都可能让窗口变了，
-     不做这一步会重复 append 同一首（实测出过 count=3）。 */
-  await rebuildWin();
-  const nq = nextQ(state.index);
-  if (nq < 0) return { ok: false, reason: 'no-next' };
-  if (state.win.some((w) => w.q === nq)) return { ok: true, already: true, q: nq };
-  const url = await urlFor(nq);
-  if (!url) return { ok: false, reason: 'no-url', q: nq };
-  /* 2026-12-05：最后一道闸。win 的映射偶尔认不出（同一首多副本、URL 带时序参数），
-     只要 MPV 的 playlist 里已经有这条地址就绝不再 append —— 否则 1.5 秒一轮，
-     同一首能被灌几十次，当前播放一直被顶掉。 */
-  const pl0 = await prop('playlist');
-  if (Array.isArray(pl0)) {
-    const u = urlKey(url);
-    if (pl0.some((e) => e && urlKey(e.filename) === u)) {
+  let skipped = 0;
+  while (skipped < 3) {
+    /* 先跟 MPV 对一次账：enqueueUrl / 外部按键都可能让窗口变了，
+       不做这一步会重复 append 同一首（实测出过 count=3）。 */
+    await rebuildWin();
+    const nq = nextQ(state.index);
+    if (nq < 0) return { ok: false, reason: 'no-next' };
+    if (state.win.some((w) => w.q === nq)) return { ok: true, already: true, q: nq };
+    const url = await urlFor(nq);
+    if (url) {
+      /* 2026-12-05：最后一道闸。win 的映射偶尔认不出（同一首多副本、URL 带时序参数），
+         只要 MPV 的 playlist 里已经有这条地址就绝不再 append —— 否则 1.5 秒一轮，
+         同一首能被灌几十次，当前播放一直被顶掉。 */
+      const pl0 = await prop('playlist');
+      if (Array.isArray(pl0)) {
+        const u = urlKey(url);
+        if (pl0.some((e) => e && urlKey(e.filename) === u)) {
+          await rebuildWin();
+          return { ok: true, already: true, q: nq };
+        }
+      }
+      const r = await ipc(['loadfile', url, 'append'], 5000);
+      if (!r || (r.error && r.error !== 'success')) return { ok: false, reason: 'mpv-reject', q: nq };
       await rebuildWin();
-      return { ok: true, already: true, q: nq };
+      return { ok: true, q: nq };
     }
+    /* 取不到链：从队列里彻底去掉这首，随机顺序与窗口下标一起修正，再试下一首。 */
+    const gone = state.queue.splice(nq, 1)[0] || null;
+    fixOrderAfterRemove(nq);
+    state.win = state.win.map((w) => (w.q > nq ? { ...w, q: w.q - 1 } : w));
+    saveList();
+    if (gone) state.lastErr = `跳过取不到链的：${gone.title || gone.id || ''}`;
+    skipped += 1;
   }
-  const r = await ipc(['loadfile', url, 'append'], 5000);
-  if (!r || (r.error && r.error !== 'success')) return { ok: false, reason: 'mpv-reject', q: nq };
-  await rebuildWin();
-  return { ok: true, q: nq };
+  return { ok: false, reason: 'no-url' };
 }
 
 /** 直接让某一首开始播：投它 + 投下一首 + 删掉多余的。用于点歌/切歌。 */

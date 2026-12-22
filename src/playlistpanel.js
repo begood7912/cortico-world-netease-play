@@ -575,7 +575,8 @@ async function hotCandidate(cfg, src, query) {
 function hotResult(cand, limit, freeOnly, kw = '', startSong = '') {
   const pool = freeOnly ? cand.tracks.filter((x) => x.vip !== true) : cand.tracks;
   if (!pool.length) return null;
-  const take = Math.max(1, Math.min(Number(limit) || 100, pool.length));
+  /* 4.0.38（用户口径）：不传 limit / limit 无效 → 整张歌单全部加进来。 */
+  const take = Number(limit) > 0 ? Math.max(1, Math.min(Number(limit), pool.length)) : pool.length;
   const startIdx = startSong ? findTrackIndex(pool, startSong) : -1;
   const startItem = startIdx >= 0 ? pool[startIdx] : null;
   const others = startItem ? pool.filter((_, i) => i !== startIdx) : pool;
@@ -680,10 +681,11 @@ async function artistCandidate(cfg, src, artist, wantSong = '') {
   return fallback;
 }
 
-export async function pickArtistPlaylist(cfg, { artist = '', limit = 100, startSong = '', src = '' } = {}) {
+export async function pickArtistPlaylist(cfg, { artist = '', limit = 0, startSong = '', src = '' } = {}) {
   const name = str(artist).trim().slice(0, 20);
   if (!name) return { ok: false, error: '没听清是哪位歌手' };
-  const lim = Math.max(1, Math.min(Number(limit) || 100, 300));
+  /* 4.0.38：默认 0 = 整张歌单全部（不再封顶 300）。 */
+  const lim = Number(limit) > 0 ? Math.max(1, Number(limit)) : Infinity;
   const wantSong = str(startSong).trim().slice(0, 40);
 
   /* 4.0.35：点名音源时只在这家找这位歌手的歌单，不跨源。 */
@@ -736,9 +738,10 @@ export async function pickArtistPlaylist(cfg, { artist = '', limit = 100, startS
  *   · 全都没会员 → 只在免费歌里挑，优先免费曲目更多的源（网易/酷狗），QQ 最后。
  *   · 一次默认抽 100 首，随机取，第一首立即起播，其余交给调用方后台入队。
  */
-export async function pickHotPlaylist(cfg, { query = '', limit = 100 } = {}) {
+export async function pickHotPlaylist(cfg, { query = '', limit = 0 } = {}) {
   const q = hotQueryOf(query);
-  const lim = Math.max(1, Math.min(Number(limit) || 100, 300));
+  /* 4.0.38：默认 0 = 整张歌单全部（不再封顶 300）。 */
+  const lim = Number(limit) > 0 ? Math.max(1, Number(limit)) : Infinity;
 
   const accts = {};
   for (const src of HOT_VIP_ORDER) accts[src] = await hotAccount(cfg, src);
@@ -781,7 +784,7 @@ export async function pickHotPlaylist(cfg, { query = '', limit = 100 } = {}) {
  */
 /** 指定音源挑热门歌单（4.0.34 补充）：QQ 登录失效/整张放不出来时，按用户口径直接换酷狗，
  *  酷狗也不行再换网易云。会员有效就用整张，没有会员才只在免费曲目里抽。 */
-export async function pickSrcPlaylist(cfg, { query = '', src = '', limit = 100, freeOnly = null } = {}) {
+export async function pickSrcPlaylist(cfg, { query = '', src = '', limit = 0, freeOnly = null } = {}) {
   const s = str(src);
   if (!s) return { ok: false, error: '没给音源' };
   const q = hotQueryOf(query);
@@ -796,7 +799,7 @@ export async function pickSrcPlaylist(cfg, { query = '', src = '', limit = 100, 
       if (acct && acct.login === true && acct.vip === true) free = false;
     } catch { /* 查不到会员就按免费挑，至少不会全落 VIP */ }
   }
-  const got = hotResult(cand, Math.max(1, Math.min(Number(limit) || 100, 300)), free, q);
+  const got = hotResult(cand, Number(limit) > 0 ? Math.max(1, Number(limit)) : Infinity, free, q);
   return got || { ok: false, error: `${HOT_SRC_NAME[s] || s}这张歌单没有可播放的曲目` };
 }
 
@@ -807,16 +810,16 @@ export async function pickSubjectPlaylist(cfg, { subject = '', flavor = '', star
   if (g) {
     const query = flavor ? (hotLabel(`${flavor}${s}`) || s) : s;
     return src
-      ? pickSrcPlaylist(cfg, { query, src, limit: 100 })
-      : pickHotPlaylist(cfg, { query, limit: 100 });
+      ? pickSrcPlaylist(cfg, { query, src })
+      : pickHotPlaylist(cfg, { query });
   }
   try {
-    const ar = await pickArtistPlaylist(cfg, { artist: s, limit: 100, startSong: start, src });
+    const ar = await pickArtistPlaylist(cfg, { artist: s, startSong: start, src });
     if (ar && ar.ok) return ar;
   } catch { /* 不是歌手就往下走 */ }
   return src
-    ? pickSrcPlaylist(cfg, { query: s, src, limit: 100 })
-    : pickHotPlaylist(cfg, { query: s, limit: 100 });
+    ? pickSrcPlaylist(cfg, { query: s, src })
+    : pickHotPlaylist(cfg, { query: s });
 }
 
 /** AI 播完歌单后，把「搜什么 + 四家结果 + 已打开歌单 + 曲目」写进歌单页快照，
