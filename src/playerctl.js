@@ -743,10 +743,50 @@ export async function ctlState(cfg, nowIn) {
    它每轮对酷狗、QQ 各起一次 PowerShell 查 SMTC（530 + 606ms 串行），只为控制条一行小字；
    此刻页现在只认当前后端，歌名兜底见 panel.js 的 nowSnapshot。 */
 
+/* 4.0.40（用户口径）：读当前音量（0-100）。读不到给 null。
+   只有「大一点 / 小一点」这种相对说法需要它 —— 没有基准就没法换算成绝对值。
+   网易云客户端走 CDP 读界面，那里没有音量数值，所以固定给 null，交给 py/ncm.py 的 vol up/down。 */
+async function curVolumeOf(needs) {
+  try {
+    if (needs.backend === 'mpv') {
+      const s = await mpvio.status();
+      if (s && Number.isFinite(Number(s.volume))) return Number(s.volume);
+      const sv = Number(mpvio.savedVolume());
+      return Number.isFinite(sv) ? sv : null;
+    }
+    if (needs.source === 'kugou') {
+      const k = await kugouState();
+      return k && Number.isFinite(Number(k.volume)) && Number(k.volume) >= 0 ? Number(k.volume) : null;
+    }
+    if (needs.id === 'qq-client') {
+      const q = await qqState();
+      return q && Number.isFinite(Number(q.volume)) && Number(q.volume) >= 0 ? Number(q.volume) : null;
+    }
+    if (needs.id === 'qishui-client') {
+      const q = await qishuiState({ fresh: true });
+      return q && Number.isFinite(Number(q.volume)) && Number(q.volume) >= 0 ? Number(q.volume) : null;
+    }
+  } catch { /* 读不到就当不知道，别把一条音量命令拖挂 */ }
+  return null;
+}
+
 /** 动作分发。action: toggle/play/pause/next/prev/volume/mute/seek */export async function ctlDo(cfg, action, a = {}) {
   cfg = effectiveCfg(cfg);
   const needs = playerNeeds(cfg);
   const act = str(action).toLowerCase();
+
+  /* 4.0.40（用户口径）：相对音量 —— 「声音大一点」没数字，先现读一次当前音量，
+     再按 ±step 换成绝对值。读不到时：网易云客户端交给 ncm 的 vol up/down，其余直接说清做不到。 */
+  if (act === 'volume' && a.volume == null && Number.isFinite(Number(a.step))) {
+    const step = Number(a.step) || 10;
+    const cur = await curVolumeOf(needs);
+    if (Number.isFinite(cur)) {
+      a = { ...a, volume: Math.max(0, Math.min(100, Math.round(cur + step))) };
+    } else if (needs.backend === 'mpv' || needs.source === 'kugou' || needs.id === 'qq-client' || needs.id === 'qishui-client') {
+      return { ok: false, error: '读不到当前音量，直接给个数（比如「音量 40」）' };
+    }
+    /* 剩下的就是网易云客户端：下面那块会走 ncm vol up/down */
+  }
 
   if (needs.backend === 'mpv') {
     switch (act) {
@@ -853,6 +893,12 @@ export async function ctlState(cfg, nowIn) {
     return j || { ok: Boolean(r && r.code === 0), error: r && r.timedOut ? '读客户端超时' : '' };
   }
   if (act === 'volume') {
+    /* 4.0.40：相对音量（大一点/小一点）走客户端自己的步进，不用先知道数值。 */
+    if (a.volume == null && Number.isFinite(Number(a.step))) {
+      const r = await ncm(['vol', Number(a.step) > 0 ? 'up' : 'down']);
+      const j = parseLastJson(r.out);
+      return j || { ok: Boolean(r && r.code === 0), error: r && r.timedOut ? '读客户端超时' : '' };
+    }
     const r = await ncm(['vol', String(Math.round(Number(a.volume) || 0))]);
     const j = parseLastJson(r.out);
     return j || { ok: Boolean(r && r.code === 0), error: r && r.timedOut ? '读客户端超时' : '' };

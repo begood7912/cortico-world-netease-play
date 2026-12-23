@@ -34,6 +34,7 @@ let lyricTried = '';    // 上次试过的曲目键
 let lyricDead = '';     // 平台明确「这首没词」的曲目键：不再每 15 秒白跑一次接口
 let aiText = '';      // 整句（逐字投递时这里不动）
 let aiMs = 0;         // 这句话念多久（毫秒），窗口按它铺打字进度
+let aiDelay = 0;      // 写完到真的出声之间那段静音/起播延迟（毫秒）
 let aiUntil = 0;
 let lastCur = '';
 let lastNext = '';
@@ -47,20 +48,22 @@ let startedAt = 0;
  * AI 说的那句话 → 窗口第一行。
  * 播报、回答、任何「她开口了」的地方都可以直接调，过期自动消失。
  */
-export function lyricAi(text, holdMs = AI_HOLD_MS, speakMs = 0) {
+export function lyricAi(text, holdMs = AI_HOLD_MS, speakMs = 0, delayMs = 0) {
   const t = String(text == null ? '' : text).replace(/[\r\n]+/g, ' ').trim();
   // 整句一次写进文本文件，逐字/裁左贴右都由窗口那边按 16ms 帧自己做
   aiText = t.length > 120 ? `${t.slice(0, 119)}…` : t;
   const hold = Math.max(1000, Number(holdMs) || AI_HOLD_MS);
   aiMs = aiText ? Math.max(0, Math.round(Number(speakMs) || 0)) : 0;
+  aiDelay = aiText ? Math.max(0, Math.min(8000, Math.round(Number(delayMs) || 0))) : 0;
   aiUntil = aiText ? Date.now() + hold : 0;
-  return { ok: true, ai: aiText, until: aiUntil, ms: aiMs };
+  return { ok: true, ai: aiText, until: aiUntil, ms: aiMs, delay: aiDelay };
 }
 
 /** 清掉 AI 那一行（换歌、关窗时用）。 */
 export function lyricAiClear() {
   aiText = '';
   aiMs = 0;
+  aiDelay = 0;
   aiUntil = 0;
 }
 
@@ -149,17 +152,27 @@ async function readPlayhead(cfg) {
 
 /* ---------- 挑行 ---------- */
 
-/** 播到第 sec 秒该显哪一句；顺带给出下一句（跳过空行）。 */
+/* 制作人员名单（合声编写：xxx / 录音助理：xxx）常被平台当成歌词行，歌里不该出现。
+   四源取词各自也会剔，这里再兜一层：带这类角色词 + 冒号的短行一律不当歌词。 */
+const CREDIT = /(作词|作曲|编曲|制作人|和声|合声|吉他|贝斯|键盘|弦乐|混音|母带|录音|监制|出品|统筹|企划|发行|演唱|原唱|助理|工程|编写|总监|指导|设计|校对)\s*[:：]/
+
+/** 播到第 sec 秒该显哪一句；顺带给出下一句和当前句的译文（跳过空行）。 */
 export function pickLines(timed, sec) {
-  const arr = Array.isArray(timed) ? timed.filter((x) => x && typeof x.text === 'string' && x.text.trim()) : [];
-  if (!arr.length) return { cur: '', next: '' };
+  const arr = Array.isArray(timed)
+    ? timed.filter((x) => x && typeof x.text === 'string' && x.text.trim() && !CREDIT.test(x.text.trim()))
+    : [];
+  if (!arr.length) return { cur: '', next: '', tr: '' };
   const p = Number(sec);
-  if (!Number.isFinite(p)) return { cur: arr[0].text.trim(), next: (arr[1] || {}).text || '' };
+  if (!Number.isFinite(p)) return { cur: arr[0].text.trim(), next: (arr[1] || {}).text || '', tr: String(arr[0].tr || '') };
   let idx = 0;
   for (let i = 0; i < arr.length; i += 1) {
     if (Number(arr[i].t) <= p + 0.3) idx = i; else break;
   }
-  return { cur: arr[idx].text.trim(), next: String((arr[idx + 1] || {}).text || '').trim() };
+  return {
+    cur: arr[idx].text.trim(),
+    next: String((arr[idx + 1] || {}).text || '').trim(),
+    tr: String(arr[idx].tr || ''),
+  };
 }
 
 /* ---------- 主循环 ---------- */
@@ -205,7 +218,8 @@ async function tick() {
     if (!title) {
       // 没歌在放：三行都空（窗口留着但不显示旧词）
       lastCur = ''; lastNext = '';
-      push('', '', aiLine());
+      const a0 = aiLine();
+      push('', '', a0, a0 ? aiMs : 0, '', a0 ? aiDelay : 0);
       return;
     }
 
@@ -243,13 +257,15 @@ async function tick() {
       }
     }
 
-    const { cur, next } = lines.length
+    const { cur, next, tr } = lines.length
       ? pickLines(lines, head.playing ? head.pos : null)
-      : { cur: '', next: '' };
+      : { cur: '', next: '', tr: '' };
     // 有词但还没进第一句（前奏）：显示第一句，别空着
     const showCur = cur || (lines.length && Number(head.pos) >= 0 ? String((lines[0] || {}).text || '').trim() : '');
+    const showTr = showCur ? (tr || String((lines[0] || {}).tr || '')) : '';
     lastCur = showCur; lastNext = next;
-    push(showCur, next, aiLine());
+    const ai = aiLine();
+    push(showCur, next, ai, ai ? aiMs : 0, showTr, ai ? aiDelay : 0);
   } catch (e) {
     lastError = String((e && e.message) || e);
   } finally {
@@ -262,9 +278,9 @@ function aiLine() {
   return aiText && Date.now() < aiUntil + 8000 ? aiText : '';
 }
 
-function push(cur, next, ai) {
-  const sig = `${cur}\u0001${next}\u0001${ai}\u0001${ai ? aiMs : 0}`;
+function push(cur, next, ai, aiMsSend = 0, tr = '', aiDelaySend = 0) {
+  const sig = `${cur}\u0001${next}\u0001${ai}\u0001${aiMsSend}\u0001${tr}\u0001${aiDelaySend}`;
   if (sig === lastWrite) return;
   lastWrite = sig;
-  try { lyricText(cur, next, ai, ai ? aiMs : 0); } catch (e) { lastError = String((e && e.message) || e); }
+  try { lyricText(cur, next, ai, aiMsSend, tr, aiDelaySend); } catch (e) { lastError = String((e && e.message) || e); }
 }

@@ -12,7 +12,7 @@
  */
 import { spawn } from 'node:child_process';
 import { DATA_DIR } from './store.js';
-import { existsSync, mkdirSync, readdirSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { external } from './log.js';
@@ -84,6 +84,9 @@ const PAD_HEAD_MS = (() => {
   return Number.isFinite(n) && n >= 0 ? n : 1000;
 })();
 
+/** 起播延迟：写完文本 → PowerShell 起来 + 播放器拿到音频设备，实测 0.3~0.5 秒。 */
+const PLAY_LEAD_MS = 400;
+
 function bareLen(text) {
   return String(text || '').replace(/[\s，,。.；;：:！!？?、…·“”"'「」（）()【】\-—]/g, '').length;
 }
@@ -119,6 +122,39 @@ function wavSec(buf) {
   const w = parseWav(buf);
   if (!w || !w.fmt.byteRate) return 0;
   return w.pcm.length / w.fmt.byteRate;
+}
+
+/** mp3 真实时长：按帧头逐帧累加采样数（微软在线语音那条链拿到的就是 mp3）。 */
+function mp3Sec(buf) {
+  if (!buf || buf.length < 128) return 0;
+  let i = 0;
+  if (buf.toString('ascii', 0, 3) === 'ID3') {
+    const size = ((buf[6] & 0x7f) << 21) | ((buf[7] & 0x7f) << 14) | ((buf[8] & 0x7f) << 7) | (buf[9] & 0x7f);
+    i = Math.min(buf.length, 10 + size);
+  }
+  const BR1 = [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 0];
+  const BR2 = [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160, 0];
+  const SR = { 3: [44100, 48000, 32000, 0], 2: [22050, 24000, 16000, 0], 0: [11025, 12000, 8000, 0] };
+  let total = 0;
+  let frames = 0;
+  while (i + 4 <= buf.length) {
+    if (!(buf[i] === 0xff && (buf[i + 1] & 0xe0) === 0xe0)) { i += 1; continue; }
+    const ver = (buf[i + 1] >> 3) & 3;        // 3=MPEG1 2=MPEG2 0=MPEG2.5
+    const layer = (buf[i + 1] >> 1) & 3;      // 1=Layer III
+    const brIdx = (buf[i + 2] >> 4) & 0x0f;
+    const srIdx = (buf[i + 2] >> 2) & 3;
+    const pad = (buf[i + 2] >> 1) & 1;
+    const sr = (SR[ver] || [])[srIdx];
+    const br = (ver === 3 ? BR1 : BR2)[brIdx] * 1000;
+    if (ver === 1 || layer !== 1 || !sr || !br || brIdx === 15) { i += 1; continue; }
+    const spf = ver === 3 ? 1152 : 576;
+    const len = Math.floor((ver === 3 ? 144 : 72) * br / sr) + pad;
+    if (len <= 4) { i += 1; continue; }
+    total += spf / sr;
+    frames += 1;
+    i += len;
+  }
+  return frames >= 3 ? total : 0;
 }
 
 function packWav(fmt, pcm) {
@@ -363,9 +399,24 @@ export async function speak({ text, url = DEFAULT_URL, voice, speed, timeoutMs =
   child.on('close', finish);
 
   // mp3 48kbps ≈ 6 KB/秒，够给日志和「播了多久」估个值
-  const secs = mp3 ? Math.round(((mp3Bytes(mp3) / 6000) + 0) * 10) / 10 : Math.round(wavSec(buf) * 10) / 10;
+  /* 4.0.39：字音同步以「量出来的真实时长」为准。
+     wav 读头；mp3（微软在线语音）逐帧累加采样数，不再按 6KB/秒估。
+     量长度发生在 spawn 之后，播放已经在跑，不吃起播时间。 */
+  let speechSec = 0;
+  if (mp3) {
+    try { speechSec = mp3Sec(readFileSync(mp3)); } catch (e) { speechSec = 0; }
+    if (!(speechSec > 0)) speechSec = mp3Bytes(mp3) / 6000;
+  } else {
+    speechSec = wavSec(buf) - PAD_HEAD_MS / 1000;
+    if (!(speechSec > 0)) speechSec = wavSec(buf);
+  }
+  const speechMs = Math.max(0, Math.round(speechSec * 1000));
+  const secs = Math.round(speechSec * 10) / 10;
+  /* 窗口的时间轴从「写进文本文件那一刻」起算；声音还要等 PowerShell 起来 + 句首垫的那段静音。
+     把这段延迟单独报给窗口，让它先空着，到点再开始开字。 */
+  const leadMs = mp3 ? PLAY_LEAD_MS : PLAY_LEAD_MS + PAD_HEAD_MS;
   /* 歌词窗第一行 = 她刚说的这句；念完再留 3 秒，念多久就留多久 */
-  try { lyricAi(say, Math.max(4000, Math.round((Number(secs) || 0) * 1000) + 3000), Math.round((Number(secs) || 0) * 1000)); } catch { /* 窗口没开就算了 */ }
+  try { lyricAi(say, Math.max(4000, speechMs + leadMs + 3000), speechMs, leadMs); } catch { /* 窗口没开就算了 */ }
   return { ok: true, bytes: mp3 ? mp3Bytes(mp3) : buf.length, msSynth, secs, segs, padMs: mp3 ? 0 : PAD_HEAD_MS, engine: mp3 ? 'edge' : (useWin ? 'windows' : 'gpt'), fallback: edgeFallback || undefined };
 }
 

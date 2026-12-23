@@ -476,6 +476,13 @@ export async function trackDetail(trackId, { fresh = false } = {}) {
     cover: coverUrl((track.album && track.album.url_cover) || null, 750, 750),
     lyric: lyricToLrc((j.lyric && j.lyric.content) || (track.lyric && track.lyric.content) || ''),
     lyricRaw: (j.lyric && j.lyric.content) || '',
+    /* 4.0.39 双语：汽水把译文单独放在 lyric.translations（键通常 cn），内容是现成的 LRC */
+    transRaw: (() => {
+      const t = j.lyric && j.lyric.translations;
+      if (!t) return '';
+      if (typeof t === 'string') return t;
+      return str(t.cn || t['zh-CN'] || Object.values(t)[0] || '');
+    })(),
     commentCount: Number(track.stats && track.stats.count_comment) || 0,
     streams,
     at: Date.now(),
@@ -484,8 +491,7 @@ export async function trackDetail(trackId, { fresh = false } = {}) {
   return data;
 }
 
-/** 汽水歌词是「krc」逐字：[17670,1690]<0,330,0>那… 这里只取每行开头时间 + 去掉逐字标记。 */
-export function lyricToLrc(krc) {
+/** 汽水歌词是「krc」逐字：[17670,1690]<0,330,0>那… 这里只取每行开头时间 + 去掉逐字标记。 */export function lyricToLrc(krc) {
   const src = str(krc);
   if (!src) return '';
   const out = [];
@@ -500,6 +506,37 @@ export function lyricToLrc(krc) {
     out.push(`[${mm}:${ss}]${body}`);
   }
   return out.join('\n');
+}
+
+/**
+ * 4.0.39 双语：汽水取词（timed + 译文）。
+ * 原文是逐字 krc（`[起点ms,时长ms]<字级…>`），译文是单独的 `translations.cn`（标准 LRC）。
+ */
+export async function readQsLyric(trackId) {
+  const d = await trackDetail(trackId);
+  const raw = str(d && d.lyricRaw);
+  if (!raw) return { ok: false, error: '汽水这首没有歌词', source: 'qishui' };
+  const rows = [];
+  for (const line of raw.split(/\r?\n/)) {
+    const m = /^\[(\d+),(\d+)\](.*)$/.exec(line.trim());
+    if (!m) continue;
+    const body = m[3].replace(/<\d+,\d+,\d+>/g, '').trim();
+    if (!body) continue;
+    rows.push({ t: Number(m[1]) / 1000, text: body });
+  }
+  if (!rows.length) return { ok: false, error: '汽水这首没有时间轴歌词', source: 'qishui' };
+  rows.sort((a, b) => a.t - b.t);
+  return {
+    ok: true,
+    text: rows.map((r) => r.text).join('\n'),
+    lines: rows.length,
+    timed: rows,
+    trans: str(d.transRaw),
+    songId: str(trackId),
+    name: str(d.name),
+    artist: str(d.artist),
+    source: 'qishui',
+  };
 }
 
 function imageUrl(v) {

@@ -283,7 +283,7 @@ const BOOST = [
 ];
 
 /* 动作门禁：句子里得真有「要干点什么」，而且不是在问「怎么算 / 是谁写的」 */
-const CUE = /(放|播|听|来一首|来点|换|停|暂停|继续|下一首|上一首|切到|音量|声音|大点|小点|队列|搜|找|查|榜|歌词|字号|显示|随机|随便|任意|默认|来源|音源|播放器|推荐|跳到|透明|淡一点|收藏|加一|删|拿掉|涨|升|动得|变化|循环|模式|次数|点过|听过|听没|自动点歌|自动推荐|接力点歌|自动接|接力)/;
+const CUE = /(放|播|听|来一首|来点|换|停|暂停|继续|下一首|上一首|切到|音量|声音|小声|大声|大点声|小点声|响一点|轻一点|大点|小点|队列|搜|找|查|榜|歌词|字号|显示|随机|随便|任意|默认|来源|音源|播放器|推荐|跳到|透明|淡一点|收藏|加一|删|拿掉|涨|升|动得|变化|循环|模式|次数|点过|听过|听没|自动点歌|自动推荐|接力点歌|自动接|接力)/;
 const INFO_Q = /(怎么算|是怎么|为什么|是谁写|什么意思|怎么回事|为什么这么|为什么要|几点|多少|叫什么|怎么打开|怎么弄|听清|听见|听懂|听到|说了什么|说什么)/;
 const gateBlocked = (text) => !CUE.test(text) || INFO_Q.test(text);
 
@@ -1376,8 +1376,17 @@ function buildArgs(capId, text, cfg) {
     case 'ctl.queue': return { action: 'list' };
     case 'ctl.volume': {
       const m = t.match(/([0-9]{1,3})/);
-      if (!m) return null; // 「大一点/小一点」拿不到当前音量，交给上层说明
-      return { action: 'volume', volume: Math.max(0, Math.min(100, Number(m[1])) ) };
+      if (m) return { action: 'volume', volume: Math.max(0, Math.min(100, Number(m[1])) ) };
+      /* 4.0.40（用户口径）：没有数字的「大一点 / 小一点 / 最大 / 最小」也要能动。
+         相对量这里只给 step，当前音量由后端现读（playerctl 的 curVolumeOf），
+         读不到就让后端自己走 up/down。以前这里 return null，等于「听懂了但什么都不做」。 */
+      if (/最大|拉满|全开|开到顶/.test(t)) return { action: 'volume', volume: 100 };
+      if (/最小|关到最低|调到最低/.test(t)) return { action: 'volume', volume: 0 };
+      const up = /(大|响|高|升|加|开大|调高)/.test(t);
+      const down = /(小|低|轻|降|减|关小|调低)/.test(t);
+      if (up && !down) return { action: 'volume', step: 10 };
+      if (down && !up) return { action: 'volume', step: -10 };
+      return null;
     }
     case 'ctl.mode': {
       const mode = /单曲循环/.test(t) ? 'single'

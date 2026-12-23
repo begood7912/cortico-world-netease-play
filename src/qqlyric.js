@@ -179,6 +179,8 @@ export async function readQQLyric({ title, artist, songmid = '' } = {}) {
     text,
     lines,
     timed,
+    /* 4.0.39 双语：QQ 的译文单独给一段 LRC（英文歌才有），宿主按时间挂 tr */
+    trans: str(got.trans),
     songId: str((hit && hit.songid) || ''),
     songmid: mid,
     name: str((hit && hit.name) || t),

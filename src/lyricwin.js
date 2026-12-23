@@ -40,6 +40,7 @@ export const LYRIC_DEFAULTS = {
   shadowBlur: 10,
   showSpeak: true,
   lyricRows: 'double',        // double 三行（AI+歌词+下一句）| single 两行（AI+歌词）
+  scrollAni: false,           // 换句时整块上滑动画（false = 原地换字）
   showAi: true,               // 第一行：AI 说的话
   showLyric: true,            // 歌词（含下一句）
   showBg: true,               // 是否显示背景块
@@ -47,7 +48,7 @@ export const LYRIC_DEFAULTS = {
   textOpacity: 100,           // 歌词浓淡：0 完全看不见，100 满色
   aiOpacity: 100,             // AI 那一行的浓淡，和歌词分开
   themeFollow: false,         // 跟随宿主主题：颜色取客户端 theme.json 里的当前配色
-  themeMap: { outline: 'ink', bg: 'sheet', lyric: 'accent', speak: 'ink-soft', ai: 'accent-2' },
+  themeMap: { outline: 'ink', bg: 'sheet', lyric: 'accent', speak: 'chart-2', ai: 'accent-2' },
   opacity: 1,
   // 全局唯一的一套样式（不跟随时才用这些颜色）
   lyricSize: 20, lyricColor: '#7FE7FF',
@@ -250,7 +251,7 @@ export function lyricStart() {
   writeJson(CFG_PATH, lyricConfig());
   /* 关键：lyricStop 会往文本文件写 __EXIT__，新窗口一起来就读到它自杀（表现为"关了再打开打不开"）。
      起窗前先把文件重置成当前三行文本。 */
-  try { mkdirSync(DATA_DIR, { recursive: true }); writeFileSync(TXT_PATH, `${lastText.lyric}\n${lastText.speak}\n${lastText.ai}\n${lastText.aiMs || 0}`, 'utf8'); } catch { /* 写不进就算了 */ }
+  try { mkdirSync(DATA_DIR, { recursive: true }); writeFileSync(TXT_PATH, `${lastText.lyric}\n${lastText.speak}\n${lastText.ai}\n${lastText.aiMs || 0}\n${lastText.tr || ''}\n${lastText.aiDelay || 0}`, 'utf8'); } catch { /* 写不进就算了 */ }
   try {
     child = spawn(
       PS_EXE,
@@ -295,15 +296,19 @@ function rx(v) { return String(v == null ? '' : v).replace(/[\r\n]+/g, ' ').trim
  * 三行文字：上面小字是 AI 说的话，下面一行或两行是歌词。
  * lyric = 当前歌词，next = 下一句（可为空，空就只有一行歌词）。
  */
-export function lyricText(lyric, next, ai, aiMs) {
-  const l = rx(lyric), n = rx(next), a = rx(ai);
+export function lyricText(lyric, next, ai, aiMs, tr, aiDelay = 0) {
+  const l = rx(lyric), n = rx(next), a = rx(ai), t5 = rx(tr);
   // 第四行 = 这句 AI 话念多久（毫秒），窗口拿它铺打字进度，做到字音同步
+  // 第五行 = 当前句的译文（4.0.39 双语；没有就空行，窗口不占高）
+  // 第六行 = 写完到真的出声之间的延迟（起播 + 句首静音），窗口先空着等这段
   const ms = a ? Math.max(0, Math.round(Number(aiMs) || 0)) : 0;
-  if (l === lastText.lyric && n === lastText.speak && a === lastText.ai && ms === (lastText.aiMs || 0)) return { ok: true, unchanged: true };
+  const dl = a ? Math.max(0, Math.min(8000, Math.round(Number(aiDelay) || 0))) : 0;
+  if (l === lastText.lyric && n === lastText.speak && a === lastText.ai
+    && ms === (lastText.aiMs || 0) && t5 === (lastText.tr || '') && dl === (lastText.aiDelay || 0)) return { ok: true, unchanged: true };
   try {
     mkdirSync(DATA_DIR, { recursive: true });
-    writeFileSync(TXT_PATH, `${l}\n${n}\n${a}\n${ms}`, 'utf8');
-    lastText = { lyric: l, speak: n, ai: a, aiMs: ms };
+    writeFileSync(TXT_PATH, `${l}\n${n}\n${a}\n${ms}\n${t5}\n${dl}`, 'utf8');
+    lastText = { lyric: l, speak: n, ai: a, aiMs: ms, tr: t5, aiDelay: dl };
     return { ok: true };
   } catch (e) {
     return { ok: false, error: String((e && e.message) || e) };

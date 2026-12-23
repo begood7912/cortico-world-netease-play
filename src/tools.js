@@ -672,10 +672,14 @@ export const PLAYER_CTL_DECL = {
       action: {
         type: 'string',
         enum: ['stop', 'pause', 'play', 'toggle', 'next', 'prev', 'volume', 'list', 'jump', 'remove', 'mode'],
-        description: 'stop 和 pause 都是暂停；play 继续；toggle 切换；next 下一首（直接切播放器，不走推荐）、prev 上一首；volume 需要同时给 volume；'
+        description: 'stop 和 pause 都是暂停；play 继续；toggle 切换；next 下一首（直接切播放器，不走推荐）、prev 上一首；volume 需要给 volume（0-100 绝对值）或 step（±10 这种相对加减，用于「大一点/小一点」）；'
           + 'list 读队列；jump/remove 需要同时给 index（第几首，从 1 数）；mode 需要同时给 mode',
       },
       volume: { type: 'number', description: 'action=volume 时的目标音量 0-100' },
+      step: {
+        type: 'number',
+        description: 'action=volume 时的相对步进（正数调大、负数调小，一般 ±10）。对方只说「声音大一点/小一点」没给数字时用这个，后端会先读当前音量再加减',
+      },
       index: { type: 'number', description: 'action=jump/remove 时第几首，从 1 数（队列里第一首是 1）' },
       mode: {
         type: 'string',
@@ -2251,9 +2255,17 @@ export function makeTools(world) {
         }
         if (action === 'volume') {
           const v = Number(args && args.volume);
-          if (!Number.isFinite(v)) return '调音量要给 0-100 的数字。';
-          const r = await ctlDo(c, 'volume', { volume: Math.max(0, Math.min(100, Math.round(v))) });
-          return r && r.ok === false ? `没调成：${r.error || '播放器没响应'}` : `音量已调到 ${Math.round(v)}。`;
+          const st = Number(args && args.step);
+          const hasV = Number.isFinite(v);
+          const hasStep = Number.isFinite(st) && st !== 0;
+          if (!hasV && !hasStep) return '调音量要给 0-100 的数字（比如「音量 40」），或者给 step（相对加减，比如 10 / -10）。';
+          const r = await ctlDo(c, 'volume', hasV
+            ? { volume: Math.max(0, Math.min(100, Math.round(v))) }
+            : { step: st });
+          if (r && r.ok === false) return `没调成：${r.error || '播放器没响应'}`;
+          const nowV = Number(r && r.volume);
+          const tail = Number.isFinite(nowV) && nowV >= 0 ? `（现在 ${Math.round(nowV)}）` : '';
+          return hasV ? `音量已调到 ${Math.round(v)}${tail}。` : `音量已${st > 0 ? '调大' : '调小'}一点${tail}。`;
         }
         /* 2026-12-18（用户口径）：上一首 / 下一首 / 暂停 / 继续 是硬控制命令，
            直接切播放器，不再被「自动推荐（接力点歌）」截成推荐。

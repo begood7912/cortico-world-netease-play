@@ -9917,19 +9917,21 @@ ctl.append(srcRow, btnRow, altRow, volWrap, progWrap);
               verifyDone: '会员时间已更新',
               clear: '清除已保存凭据',
               cleared: '已清掉 session 文件和内存里的 MUSIC_U（网易云本地 Cookies 没动）',
-              guide: '点「网页登录」会开一个独立浏览器窗口（Edge/Chrome，独立 profile，不碰你日常浏览器），你在里面扫码 / 手机号 / 密码登录都行；登录完点「已登录，读取凭据」，从窗口里取 MUSIC_U 存到 data\netease-session.json。客户端登录着的话，「读取并保存」那条老路也还能用。',
+              guide: '4.0.39（用户口径）：只点一下「网页登录」——它会开一个独立浏览器窗口（Edge/Chrome，独立 profile，不碰你日常浏览器），你在里面扫码 / 手机号 / 密码登录都行；登录一完成就自动把 MUSIC_U 读出来存进 data\\netease-session.json，不用再点第二个按钮。客户端登录着的话，「读取并保存」那条老路也还能用。',
               ok: '已读取并保存，账号可用',
               fail: '读取失败',
               sourceWeb: '网页登录（netease-profile）',
               sourceSession: '已保存（netease-session.json）',
               loginTitle: '需要登录网易云',
-              loginText: '没有可用的 MUSIC_U。点「网页登录」开窗口，自己在里面登录（方式随意），登录完自动读取；也可以打开客户端登录后点「读取并保存」。',
+              loginText: '没有可用的 MUSIC_U。点一下「网页登录」就把窗口开了，自己在里面登录（方式随意），登录完自动读取并保存；也可以打开客户端登录后点「读取并保存」。',
               openClient: '打开网易云客户端',
               opening: '正在打开…',
               loginRead: '我已登录，读取',
               loginNoClient: '没找到客户端路径，先在这张卡上面填 cloudmusic.exe',
-              webLogin: '网页登录',
+              webLogin: '网页登录（自动读取）',
               webOpening: '正在打开浏览器…',
+              webReading: '窗口已开，等你在里面登录（登录完自动读取）…',
+              webTimeout: '等了 3 分钟还没读到登录态：在窗口里登录（或重新登录）后再点一次这个按钮',
               webRead: '已登录，读取凭据',
               webNote: '已打开网易云网页：在窗口里扫码 / 手机号 / 密码都行，登录完自动读取。',
               vip: '会员到期',
@@ -9973,19 +9975,21 @@ ctl.append(srcRow, btnRow, altRow, volWrap, progWrap);
               verifyDone: 'Membership updated',
               clear: 'Clear saved',
               cleared: 'Removed the session file and in-memory MUSIC_U; local Cookies untouched',
-              guide: 'Click "Sign in on web": it opens a separate browser window (Edge/Chrome, own profile, your daily browser is untouched). Sign in there however you like (QR / phone / password), then click "I signed in, read now" and it takes MUSIC_U from that window into data\netease-session.json. The old local-client path still works as a fallback.',
+              guide: '4.0.39: one click only — "Sign in on web (auto-read)" opens a separate browser window (Edge/Chrome, own profile, your daily browser is untouched). Sign in there however you like (QR / phone / password); as soon as you are signed in, MUSIC_U is read and saved into data\\netease-session.json automatically — no second button. The old local-client path still works as a fallback.',
               ok: 'Read, saved and verified',
               fail: 'Read failed',
               sourceWeb: 'web sign-in (netease-profile)',
               sourceSession: 'saved (netease-session.json)',
               loginTitle: 'NetEase sign-in needed',
-              loginText: 'No usable MUSIC_U. Click "Sign in on web", sign in inside the window (any method), and it reads automatically; or open the client, sign in and click "Read & save".',
+              loginText: 'No usable MUSIC_U. One click on "Sign in on web (auto-read)" opens the window; sign in there (any method) and it reads+saves automatically; or open the client, sign in and click "Read & save".',
               openClient: 'Open NetEase client',
               opening: 'Opening…',
               loginRead: 'I signed in, read now',
               loginNoClient: 'Client exe not found; fill it in on this card first',
-              webLogin: 'Sign in on web',
+              webLogin: 'Sign in on web (auto-read)',
               webOpening: 'Opening browser…',
+              webReading: 'Window is open — waiting for your sign-in (auto-read when done)…',
+              webTimeout: 'No sign-in detected after 3 minutes: sign in (or re-sign in) in the window, then click this button again',
               webRead: 'I signed in, read now',
               webNote: 'The NetEase page is open: sign in by QR / phone / password, it reads automatically after that.',
               vip: 'VIP ends',
@@ -10042,11 +10046,12 @@ ctl.append(srcRow, btnRow, altRow, volWrap, progWrap);
           const readBtn = ui.button(n.read, { size: 'sm', variant: 'primary', onClick: () => void readLocal() });
           const verifyBtn = ui.button(n.verify, { size: 'sm', variant: 'plain', onClick: () => void verify() });
           const clearBtn = ui.button(n.clear, { size: 'sm', variant: 'plain', onClick: () => void clearMem() });
-          const webBtn = ui.button(n.webLogin, { size: 'sm', variant: 'primary', onClick: () => void openWeb() });
-          const webReadBtn = ui.button(n.webRead, { size: 'sm', variant: 'plain', onClick: () => void readWeb() });
+          /* 4.0.39（用户口径）：网页登录和「读取凭据」合成一步 —— 只有一个按钮，
+             点下去开窗口，登录一完成自动读取并保存。 */
+          const webBtn = ui.button(n.webLogin, { size: 'sm', variant: 'primary', onClick: () => void webLogin() });
           const openBtn = ui.button(n.openClient, { size: 'sm', variant: 'primary', onClick: () => void openClient() });
           const loginReadBtn = ui.button(n.loginRead, { size: 'sm', variant: 'plain', onClick: () => void readLocal() });
-          acts.append(webBtn, webReadBtn, readBtn, verifyBtn, clearBtn);
+          acts.append(webBtn, readBtn, verifyBtn, clearBtn);
           loginActs.append(openBtn, loginReadBtn);
           guide.hidden = true;
 
@@ -10226,19 +10231,37 @@ ctl.append(srcRow, btnRow, altRow, volWrap, progWrap);
             }
           }
 
-          /* ---------- 3.0.2：网页登录（用户自己登录，我们只取 cookie） ---------- */
-          async function openWeb() {
+          /* ---------- 4.0.39：网页登录 + 读取凭据 一步到位 ----------
+             点一下：开窗口 → 每 3 秒试着从窗口里读一次 MUSIC_U（最多 3 分钟）→
+             读到并验过账号就自动存 session、刷新会员；读不到就给超时提示。 */
+          async function webLogin() {
             webBtn.disabled = true;
             setNote(n.webOpening, false);
             try {
               const r = await call('neteaseOpenWeb');
-              if (r && r.ok) {
-                setNote(r.note || n.webNote, false);
-                startLoginPoll(readWeb);
-              } else {
+              if (!r || !r.ok) {
                 setNote((r && r.error) || n.webOpening, true);
                 guide.hidden = false;
+                return;
               }
+              setNote(n.webReading, false);
+              stopLoginPoll();
+              let tries = 0;
+              let done = false;
+              loginPoll = setInterval(() => {
+                void (async () => {
+                  if (done) return;
+                  tries += 1;
+                  if (tries > 60) {
+                    stopLoginPoll();
+                    setNote(n.webTimeout, true);
+                    guide.hidden = false;
+                    return;
+                  }
+                  const got = await readWeb({ quiet: true });
+                  if (got) { done = true; stopLoginPoll(); }
+                })();
+              }, 3000);
             } catch (e) {
               setNote(e instanceof Error ? e.message : String(e), true);
             } finally {
@@ -10247,15 +10270,16 @@ ctl.append(srcRow, btnRow, altRow, volWrap, progWrap);
           }
 
           async function readWeb(opts = {}) {
-            if (busy) return;
+            if (busy) return false;
             busy = true;
             webBtn.disabled = true;
-            webReadBtn.disabled = true;
             if (!opts.quiet) setNote(n.reading, false);
+            let got = false;
             try {
               const r = await call('neteaseWebFetch');
               snap = r || snap;
               if (r && r.ok) {
+                got = true;
                 stopLoginPoll();
                 setNote(n.ok, false);
                 void vipQuery(true);
@@ -10269,8 +10293,8 @@ ctl.append(srcRow, btnRow, altRow, volWrap, progWrap);
             } finally {
               busy = false;
               webBtn.disabled = false;
-              webReadBtn.disabled = false;
             }
+            return got;
           }
 
           async function readLocal(opts = {}) {
@@ -11562,7 +11586,9 @@ ctl.append(srcRow, btnRow, altRow, volWrap, progWrap);
           }
 
           const onBox = ui.checkbox(zh ? '显示歌词窗' : 'Show window', { checked: false, onChange: (v) => void save({ on: v === true }) });
-          const ctBox = ui.checkbox(zh ? '鼠标穿透（勾上点不到，取消后可拖动和缩放）' : 'Click-through', { checked: true, onChange: (v) => void save({ clickThrough: v === true }) });
+          const ctBox = ui.checkbox(zh ? '鼠标穿透' : 'Click-through', { checked: true, onChange: (v) => void save({ clickThrough: v === true }) });
+          // 居中：上下不管（纵坐标按拖动的位置），中心点固定在屏幕中间
+          const centerBox = ui.checkbox(zh ? '居中' : 'Center', { checked: true, onChange: (v) => void save({ centerH: v === true }) });
           const bgBox = ui.checkbox(zh ? '显示背景' : 'Background', { checked: true, onChange: (v) => void save({ showBg: v === true }) });
           const textBgBox = ui.checkbox(zh ? '不显示背景时，给每行文字垫一块底色' : 'Text backdrop when no background', { checked: false, onChange: (v) => void save({ textBg: v === true }) });
           // 浓淡：0 = 完全看不见，100 = 现在的效果（歌词）
@@ -11699,14 +11725,16 @@ ctl.append(srcRow, btnRow, altRow, volWrap, progWrap);
           };
           aiSizeIn.addEventListener('change', applyAiSize);
 
+          // 换句滚动效果：勾上才做「整块上滑」，不勾就是原地换字
+          const scrollBox = ui.checkbox(zh ? '滚动效果' : 'Scroll', { checked: false, onChange: (v) => void save({ scrollAni: v === true }) });
           const styleRow = el('div', 'np-ly-row');
           styleRow.append(
             el('span', 'np-ly-src', zh ? '字号' : 'size'), sizeIn,
             el('span', 'np-ly-src', zh ? 'AI字号' : 'AI size'), aiSizeIn,
+            scrollBox.el,
           );
 
-          const previewBtn = ui.button(zh ? '试一句' : 'Preview', { size: 'sm', variant: 'primary', onClick: () => void preview() });
-          const status = el('p', 'np-muted np-ly-status', '');
+          const previewBtn = ui.button(zh ? '试一句' : 'Preview', { size: 'sm', variant: 'primary', onClick: () => void preview() });          const status = el('p', 'np-muted np-ly-status', '');
 
           c.body.append(
             onBox.el,
@@ -11718,6 +11746,7 @@ ctl.append(srcRow, btnRow, altRow, volWrap, progWrap);
             el('div', 'np-kg-label', zh ? '层级' : 'Z-order'),
             zorderHost,
             ctBox.el,
+            centerBox.el,
             bgBox.el,
             textBgBox.el,
             opRow,
@@ -11749,8 +11778,10 @@ ctl.append(srcRow, btnRow, altRow, volWrap, progWrap);
             const cfg = conf();
             if (onBox.setChecked) onBox.setChecked(cfg.on === true);
             if (ctBox.setChecked) ctBox.setChecked(cfg.clickThrough !== false);
+            if (centerBox.setChecked) centerBox.setChecked(cfg.centerH !== false);
             if (bgBox.setChecked) bgBox.setChecked(cfg.showBg !== false);
             if (textBgBox.setChecked) textBgBox.setChecked(cfg.textBg === true);
+            if (scrollBox.setChecked) scrollBox.setChecked(cfg.scrollAni === true);
             const opv = Number(cfg.textOpacity);
             opRange.value = String(Number.isFinite(opv) ? Math.round(opv) : 100);
             opVal.textContent = opRange.value;

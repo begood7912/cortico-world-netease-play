@@ -156,7 +156,8 @@ function v1ToLrc(s) {
   }).join('\n');
 }
 
-/** 一次取词：老接口 → os=pc → v1；返回 {raw, flags} */
+/** 一次取词：老接口 → os=pc → v1；返回 {raw, trans, flags}
+ *  trans 是网易云给的整段译文 LRC（`tlyric.lyric`，英文歌才有） */
 async function lyric(cj, songId) {
   const flags = { nolyric: false, uncollected: false, code: 0, blocked: false };
   const urls = [
@@ -172,20 +173,22 @@ async function lyric(cj, songId) {
       if (j && typeof j.uncollected === 'boolean') flags.uncollected = j.uncollected;
       if (j && j.code && ![200, 0].includes(Number(j.code))) flags.code = Number(j.code);
       const lrc = (j && j.lrc && j.lrc.lyric) || '';
-      if (lrc) return { raw: lrc, flags };
+      const trans = (j && j.tlyric && j.tlyric.lyric) || '';
+      if (lrc) return { raw: lrc, trans, flags };
     } catch { /* 换下一个端点 */ }
   }
   // v1：老接口空但逐字接口有词的歌，也在这条兜住
   try {
-    const r = await fetch(`https://music.163.com/api/song/lyric/v1?id=${songId}&cp=false&lv=0&kv=0&tv=0&rv=0&yv=0&ytv=0&yrv=0`, { headers: headers(cj) });
+    const r = await fetch(`https://music.163.com/api/song/lyric/v1?id=${songId}&cp=false&lv=0&kv=0&tv=1&rv=0&yv=0&ytv=0&yrv=0`, { headers: headers(cj) });
     const j = await r.json();
     const lyr = j && j.lrc && j.lrc.lyric;
     if (lyr) {
       const raw = v1ToLrc(lyr);
-      if (raw) return { raw, flags };
+      const trans = (j && j.tlyric && j.tlyric.lyric) || '';
+      if (raw) return { raw, trans, flags };
     }
   } catch { /* 就这样了 */ }
-  return { raw: '', flags };
+  return { raw: '', trans: '', flags };
 }
 
 async function main() {
@@ -223,6 +226,7 @@ async function main() {
   }
 
   let raw = '';
+  let transRaw = '';
   let flags = { nolyric: false, uncollected: false, code: 0, blocked: false };
   try {
     let got = await lyric(cj, songId);
@@ -233,6 +237,7 @@ async function main() {
       else flags = { ...anon.flags };
     }
     raw = got.raw;
+    transRaw = got.trans || '';
     if (got.raw) flags = got.flags;
   } catch (e) {
     return out({ ok: false, songId, error: `取歌词失败：${e.message}` });
@@ -264,6 +269,8 @@ async function main() {
     lines,
     text,
     timed: parseTimed(raw),
+    /* 译文（英文歌才有）：整段 LRC，宿主按时间对齐挂到每一行上 */
+    trans: transRaw,
   });
 }
 

@@ -11,13 +11,14 @@
  *   - 卡② 要 timed，这里直接解析时间轴。
  */
 import { kugouResolve } from './playlink.js';
+import { inflateSync } from 'node:zlib';
 
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36';
 const str = (v) => String(v == null ? '' : v).trim();
 const norm = (s) => str(s).toLowerCase().replace(/\s+/g, '');
 
 /** 歌词里的元信息行：只剥头尾，正文里带冒号的歌词不误伤。 */
-const META = /^(作词|作曲|编曲|制作人|和声|吉他|贝斯|鼓|键盘|弦乐|混音|母带|录音|监制|出品|统筹|企划|发行|词|曲|演唱|原唱|OP|SP)\s*[:：]/;
+const META = /^(作词|作曲|编曲|制作人|和声|合声|吉他|贝斯|鼓|键盘|弦乐|混音|母带|录音|监制|出品|统筹|企划|发行|词|曲|演唱|原唱|OP|SP)(编写|助理|制作|演奏|录音|混音|工程|总监|指导|设计|校对)?\s*[:：]/;
 const META_EN = /^[A-Za-z][A-Za-z0-9 .&/()\-]{0,40}\s*[:：]/;
 const CJK = /[\u4e00-\u9fa5]/;
 
@@ -114,6 +115,22 @@ export async function readKgLyric({ title, artist, hash = '' } = {}) {
   const cand = pickCandidate(j, t, a);
   if (!cand) return { ok: false, error: '酷狗没有这首歌的歌词', source: 'kugou' };
 
+  // 4.0.39 双语：先走 KRC（同一个 download 接口换 fmt=krc，译文就藏在里面），解不开再退回 LRC
+  const krcRows = await kgKrcTimed(cand, t, a);
+  if (krcRows) {
+    return {
+      ok: true,
+      text: krcRows.map((x) => x.text).join('\n'),
+      lines: krcRows.length,
+      timed: krcRows,
+      trans: '',
+      songId: str(cand.id),
+      name: str(cand.song || t),
+      artist: str(cand.singer || a),
+      source: 'kugou',
+    };
+  }
+
   const u = `https://lyrics.kugou.com/download?ver=1&client=pc&id=${encodeURIComponent(cand.id)}`
     + `&accesskey=${encodeURIComponent(cand.accesskey)}&fmt=lrc&charset=utf8`;
   let content = '';
@@ -138,4 +155,80 @@ export async function readKgLyric({ title, artist, hash = '' } = {}) {
     artist: str(cand.singer || a),
     source: 'kugou',
   };
+}
+
+/* ---------- 4.0.39 双语：酷狗 KRC（译文在文件尾 [language:] 的 base64 JSON 里） ---------- */
+
+/** KRC 解密密钥（实测 Shape of You id=228214803 通过）：去 4 字节头 → 按 i%16 异或 → zlib。 */
+const KRC_KEY = Buffer.from([64, 71, 97, 119, 94, 50, 116, 71, 81, 54, 49, 45, 206, 210, 110, 105]);
+
+export function krcDecode(b64) {
+  const raw = Buffer.from(str(b64), 'base64');
+  if (raw.length < 8 || raw.slice(0, 4).toString('latin1') !== 'krc1') return '';
+  const body = raw.slice(4);
+  const dec = Buffer.allocUnsafe(body.length);
+  for (let i = 0; i < body.length; i += 1) dec[i] = body[i] ^ KRC_KEY[i % 16];
+  try {
+    return inflateSync(dec).toString('utf8').replace(/^\uFEFF/, '');
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * 解析 KRC 明文：原文行 `[起点ms,时长ms]<字级…>句子`，译文按「行号一一对应」贴 tr。
+ * 译文块形如 `[language:<base64 JSON>]`，content[0] = {type:1, language:0, lyricContent:[[句子],…]}。
+ */
+export function parseKrc(plain) {
+  const rows = [];
+  let trTexts = [];
+  const src = str(plain);
+  const langM = /\[language:([A-Za-z0-9+/=]+)\]/i.exec(src);
+  const body = src.replace(/\[language:[^\]]+\]/gi, '');
+  for (const line of body.split(/\r?\n/)) {
+    const m = /^\[(\d+),(\d+)\](.*)$/.exec(line.trim());
+    if (!m) continue;
+    rows.push({ t: Number(m[1]) / 1000, text: m[3].replace(/<\d+,\d+,\d+>/g, '').trim() });
+  }
+  if (langM) {
+    try {
+      const j = JSON.parse(Buffer.from(langM[1], 'base64').toString('utf8'));
+      const blocks = Array.isArray(j && j.content) ? j.content : [];
+      const blk = blocks.find((b) => Number(b.type) === 1 && Number(b.language) === 0)
+        || blocks.find((b) => Array.isArray(b && b.lyricContent));
+      if (blk && Array.isArray(blk.lyricContent)) {
+        trTexts = blk.lyricContent.map((x) => (Array.isArray(x) ? str(x[0]) : str(x)));
+      }
+    } catch { /* 译文格式变了就当没有 */ }
+  }
+  for (let i = 0; i < rows.length; i += 1) {
+    const tr = str(trTexts[i]);
+    if (tr && tr !== rows[i].text) rows[i].tr = tr;
+  }
+  return rows;
+}
+
+/** 先试 KRC（带译文）；解不开/没词就返回 null，让调用方退回老 LRC 路径。 */
+async function kgKrcTimed(cand, title = '', artist = '') {
+  const u = `https://lyrics.kugou.com/download?ver=1&client=pc&id=${encodeURIComponent(cand.id)}`
+    + `&accesskey=${encodeURIComponent(cand.accesskey)}&fmt=krc&charset=utf8`;
+  try {
+    const r = await fetch(u, { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(9000) });
+    if (!r.ok) return null;
+    const jj = await r.json();
+    const plain = krcDecode(jj && jj.content);
+    if (!plain) return null;
+    const rows = parseKrc(plain).filter((x) => x.text && !isMeta(x.text));
+    // 头一行常是「歌手 - 歌名」（KRC 不带头也能有），不是歌词，剔掉
+    const t = norm(title);
+    const a = norm(artist);
+    const head = rows[0] ? norm(rows[0].text) : '';
+    if (head && (head === `${a}-${t}` || head === `${t}-${a}`
+      || (/ - /.test(rows[0].text) && t && head.includes(t)))) {
+      rows.shift();
+    }
+    return rows.length ? rows : null;
+  } catch {
+    return null;
+  }
 }

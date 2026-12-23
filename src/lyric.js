@@ -13,6 +13,8 @@ import { runProc, payloadOf, parseLastJson, logParseFail, msgOf } from './proc.j
 import { readKgLyric } from './kugoulyric.js';
 // 0.2.71：QQ 同理 —— QQ 的歌只走 QQ 歌词（songmid 由 MPV 队列或搜索给）。
 import { readQQLyric } from './qqlyric.js';
+// 4.0.39：汽水歌词（逐字 krc + 单独的译文 LRC）
+import { readQsLyric } from './qishui.js';
 import { playerNeeds } from './playerpanel.js';
 import { current as mpvCurrent } from './mpvio.js';
 import { DATA_DIR } from './store.js';
@@ -30,8 +32,7 @@ function ensureMigrated(cfg) {
   try { migrateLegacy(cfg); } catch { /* 搬家失败就当没缓存，重新取就是 */ }
 }
 
-/** 同步读缓存（面板渲染要的是同步值）。没缓存返回 null。 */
-export function peekLyric(title, artist, source = 'netease', cfg = null) {
+/** 同步读缓存（面板渲染要的是同步值）。没缓存返回 null。 */export function peekLyric(title, artist, source = 'netease', cfg = null) {
   ensureMigrated(cfg);
   return getCached(source, title, artist, cfg);
 }
@@ -50,9 +51,43 @@ function sessionMusicU() {
   }
 }
 
+/* ---------- 4.0.39 双语：译文 LRC 贴到每一行 ----------
+   网易云 tlyric / QQ trans / 汽水 translations.cn 都是 LRC；酷狗是 KRC 里按行号对齐的
+   纯文本（kugoulyric.js 自己贴好 tr 再回来）。这里统一做「按时间就近挂 tr」。 */
+const TR_STAMP = /\[(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?\]/g;
+
+export function transRows(raw) {
+  const rows = [];
+  for (const line of String(raw || '').split(/\r?\n/)) {
+    const stamps = [...line.matchAll(TR_STAMP)];
+    if (!stamps.length) continue;
+    const text = line.replace(TR_STAMP, '').trim();
+    if (!text) continue;
+    for (const m of stamps) {
+      const ms = m[3] ? Number(`0.${String(m[3]).padEnd(3, '0')}`) : 0;
+      rows.push({ t: Number(m[1]) * 60 + Number(m[2]) + ms, text });
+    }
+  }
+  rows.sort((a, b) => a.t - b.t);
+  return rows;
+}
+
+/** 把译文按时间贴到 timed 的每一行（row.tr）；查不到对应译文就不加这行。 */
+export function attachTrans(timed, raw) {
+  if (!Array.isArray(timed) || !timed.length) return timed;
+  const tr = transRows(raw);
+  if (!tr.length) return timed;
+  for (const row of timed) {
+    const t = Number(row.t) || 0;
+    let best = null; let bestD = Infinity;
+    for (const x of tr) { const d = Math.abs(x.t - t); if (d < bestD) { bestD = d; best = x; } }
+    if (best && bestD <= 1.2 && best.text !== String(row.text || '').trim()) row.tr = best.text;
+  }
+  return timed;
+}
+
 /**
- * 取歌词。先看缓存，否则跑一次脚本。
- *
+ * 取歌词。先看缓存，否则跑一次脚本。 *
  * `wantTimed`：卡② 要引用「播放到 60 秒时正在唱的那一句」，必须带时间轴。
  * 早先的缓存只有正文（cache 里 29452 字节那批），拿来定位不了，所以这种老记录要重取一次。
  */
@@ -101,7 +136,7 @@ export async function readLyric({ title, artist, cdpPort, wantTimed = false, sou
   // 0.1.48（用户口径）：酷狗音源只走酷狗歌词；搜不到就空着，不拿网易云兜底。
   if (src === 'kugou') {
     const kg = await readKgLyric({ title, artist, hash: kgHash });
-    if (kg && kg.ok && kg.text) putCached(src, title, artist, kg, cfg);
+    if (kg && kg.ok && kg.text) { attachTrans(kg.timed, kg.trans); putCached(src, title, artist, kg, cfg); }
     return kg || { ok: false, error: '酷狗歌词没返回' };
   }
 
@@ -109,8 +144,20 @@ export async function readLyric({ title, artist, cdpPort, wantTimed = false, sou
      （同名另一首的歌词贴过来比没有更糟）。 */
   if (src === 'qq') {
     const qq = await readQQLyric({ title, artist, songmid: qqMid });
-    if (qq && qq.ok && qq.text) putCached(src, title, artist, qq, cfg);
+    if (qq && qq.ok && qq.text) { attachTrans(qq.timed, qq.trans); putCached(src, title, artist, qq, cfg); }
     return qq || { ok: false, error: 'QQ 音乐歌词没返回' };
+  }
+
+  /* 4.0.39：汽水音源走汽水歌词（track_v2 里 lyric.content 是 krc 逐字，
+     lyric.translations.cn 是现成的中文 LRC）；没有再退回网易云搜同名。 */
+  if (src === 'qishui') {
+    const qsId = String(songId || '').trim() || String(((mpvCurrent() || {}).id) || '').trim();
+    if (qsId) {
+      try {
+        const qs = await readQsLyric(qsId);
+        if (qs && qs.ok && qs.text) { attachTrans(qs.timed, qs.trans); putCached(src, title, artist, qs, cfg); return qs; }
+      } catch { /* 退回网易云 */ }
+    }
   }
 
   // 外壳（18 秒 / NCM_CDP_PORT / 末行 JSON / 失败留现场）在 proc.js 的 `netease.lyric`
@@ -137,6 +184,8 @@ export async function readLyric({ title, artist, cdpPort, wantTimed = false, sou
 
   if (data && data.ok && data.text) {
     data.source = 'netease';
+    // 4.0.39 双语：网易云的 tlyric（整段 LRC）按时间贴到每一行
+    attachTrans(data.timed, data.trans);
     putCached('netease', title, artist, data, cfg);
   }
   return data || { ok: false, error: '没返回' };

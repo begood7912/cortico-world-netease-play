@@ -76,6 +76,8 @@ export function getCached(source, title, artist, cfg = null) {
   if (!j || j.ok !== true || !j.text) return null;
   if (j.key !== songKey(title, artist)) return null;
   if (normSource(j.source) !== src) return null;
+  /* 4.0.39：缓存加了「译文（tr）」和 v 戳；老缓存没有译文，直接当没缓存重取一次 */
+  if (Number(j.v) < 2) return null;
   return j;
 }
 
@@ -85,6 +87,7 @@ export function putCached(source, title, artist, data, cfg = null) {
   const src = normSource(source);
   try { mkdirSync(lyricDirOf(cfg), { recursive: true }); } catch { /* 盘不在之类交给写文件报错 */ }
   return writeJson(lyricFile(src, title, artist, cfg), {
+    v: 2,
     key: songKey(title, artist),
     source: src,
     title: String(title || ''),

@@ -36,6 +36,7 @@ function New-Defaults {
     source       = 'netease'  # netease | kugou | qq
     zorder       = 'top'      # top | normal | bottom
     clickThrough = $true
+    centerH      = $true      # 水平居中屏幕：上下不管，纵坐标按拖动位置，中心点始终在屏幕中间
     x            = $null
     y            = $null
     width        = 0
@@ -46,6 +47,7 @@ function New-Defaults {
     shadowBlur   = 12
     showSpeak    = $true
     lyricRows    = 'double'
+    scrollAni    = $false     # 换句上滑动画：false 原地换字
     showAi       = $true
     showLyric    = $true
     showBg       = $true
@@ -54,7 +56,7 @@ function New-Defaults {
     textOpacity  = 100        # 歌词浓淡：0 完全看不见，100 满色
     aiOpacity    = 100        # AI 那一行的浓淡，和歌词分开
     themeFollow  = $false     # 跟随宿主主题（取客户端 theme.json 的当前配色）
-    themeMap     = [ordered]@{ outline = 'ink'; bg = 'sheet'; lyric = 'accent'; speak = 'ink-soft'; ai = 'accent-2' }
+    themeMap     = [ordered]@{ outline = 'ink'; bg = 'sheet'; lyric = 'accent'; speak = 'chart-2'; ai = 'accent-2' }
     label        = '陪听'
     opacity      = 1.0
     # 全局唯一一套样式（不跟随主题时才用这些颜色）
@@ -115,6 +117,19 @@ function Get-Conf {
 function Has-Key($o, $k) {
   if (-not $o) { return $false }
   return ([bool]($o.PSObject.Properties.Name -contains $k))
+}
+
+# 配置里的 themeMap 可能是 JSON 反序列化出的 PSCustomObject，也可能被 Get-Conf 换成有序字典；
+# 两种都要能逐条取出。以前只按 PSCustomObject 枚举，读字典时一条都读不到，导致改了映射也不生效。
+function Get-MapPairs($m) {
+  $out = @()
+  if ($null -eq $m) { return $out }
+  if ($m -is [System.Collections.IDictionary]) {
+    foreach ($k in @($m.Keys)) { $out += ,@([string]$k, [string]$m[$k]) }
+  } else {
+    foreach ($q in @($m.PSObject.Properties)) { $out += ,@([string]$q.Name, [string]$q.Value) }
+  }
+  return $out
 }
 
 function Read-GeomOf($layout) {
@@ -354,6 +369,12 @@ public class LyricWin32 {
 
   $win.Left = [double]$fit.x
   $win.Top = [double]$fit.y
+  # 横版「居中」：上下不管（纵坐标按拖动位置），中心点固定在屏幕中间
+  if ($bar -and [bool]$c.centerH) {
+    $wa = [System.Windows.SystemParameters]::WorkArea
+    $win.Left = [Math]::Round($wa.X + ($wa.Width - $w) / 2)
+  }
+  $script:anchorCx = [double]$win.Left + [double]$win.Width / 2
 
   $script:bgc = Get-BgColor $c.background ([bool]$c.showBg)
   $padV = [double]$c.padding
@@ -426,11 +447,11 @@ public class LyricWin32 {
   }
   $script:themeOn = $false
   if ($null -ne $c -and $null -ne $c.themeFollow) { $script:themeOn = [bool]$c.themeFollow }
-  $script:themeMap = [ordered]@{ outline = 'ink'; bg = 'sheet'; lyric = 'accent'; speak = 'ink-soft'; ai = 'accent-2' }
+  $script:themeMap = [ordered]@{ outline = 'ink'; bg = 'sheet'; lyric = 'accent'; speak = 'chart-2'; ai = 'accent-2' }
   if ($null -ne $c -and $null -ne $c.themeMap) {
-    foreach ($q in $c.themeMap.PSObject.Properties) {
-      $v = [string]$q.Value
-      if ($script:themeMap.Contains($q.Name) -and -not [string]::IsNullOrWhiteSpace($v)) { $script:themeMap[$q.Name] = $v }
+    foreach ($kv in (Get-MapPairs $c.themeMap)) {
+      $v = [string]$kv[1]
+      if ($script:themeMap.Contains($kv[0]) -and -not [string]::IsNullOrWhiteSpace($v)) { $script:themeMap[$kv[0]] = $v }
     }
   }
   # 槽位取色：跟主题且色板里真有这个键就用，否则回落到原色
@@ -722,7 +743,12 @@ public class LyricWin32 {
   $script:aiHoldUntil = $null
   $script:aiHoldUntil = $null
   $script:aiFileMs = 0
+  $script:aiFileDelay = 0
   $script:aiMs = 0
+  $script:aiDelay = 0
+  $script:aiW = $null
+  $script:aiPgStart = $null
+  $script:aiShownIdx = 0
   $script:aiT0 = (Get-Date)
   $script:aiDbgAt = (Get-Date)
   $script:aiPrev = ''
@@ -761,6 +787,12 @@ public class LyricWin32 {
   $script:hwnd = [IntPtr]::Zero
   $script:lyric = ''
   $script:speak = ''
+  $script:tr = ''          # 当前句译文（4.0.39 双语，空＝只显原文一行）
+  $script:slide = $false   # 换句时整块向上滚动一行的标记（repaint 消费一次）
+  # 换句滚动动画总开关：由配置里的「滚动效果」决定，false = 原地换字
+  $script:scrollOn = $false
+  if ($null -ne $c -and $null -ne $c.scrollAni) { $script:scrollOn = [bool]$c.scrollAni }
+  $script:songW = 0
   $script:lastGeom = ''
 
   $applyFlow = {
@@ -824,27 +856,10 @@ public class LyricWin32 {
     }
   }
 
-  # 按“行高预算”直接算字号（1.25 倍字高≈一行 CJK 视觉高度），再按宽度收
-  $fitBar = {
-    param($t, [double]$base, [double]$rowH = 0)
-    $tbs = if ($t -is [System.Windows.Controls.Grid]) { $t.Children } else { @($t) }
-    if ($tbs.Count -eq 0) { return }
-    $probe = $tbs[$tbs.Count - 1]
-    if ([string]::IsNullOrEmpty($probe.Text)) { return }
-    $ab = & $availBox
-    $availW = [Math]::Max(80, $ab.w)
-    $budget = if ($rowH -gt 0) { $rowH } else { [Math]::Max(30, [double]$base * 1.30) }
-    $size = [Math]::Max(10, [Math]::Min($budget / 1.30, $base * 1.25))
-    foreach ($x in $tbs) { $x.FontSize = $size }
-    $inf = New-Object System.Windows.Size ([double]::PositiveInfinity), ([double]::PositiveInfinity)
-    $t.Measure($inf)
-    $g = 0
-    while ($t.DesiredSize.Width -gt $availW -and $size -gt 10 -and $g -lt 60) {
-      $size = [Math]::Max(10, $size * 0.95)
-      foreach ($x in $tbs) { $x.FontSize = $size }
-      $t.Measure($inf); $g++
-    }
-  }
+  # 4.0.40（用户口径 2026-12-23 定稿）：字号定死＝设置里选的那个，任何情况都不缩也不折行。
+  # 窗口长度（宽度）跟着歌词走：这一行有多长，窗口就多宽（$autoSize 里按真实字重量），
+  # 歌词长到超出屏幕也不管，让它伸出屏幕去。以前 $fitBar 每行按宽 5% 缩，长句被压小、短句不缩，
+  # 看着一句大一句小（英文 39~44 字符 44 号实测 830~940px，中文 8~11 字只有 350~450px）。
   $twoRows = { ([string]$c.lyricRows -ne 'single') -and [bool]$c.showSpeak }
 
   # 窗口尺寸唯一来源：字号 + 行数。宽度按 666（20 号）等比缩放，高度一行一行累出来
@@ -852,13 +867,46 @@ public class LyricWin32 {
     $ns = Get-Style $c
     $ls = [double]$ns.lyricSize
     $as = [double]$ns.aiSize; if ($as -le 0) { $as = [Math]::Max(14, [Math]::Round($ls * 0.5)) }
-    $rows = if (& $twoRows) { 2 } else { 1 }
-    $h = 2 * $padV + $rows * ($ls * 1.30) + 6
+    # 4.0.39 双语：有译文时原文缩到 0.8、译文 0.6，多占一行高；下一句让位（不显示三行）
+    $hasTr = (-not [string]::IsNullOrEmpty($script:tr)) -and [bool]$c.showLyric
+    # 双行（当前句＋下一句）也按同一版式：当前 0.8、下一句 0.6，主次分开
+    $twoNow2 = (& $twoRows) -and (-not [string]::IsNullOrEmpty($script:speak)) -and (-not $hasTr)
+    $sizeLy = if ($hasTr -or $twoNow2) { [Math]::Round($ls * 0.8) } else { $ls }
+    $sizeTr = [Math]::Round($ls * 0.6)
+    $sizeSp = $sizeTr
+    $rows = if ($twoNow2) { 2 } else { 1 }
+    $h = 2 * $padV + $sizeLy * 1.30 + 6
+    if ($hasTr) { $h = $h + ($sizeTr * 1.15) }
+    elseif ($twoNow2) { $h = $h + ($sizeSp * 1.30) }
     if ([bool]$c.showAi) { $h = $h + ($as * 1.4 + 6) + 6 }
-    # 宽度固定，不跟字号走：字号只改文字大小和窗口高度
-    $w = 666
-    $maxW = [double]$script:work.Width - 20
-    if ($w -gt $maxW) { $w = $maxW }
+    # 宽度跟着歌词走（用户口径：长度不固定，按歌词适应，超出屏幕也不管）：
+    # 拿真实字重量这一屏两行的自然宽度，取最宽那条 + 左右留白 + 边距；
+    # 没有歌词（只是 AI 在说）时退回 666 的老宽度，免得窗口忽宽忽窄。
+    $mw = 0
+    $inf3 = New-Object System.Windows.Size ([double]::PositiveInfinity), ([double]::PositiveInfinity)
+    $rows3 = @()
+    if (-not [string]::IsNullOrEmpty([string]$script:lyric)) { $rows3 += @{ t = [string]$script:lyric; s = [double]$sizeLy } }
+    if ($rows -ge 2) { $rows3 += @{ t = [string]$script:speak; s = [double]$sizeSp } }
+    if ($hasTr) { $rows3 += @{ t = [string]$script:tr; s = [double]$sizeTr } }
+    foreach ($t3 in $rows3) {
+      if ([string]::IsNullOrEmpty([string]$t3.t)) { continue }
+      $pb3 = New-Object System.Windows.Controls.TextBlock
+      $pb3.Text = [string]$t3.t
+      $pb3.FontFamily = New-Object System.Windows.Media.FontFamily 'Microsoft YaHei UI'
+      $pb3.FontWeight = [System.Windows.FontWeights]::SemiBold
+      $pb3.FontSize = [double]$t3.s
+      $pb3.TextWrapping = [System.Windows.TextWrapping]::NoWrap
+      $pb3.Measure($inf3)
+      if ([double]$pb3.DesiredSize.Width -gt $mw) { $mw = [double]$pb3.DesiredSize.Width }
+    }
+    # 宽度＝有默认基准（666），歌词比它宽才从中心往两边延伸；比它窄就保持默认宽度。
+    # AI 说话那一行按「默认宽度」分屏，所以一屏投多少字是固定的，不随歌词伸缩变化。
+    $baseW = 666
+    if ($mw -gt 0 -and $mw -gt [double]$script:songW) { $script:songW = [double]$mw }
+    $mwUse = [Math]::Max([double]$mw, [double]$script:songW)
+    $needW = if ($mwUse -gt 0) { [Math]::Ceiling($mwUse + 2 * $padV + 26) } else { 0 }
+    $w = [Math]::Max($baseW, $needW)
+    if ($w -lt 300) { $w = 300 }
     return [pscustomobject]@{ w = $w; h = [Math]::Max(76, $h) }
   }
   $autoH = { (& $autoSize).h }
@@ -932,12 +980,13 @@ public class LyricWin32 {
     $aiText.Padding = $aiPad
     foreach ($x in $script:aish) { $x.Padding = $aiPad }
     $ab = & $availBox
-    $script:aiAvailW = [Math]::Max(80, $ab.w)
+    # AI 行固定按「默认窗口宽 666」排版：一屏放多少字不跟歌词伸缩走
+    $script:aiAvailW = [Math]::Max(80, 666 - 2 * $padV - 24)
     & $aiSiz $as
     # 换了新的一句、或者字号/窗口宽度变了：重新按宽度切屏（一屏一屏替换，不滚动）
     # 只按「字号 + 这句文本 + 语音时长」判重排；窗口宽度随歌词行高微抖不该把进度打回第一屏
     # 4.0.37：字号变了只重排分屏，不重置计时（否则后半句会从第一屏重新开始，跟声音越走越远）
-    $txtSig = [string]$script:ai + '|' + [string][int]$script:aiFileMs
+    $txtSig = [string]$script:ai + '|' + [string][int]$script:aiFileMs + '|' + [string][int]$script:aiFileDelay
     $sig = [string]$as + '|' + $txtSig
     if ($sig -ne [string]$script:aiSig) {
       $newSay = ($txtSig -ne [string]$script:aiTxtSig)
@@ -945,6 +994,35 @@ public class LyricWin32 {
       $script:aiTxtSig = $txtSig
       $script:aiFull = [string]$script:ai
       $script:aiPages = & $splitPages $script:aiFull
+      # 写完到真的出声之间那段（起播 + 句首静音）：窗口先空着，到点再开字
+      $script:aiDelay = [double]$script:aiFileDelay
+      # 字音匹配：不是每个字都一样长 —— 标点后面有停顿、英文数字念得慢。
+      # 按「权重」把进度铺开，总时长仍是量出来的真实时长（4.0.39）
+      $flat = ''
+      foreach ($pg in $script:aiPages) { $flat += [string]$pg }
+      $nCh = $flat.Length
+      $wAcc = New-Object 'double[]' ($nCh + 1)
+      $pgStart = New-Object 'int[]' ($script:aiPages.Count + 1)
+      $offCh = 0
+      for ($k = 0; $k -lt $script:aiPages.Count; $k++) {
+        $pgStart[$k] = $offCh
+        $offCh += ([string]$script:aiPages[$k]).Length
+      }
+      $pgStart[$script:aiPages.Count] = $offCh
+      $cum = 0.0
+      for ($i = 0; $i -lt $nCh; $i++) {
+        $ch = [string]$flat[$i]
+        $wt = 1.0
+        if ($ch -match '[，,、；;：:]') { $wt = 1.9 }
+        elseif ($ch -match '[。．.!！?？]') { $wt = 2.8 }
+        elseif ($ch -match '[…—-]') { $wt = 2.2 }
+        elseif ($ch -match '[A-Za-z0-9]') { $wt = 1.6 }
+        elseif ($ch -match '\s') { $wt = 0.3 }
+        $cum += $wt
+        $wAcc[$i + 1] = $cum
+      }
+      $script:aiW = $wAcc
+      $script:aiPgStart = $pgStart
       # 字音匹配：这句实际念多久，就把打字进度铺多长
       # 4.0.37：以客户端报的真实时长为准（之前卡在「每秒 3.5 字」上限，120 字念 54 秒会被压成 34 秒，
       # 字早早打完、声音还在念）；只挡明显不合理的值：快过每秒 12 字、慢过每字 1.25 秒
@@ -957,11 +1035,12 @@ public class LyricWin32 {
         if ($script:aiMs -lt $lo) { $script:aiMs = $lo }
         if ($script:aiMs -gt $hi) { $script:aiMs = $hi }
       }
-      Write-Log ('ai reflow pages=' + $script:aiPages.Count + ' ms=' + [int]$script:aiMs + ' raw=' + [int]$script:aiFileMs + ' ch=' + $chSum + ' w=' + [int]$script:aiAvailW + ' as=' + $as + ' new=' + [int][bool]$newSay)
+      Write-Log ('ai reflow pages=' + $script:aiPages.Count + ' ms=' + [int]$script:aiMs + ' raw=' + [int]$script:aiFileMs + ' delay=' + [int]$script:aiDelay + ' ch=' + $chSum + ' w=' + [int]$script:aiAvailW + ' as=' + $as + ' new=' + [int][bool]$newSay)
       if ($newSay) {
         $script:aiT0 = Get-Date
         $script:aiPageIdx = 0
         $script:aiReveal = 0
+        $script:aiShownIdx = 0
         $script:aiHoldUntil = $null
         $script:aiDone = $false
         & $aiSet ''
@@ -990,11 +1069,16 @@ public class LyricWin32 {
       $hostLyric.Children.Clear(); $hostSpeak.Children.Clear()
       if ([string]::IsNullOrEmpty($script:lyric) -or -not [bool]$c.showLyric) { $hostSpeak.Visibility = 'Collapsed'; return }
       $aiH = if ($aiText.Visibility -eq 'Visible') { [double]$aiText.FontSize * 1.5 + 6 } else { 0 }
-      $rows = if ($two -and -not [string]::IsNullOrEmpty($script:speak)) { 2 } else { 1 }
-      $rowH = [Math]::Max(26, [double]$ls * 1.30)
+      # 4.0.39 双语：有译文就「原文 0.8 + 译文 0.6」两行叠着显示，占掉下一句那行
+      $hasTr = -not [string]::IsNullOrEmpty($script:tr)
+      # 双行（当前句＋下一句）也走 0.8 / 0.6，视觉上和双语的版本一致
+      $twoRow0 = ($two -and -not [string]::IsNullOrEmpty($script:speak) -and -not $hasTr)
+      $sizeLy = if ($hasTr -or $twoRow0) { [Math]::Round([double]$ls * 0.8) } else { [double]$ls }
+      $sizeTr = [Math]::Round([double]$ls * 0.6)
 
-      # 三行：上居中、中左对齐、下右对齐；两行：都居中
-      $twoNow = ($two -and -not [string]::IsNullOrEmpty($script:speak))
+      # 两行＝当前句＋下一句；有译文时改成「原文＋译文」，下一句不显示
+      $twoNow = ($two -and -not [string]::IsNullOrEmpty($script:speak) -and -not $hasTr)
+      # 字号固定＝设置里选的值，任何情况下都不缩也不折行；长到超出屏幕就让它伸出去
       $hostLyric.Orientation = [System.Windows.Controls.Orientation]::Vertical
       $hostSpeak.Orientation = [System.Windows.Controls.Orientation]::Vertical
       $outer.VerticalAlignment = [System.Windows.VerticalAlignment]::Center
@@ -1017,19 +1101,48 @@ public class LyricWin32 {
         $hostLyric.HorizontalAlignment = [System.Windows.HorizontalAlignment]::Center
         $hostSpeak.HorizontalAlignment = [System.Windows.HorizontalAlignment]::Center
       }
-      $t1 = & $mkText $ls (& $slot 'lyric' ([string]$ns.lyricColor))
+      $t1 = & $mkText $sizeLy (& $slot 'lyric' ([string]$ns.lyricColor))
       & $setRow $t1 $script:lyric
-      if ($twoNow) { & $alignRow $t1 'Left' 'Left' 6 } else { & $alignRow $t1 'Center' 'Center' 0 }
+      # 双行：上下紧叠、统一水平居中（不再一句靠左一句靠右）
+      & $alignRow $t1 'Center' 'Center' 0
       $hostLyric.Children.Add($t1) | Out-Null
-      & $fitBar $t1 $ls $rowH
-      if ($twoNow) {
+      $tt = $null
+      $t2 = $null
+      if ($hasTr) {
+        # 译文紧贴原文下方，字号 0.6；同色、跟全局不透明度一起变淡
+        $tt = & $mkText $sizeTr (& $slot 'lyric' ([string]$ns.lyricColor))
+        & $setRow $tt $script:tr
+        & $alignRow $tt 'Center' 'Center' 0
+        $tt.Margin = New-Object System.Windows.Thickness (0, 0, 0, 0)
+        $hostLyric.Children.Add($tt) | Out-Null
+        $hostSpeak.Visibility = 'Collapsed'
+      } elseif ($twoNow) {
         $hostSpeak.Visibility = 'Visible'
-        $t2 = & $mkText $ls (& $slot 'speak' ([string]$ns.speakColor))
+        # 下一句 0.6 倍，和译文字号一致
+        $t2 = & $mkText $sizeTr (& $slot 'speak' ([string]$ns.speakColor))
         & $setRow $t2 $script:speak
-        & $alignRow $t2 'Right' 'Right' 6
+        & $alignRow $t2 'Center' 'Center' 0
+        $t2.Margin = New-Object System.Windows.Thickness (0, 2, 0, 0)
         $hostSpeak.Children.Add($t2) | Out-Null
-        & $fitBar $t2 $ls $rowH
       } else { $hostSpeak.Visibility = 'Collapsed' }
+      # 换句时整块向上滚动一行（新句从下面顶上来），不是原来的左右两排
+      if ([bool]$script:scrollOn -and [bool]$script:slide -and -not [string]::IsNullOrEmpty($script:lyric)) {
+        $script:slide = $false
+        $step = [double]$sizeLy * 1.30
+        foreach ($b in @($t1, $tt, $t2)) {
+          if ($null -eq $b) { continue }
+          $tr2 = New-Object System.Windows.Media.TranslateTransform
+          $tr2.Y = $step
+          $b.RenderTransform = $tr2
+          $da = New-Object System.Windows.Media.Animation.DoubleAnimation
+          $da.From = $step
+          $da.To = 0
+          $da.Duration = New-Object System.Windows.Duration ([TimeSpan]::FromMilliseconds(320))
+          $da.EasingFunction = New-Object System.Windows.Media.Animation.CubicEase
+          $da.EasingFunction.EasingMode = [System.Windows.Media.Animation.EasingMode]::EaseOut
+          $tr2.BeginAnimation([System.Windows.Media.TranslateTransform]::YProperty, $da)
+        }
+      } else { $script:slide = $false }
       return
     }
 
@@ -1126,7 +1239,18 @@ public class LyricWin32 {
       $win.Height = [double]$want.h
       Write-Log ('autosize h=' + [int]$want.h + ' w=' + [int]$want.w)
     }
-    if ([Math]::Abs([double]$win.Width - [double]$want.w) -gt 1) { $win.Width = [double]$want.w }
+    # 宽度变了要保住中心点：左右两边一起伸缩，否则一直往右长，看着一边飘
+    # 勾了「居中」就钉在屏幕中间（上下仍按拖动位置），否则围绕拖动位置的中心伸缩
+    if ([Math]::Abs([double]$win.Width - [double]$want.w) -gt 1) {
+      $win.Width = [double]$want.w
+      if ([bool]$c.centerH) {
+        $wa = [System.Windows.SystemParameters]::WorkArea
+        $win.Left = [Math]::Round($wa.X + ($wa.Width - [double]$win.Width) / 2)
+      } else {
+        $win.Left = [double]$script:anchorCx - [double]$win.Width / 2
+      }
+      $script:anchorCx = [double]$win.Left + [double]$win.Width / 2
+    }
   }
 
   $applyStyle = {
@@ -1147,7 +1271,17 @@ public class LyricWin32 {
   })
 
   $win.Add_MouseLeftButtonDown({
-    if (-not [bool]$c.clickThrough) { try { $win.DragMove() } catch { } }
+    if (-not [bool]$c.clickThrough) {
+      try {
+        $win.DragMove()
+        # 勾了「居中」：拖动只改上下，松手后横向自己回到屏幕中间
+        if ([bool]$c.centerH) {
+          $wa = [System.Windows.SystemParameters]::WorkArea
+          $win.Left = [Math]::Round($wa.X + ($wa.Width - [double]$win.Width) / 2)
+        }
+        $script:anchorCx = [double]$win.Left + [double]$win.Width / 2
+      } catch { }
+    }
   })
 
   $rsTimer = New-Object System.Windows.Threading.DispatcherTimer
@@ -1198,10 +1332,13 @@ public class LyricWin32 {
           }
           # 主题：开关 / 槽位映射变了就地重算，色板文件变了也重读
           $script:themeOn = [bool]$c.themeFollow
+          if ($null -ne $c.scrollAni) { $script:scrollOn = [bool]$c.scrollAni }
+          # 先回到内置默认映射，再套配置里的（取消某条映射/换方案时才能真的回到默认）
+          $script:themeMap = [ordered]@{ outline = 'ink'; bg = 'sheet'; lyric = 'accent'; speak = 'chart-2'; ai = 'accent-2' }
           if ($c.themeMap) {
-            foreach ($q in $c.themeMap.PSObject.Properties) {
-              $v = [string]$q.Value
-              if ($script:themeMap.Contains($q.Name) -and -not [string]::IsNullOrWhiteSpace($v)) { $script:themeMap[$q.Name] = $v }
+            foreach ($kv in (Get-MapPairs $c.themeMap)) {
+              $v = [string]$kv[1]
+              if ($script:themeMap.Contains($kv[0]) -and -not [string]::IsNullOrWhiteSpace($v)) { $script:themeMap[$kv[0]] = $v }
             }
           }
           $script:pal = Read-HostPalette $script:themeFile
@@ -1225,6 +1362,12 @@ public class LyricWin32 {
           $script:textAlpha = if ($null -ne $c.textOpacity) { [Math]::Max(0.0, [Math]::Min(1.0, ([double]$c.textOpacity / 100.0))) } else { 1.0 }
           $script:aiAlpha = if ($null -ne $c.aiOpacity) { [Math]::Max(0.0, [Math]::Min(1.0, ([double]$c.aiOpacity / 100.0))) } else { 1.0 }
           & $repaint
+          # 勾/去勾「居中」要立刻生效：横向回到屏幕中间（上下不动）
+          if ([bool]$c.centerH -and [string]$c.layout -ne 'column') {
+            $wa = [System.Windows.SystemParameters]::WorkArea
+            $win.Left = [Math]::Round($wa.X + ($wa.Width - [double]$win.Width) / 2)
+            $script:anchorCx = [double]$win.Left + [double]$win.Width / 2
+          }
           Write-Log 'config reloaded'
         }
       }
@@ -1265,19 +1408,32 @@ public class LyricWin32 {
         $t4 = $lines[3].Trim()
         if ($t4 -ne '' -and [int]::TryParse($t4, [ref]$v) -and $v -ge 0 -and $v -lt 120000) { $script:aiFileMs = [int]$v }
       }
+      $t5 = ''
+      if ($lines.Count -ge 5) { $t5 = $lines[4].Trim() }
+      # 第六行 = 写完到真的出声之间的延迟（起播 + 句首静音）
+      $script:aiFileDelay = 0
+      if ($lines.Count -ge 6) {
+        $d6 = 0
+        $t6 = $lines[5].Trim()
+        if ($t6 -ne '' -and [int]::TryParse($t6, [ref]$d6) -and $d6 -ge 0 -and $d6 -lt 8000) { $script:aiFileDelay = [int]$d6 }
+      }
 
       if ($l0 -eq '__EXIT__') { Write-Log 'got __EXIT__'; $win.Close(); return }
       if ($l0 -eq '__HIDE__') {
         $hostLyric.Children.Clear(); $hostSpeak.Children.Clear()
-        $script:lyric = ''; $script:speak = ''; $script:ai = ''
+        $script:lyric = ''; $script:speak = ''; $script:ai = ''; $script:tr = ''
+        $script:songW = 0
         & $aiSet ''; & $aiVis 'Collapsed'
         return
       }
 
       $ns = Get-Style $c
       $changed = $false
-      if ($l0 -ne $script:lyric) { $script:lyric = $l0; $changed = $true; Write-Log ('lyric[' + $l0.Length + ']=' + $l0) }
+      if ($l0 -ne $script:lyric) { $script:lyric = $l0; $changed = $true; $script:slide = $true; Write-Log ('lyric[' + $l0.Length + ']=' + $l0) }
+      # 歌词清空＝换歌/放完，宽度重置，下一首重新长
+      if ($l0 -eq '') { $script:songW = 0 }
       if ($l1 -ne $script:speak) { $script:speak = $l1; $changed = $true; Write-Log ('next[' + $l1.Length + ']=' + $l1) }
+      if ($t5 -ne $script:tr) { $script:tr = $t5; $changed = $true; Write-Log ('tr[' + $t5.Length + ']=' + $t5) }
       if ($l2 -ne $script:ai) { $script:ai = $l2; $changed = $true; Write-Log ('ai[' + $l2.Length + ']=' + $l2) }
       if ($changed) { & $repaint }
     } catch {
@@ -1302,42 +1458,64 @@ public class LyricWin32 {
       # 4.0.37：按「已过时间 / 整句时长」算总进度，再按字符占比落到某一屏，
       # 不再用固定字速、也不按每屏单独计时 —— 字号变大分屏变多也不会提前念完。
       $dur = [double]$script:aiMs
-      $totalCh = 0
-      for ($k = 0; $k -lt $script:aiPages.Count; $k++) { $totalCh += ([string]$script:aiPages[$k]).Length }
+      $delay = [double]$script:aiDelay
+      $hasW = ($null -ne $script:aiW -and $null -ne $script:aiPgStart -and $script:aiW.Length -ge 2)
+      $totalCh = if ($hasW) { $script:aiW.Length - 1 } else { 0 }
+      if (-not $hasW) {
+        for ($k = 0; $k -lt $script:aiPages.Count; $k++) { $totalCh += ([string]$script:aiPages[$k]).Length }
+      }
       if ($dur -ge 600 -and $totalCh -gt 0) {
         $elapsed = ((Get-Date) - [datetime]$script:aiT0).TotalMilliseconds
-        if ($elapsed -ge ($dur + 500)) {
+        # 声音还没响：先空着（句首 1 秒静音 + 起播那几百毫秒）
+        if ($elapsed -lt $delay) {
+          if ([string]$aiText.Text -ne '') { & $aiSet '' }
+          return
+        }
+        if ($elapsed -ge ($delay + $dur + 400)) {
           if (-not $script:aiDone) {
             $script:aiDone = $true
-            Write-Log ('ai done at ' + [int]$elapsed + 'ms / end ' + [int]$dur)
+            Write-Log ('ai done at ' + [int]$elapsed + 'ms / delay ' + [int]$delay + ' + end ' + [int]$dur)
             & $aiVis 'Collapsed'
             & $repaint
           }
           return
         }
-        $frac = ([double]$elapsed) / $dur
+        $frac = ([double]($elapsed - $delay)) / $dur
         if ($frac -lt 0) { $frac = 0 }
         if ($frac -gt 1) { $frac = 1 }
-        $shown = [int][Math]::Ceiling([double]$totalCh * $frac)
-        if ($shown -lt 1) { $shown = 1 }
-        if ($shown -gt $totalCh) { $shown = $totalCh }
-        $acc = 0
-        $pi = 0
-        $len = 0
-        for ($k = 0; $k -lt $script:aiPages.Count; $k++) {
-          $len = ([string]$script:aiPages[$k]).Length
-          if ($shown -le ($acc + $len)) { $pi = $k; break }
-          $acc = $acc + $len
-          $pi = $k + 1
+        if ($hasW) {
+          # 按「字权重」推进：标点要停、英文数字更慢，总进度仍对齐真实时长
+          $target = $frac * [double]$script:aiW[$totalCh]
+          $shown = [int]$script:aiShownIdx
+          while ($shown -lt $totalCh -and [double]$script:aiW[$shown + 1] -le $target) { $shown += 1 }
+          if ($shown -lt 1) { $shown = 1 }
+          $script:aiShownIdx = $shown
+          $pi = 0
+          while ($pi -lt ($script:aiPages.Count - 1) -and $shown -ge [int]$script:aiPgStart[$pi + 1]) { $pi += 1 }
+          $script:aiPageIdx = $pi
+          $acc = [int]$script:aiPgStart[$pi]
+          $n = $shown - $acc
+        } else {
+          $shown = [int][Math]::Ceiling([double]$totalCh * $frac)
+          if ($shown -lt 1) { $shown = 1 }
+          if ($shown -gt $totalCh) { $shown = $totalCh }
+          $acc = 0
+          $pi = 0
+          for ($k = 0; $k -lt $script:aiPages.Count; $k++) {
+            $len = ([string]$script:aiPages[$k]).Length
+            if ($shown -le ($acc + $len)) { $pi = $k; break }
+            $acc = $acc + $len
+            $pi = $k + 1
+          }
+          if ($pi -ge $script:aiPages.Count) {
+            $pi = $script:aiPages.Count - 1
+            $len = ([string]$script:aiPages[$pi]).Length
+            $acc = $totalCh - $len
+          }
+          $script:aiPageIdx = $pi
+          $n = $shown - $acc
         }
-        if ($pi -ge $script:aiPages.Count) {
-          $pi = $script:aiPages.Count - 1
-          $len = ([string]$script:aiPages[$pi]).Length
-          $acc = $totalCh - $len
-        }
-        $script:aiPageIdx = $pi
-        $cur = [string]$script:aiPages[$pi]
-        $n = $shown - $acc
+        $cur = [string]$script:aiPages[[int]$script:aiPageIdx]
         if ($n -lt 1) { $n = 1 }
         if ($n -gt $cur.Length) { $n = $cur.Length }
         $s2 = $cur.Substring(0, $n)
