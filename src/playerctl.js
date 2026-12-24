@@ -11,7 +11,6 @@
  *   · MPV 全都是我们自己的，进度、拖动、队列都有。
  */
 import { join } from 'node:path';
-import { appendFileSync } from 'node:fs';
 import { runProc, parseLastJson, PY_DIR, POWERSHELL } from './proc.js';
 import { playerNeeds, playerMeta, playerCaps } from './playerpanel.js';
 import { qishuiState, qishuiControl } from './qishui.js';
@@ -23,7 +22,6 @@ import { qqState, qqControl, qqSeek, qqVolume, qqMute } from './qqclient.js';
 import { neteaseResolve, kugouResolve } from './playlink.js';
 import { getTrack, ensureTrack, putTrack, markTrackInvalid, markVerifyOk, retargetTrack } from './trackdb.js';
 import { rememberTrackDur } from './trackdur.js';
-import { state, ensureDir } from './store.js';
 import { event } from './log.js';
 import { cachedCover, coverOnDisk } from './covers.js';
 import { effectiveCfg } from './activebackend.js';
@@ -88,8 +86,8 @@ const sameArtist = (a, b) => {
   return A.every((x) => B.some((y) => x === y || x.includes(y) || y.includes(x)));
 };
 
-/* 0.2.33：官方和本地曲库对不上时记一条错误流水 —— 单独文件，绝不污染主曲库。 */
-const IDENTITY_ERR_FILE = state('identity-errors.jsonl');
+/* 0.2.33：官方和本地曲库对不上时记一条核对流水 —— 绝不污染主曲库。
+   4.0.40：改为进统一日志 `data/log/app.log`（scope=play，type=play.identity）。 */
 const identErrSeen = new Set();
 function logIdentityError(obj) {
   const key = [
@@ -101,8 +99,7 @@ function logIdentityError(obj) {
   if (identErrSeen.size > 500) identErrSeen.clear();
   identErrSeen.add(key);
   try {
-    ensureDir(state(''));
-    appendFileSync(IDENTITY_ERR_FILE, `${JSON.stringify({ at: new Date().toISOString(), ...obj })}\n`, 'utf8');
+    event('play.identity', { ...obj });
   } catch { /* 记错误不能影响播放/面板 */ }
 }
 
@@ -196,7 +193,7 @@ function fixDbName(source, keys = {}, title = '', artist = '') {
  *  - 标签同时有歌名+歌手：两样都绝对信 MPV；ID 用队列/曲库/反查核对，但不改标题和歌手。
  *  - 只有歌名：先按 MPV 歌名显示；用队列 hash/ID 查曲库（没有才查官方）补歌手；
  *    再核歌手、时长（按秒取整，允许 ±1 秒），最后回判歌名 —— 三项都对才用官方歌名反盖，
- *    有任何一项不对就保留 MPV 当前歌名，并单独记一条 identity-errors。
+ *    有任何一项不对就保留 MPV 当前歌名，并单独记一条 play.identity。
  *  - 只有歌手：歌手信 MPV；歌名按队列 ID 查曲库/官方更正。
  *  - 标签全缺：整条用队列，ID 也来自同一条。
  *  - 返回 titleFromMpv / artistFromMpv，采集器据此决定哪些字段能落库、哪些不能反盖。
@@ -1057,17 +1054,17 @@ export function ctlLabel(cfg) {
      再对歌手、按时长（按秒取整，±1 秒）、最后回判歌名 ——
      歌名对不上但歌手、时长都对 → 只写 verify.name-diff 日志，**不改曲库、不改账本**
      （曲库的名字第一次入库就定稿）；
-     歌手或时长也对不上 → 保留当前标题，只写 identity-errors，一律不动曲库。
+     歌手或时长也对不上 → 保留当前标题，只写一条 play.identity，一律不动曲库。
    ID 都对不上（放出来的是另一条）→ 只记现场，曲库和账本都不碰。
    --------------------------------------------------------------------------- */
 
 /* 4.0.0（2026-12-05 检查后修）：原来只等 1.8 秒看一次就下结论，实测会误报 ——
    点歌返 ok 只代表命令被收下，那时 MPV 往往还在放上一首（预加载/排队/被接力顶掉），
    1.8 秒看到的还是旧歌，于是「点《巷口》→ 看到《珊瑚海》」被记成 id-mismatch，
-   防污染的功能自己往 identity-errors 里写了 4 条假记录。现在改成轮询：
+   防污染的功能自己往 play.identity 里写了 4 条假记录。现在改成轮询：
    先等 1.5 秒，再每 0.6 秒看一次，最多等到 9 秒；
    · 看到目标 ID（后端没有 ID 时按歌名）→ 那一刻才做核对；
-   · 一直没看到 → 只写一条 play.verify（not-reached），**不记 identity-errors、不动曲库账本**。 */
+   · 一直没看到 → 只写一条 play.verify（not-reached），**不记 play.identity、不动曲库账本**。 */
 const VERIFY_DELAY_MS = 1500;
 const VERIFY_POLL_MS = 600;
 const VERIFY_MAX_MS = 9000;
@@ -1147,7 +1144,7 @@ function reachedTarget(now, w) {
 
 const sleep = (ms) => new Promise((r) => { const t = setTimeout(r, ms); if (t.unref) t.unref(); });
 
-/** 轮询到目标真起来为止，再核对。到不了就只记一条日志，绝不写 identity-errors。 */
+/** 轮询到目标真起来为止，再核对。到不了就只记一条日志，绝不写 play.identity。 */
 async function verifyAfterPlay(cfg, w, token) {
   const t0 = Date.now();
   await sleep(Math.max(400, VERIFY_DELAY_MS));

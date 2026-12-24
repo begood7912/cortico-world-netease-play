@@ -14,7 +14,8 @@ import { spawn, execFile } from 'node:child_process';
 import net from 'node:net';
 import { existsSync, readFileSync, writeFileSync, unlinkSync } from 'node:fs';
 import { mpvExe, mpvHome } from './kugoupanel.js';
-import { logPath, state as statePath } from './store.js';
+import { state as statePath } from './store.js';
+import { external } from './log.js';
 import { ensureTrack, getTrack, putTrack } from './trackdb.js';
 import { songMeta } from './track.js';
 import { detachOpts } from './detach.js';
@@ -820,7 +821,6 @@ async function ensureRunning(volume, restore = true, alignQueue = false) {
     '--demuxer-lavf-o=reconnect=1',
     `--input-ipc-server=${MPV_PIPE}`,
     '--msg-level=all=error',
-    `--log-file=${logPath('mpv.log')}`,
   ];
   try {
     /* 3.0.17（用户口径）：MPV 与插件/宿主彻底脱钩 —— 工作目录落在 mpv 自己的目录，
@@ -829,13 +829,32 @@ async function ensureRunning(volume, restore = true, alignQueue = false) {
     const child = spawn(mpvExe(), args, detachOpts(mpvHome()));
     // 0.2.56：自己记 pid —— 以后要杀就是 process.kill 一下，不用再去问系统「哪只是我们的」。
     if (child && child.pid) writePid(child.pid);
-    child.on('error', (e) => { state.lastErr = `spawn: ${String((e && e.message) || e)}`; clearPid(child.pid); });
+    /* 4.0.40（用户口径）：不再让 mpv 把 verbose 流水写进 `mpv.log`
+       （实测 18MB/小时、一天约 400MB，代码里也没人读）。
+       只在「起不来 / 非零退出」时往统一日志记一条，带歌名与退出码。 */
+    const who = () => {
+      const cur = state.queue[state.index];
+      return cur ? `${cur.name || ''} / ${cur.artist || ''}` : '';
+    };
+    child.on('error', (e) => {
+      const msg = String((e && e.message) || e);
+      state.lastErr = `spawn: ${msg}`;
+      clearPid(child.pid);
+      try { external('mpv', 'spawn', { err: msg, song: who() }); } catch { /* 记不上不影响播放 */ }
+    });
     child.on('exit', (code) => {
       if (code !== 0) state.lastErr = `exit ${code}`;
       clearPid(child.pid);
+      if (code !== 0) {
+        try { external('mpv', 'exit', { code, song: who() }); } catch { /* 记不上不影响播放 */ }
+      }
     });
     child.unref();
-  } catch (e) { state.lastErr = `throw: ${String((e && e.message) || e)}`; return false; }
+  } catch (e) {
+    state.lastErr = `throw: ${String((e && e.message) || e)}`;
+    try { external('mpv', 'throw', { err: String((e && e.message) || e) }); } catch { /* 记不上不影响播放 */ }
+    return false;
+  }
   // 等管道起来（实测 200~600ms）
   for (let i = 0; i < 24; i += 1) {
     await new Promise((r) => setTimeout(r, 120));

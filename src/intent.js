@@ -10,15 +10,15 @@
  * → 动作词门禁（CUE / INFO_Q，别把正常聊天截断）。判不准就返回一句「没动」，让模型接着聊。
  */
 import { createHash } from 'node:crypto';
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DATA_DIR } from './store.js';
+import { event } from './log.js';
 import { findListing } from './lastsongs.js';
 import { hotLabel, GENRE_ALT, FLAVOR_ALT } from './genre.js';
 
 const VEC_FILE = join(DATA_DIR, 'intent-vec.json');
-const LOG_FILE = join(DATA_DIR, 'intent.log');
 mkdirSync(DATA_DIR, { recursive: true });
 
 const T_FIRE = 0.60; // 簇最高分门槛
@@ -1677,8 +1677,7 @@ export async function helpText(query, cfg) {
 
 function logRoute(rec) {
   try {
-    const line = JSON.stringify({ at: Date.now(), ...rec });
-    appendFileSync(LOG_FILE, `${line}\n`);
+    event('intent.route', rec || {});
   } catch { /* 日志失败不影响功能 */ }
 }
 

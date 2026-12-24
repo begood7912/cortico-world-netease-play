@@ -10,7 +10,6 @@
  *   「听歌次数」= 网易云实际放到它几次、共多少秒（data\listening.jsonl，常驻采集）
  */
 import { readLedger, playSongs } from './python.js';
-import { logPath } from './store.js';
 import { event } from './log.js';
 import { playSong, logPlay } from './play.js';
 import { playOnBackend } from './playerplay.js';
@@ -2090,9 +2089,7 @@ export async function panelInvoke(cfg, panel, method, args, ctx, worldIn) {
       const probe = a0.probe;
       if (probe) {
         try {
-          const f = new URL('../data/log/panel-durs.log', import.meta.url);
-          if (fs.existsSync(f) && fs.statSync(f).size > 512 * 1024) fs.writeFileSync(f, '');
-          fs.appendFileSync(f, `${JSON.stringify({ at: new Date().toISOString(), v: durCellsVer, since, changes: changes.length, roff: durDeltaOff, ...probe })}\n`);
+          event('panel.durs', { v: durCellsVer, since, changes: changes.length, roff: durDeltaOff, ...probe });
         } catch { /* 记不上不影响刷新 */ }
       }
       return { v: durCellsVer, changes };

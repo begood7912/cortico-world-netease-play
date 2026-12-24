@@ -8,17 +8,8 @@ $ErrorActionPreference = 'Stop'
 $here = if ($PSScriptRoot) { $PSScriptRoot } else { Split-Path -Parent $MyInvocation.MyCommand.Path }
 $pkg = Split-Path -Parent $here
 if (-not $TextFile) { $TextFile = Join-Path $pkg 'data\lyric-line.txt' }
-if (-not $ConfigFile) { $ConfigFile = Join-Path $pkg 'data\lyricwin.json' }
-$logPath = Join-Path $pkg 'data\lyricwin.log'
-$geomPath = Join-Path $pkg 'data\lyricwin.geom.json'
+if (-not $ConfigFile) { $ConfigFile = Join-Path $pkg 'data\lyricwin.json' }$geomPath = Join-Path $pkg 'data\lyricwin.geom.json'
 $cmdPath = Join-Path $pkg 'data\lyricwin.cmd'
-
-function Write-Log([string]$m) {
-  try {
-    $line = (Get-Date).ToString('HH:mm:ss.fff') + '  ' + $m
-    Add-Content -LiteralPath $logPath -Value $line -Encoding utf8
-  } catch { }
-}
 
 function Read-Json([string]$p) {
   try {
@@ -154,7 +145,6 @@ function Save-Geom($layout, $x, $y, $w, $h) {
   try {
     if ([string]::IsNullOrWhiteSpace([string]$layout)) { return }
     if ([double]$w -lt 96 -or [double]$h -lt 60) { return }
-    Write-Log ('geom save [' + [string]$layout + '] ' + [int]$w + 'x' + [int]$h + ' at ' + [int]$x + ',' + [int]$y)
     $old = Read-Json $geomPath
     $o = [ordered]@{}
     foreach ($k in @('bar', 'column')) {
@@ -169,7 +159,7 @@ function Save-Geom($layout, $x, $y, $w, $h) {
       $o['bar'] = [ordered]@{ x = [int]$old.x; y = [int]$old.y; w = [int]$old.w; h = [int]$old.h }
     }
     ($o | ConvertTo-Json -Compress -Depth 4) | Set-Content -LiteralPath $geomPath -Encoding utf8
-  } catch { Write-Log ('geom save error: ' + $_.Exception.Message) }
+  } catch {}
 }
 # 尺寸/位置兜底：小了撑到能看，跑到屏幕外拉回来
 function Fit-Geom($x, $y, $w, $h, $bar) {
@@ -193,7 +183,6 @@ function Fit-Geom($x, $y, $w, $h, $bar) {
 }
 
 try {
-  Write-Log '--- start (v4) ---'
   Add-Type -AssemblyName PresentationFramework
   Add-Type -AssemblyName PresentationCore
   Add-Type -AssemblyName WindowsBase
@@ -320,7 +309,6 @@ public class LyricWin32 {
       $aliveOld = $false
       try { $null = Get-Process -Id $oldPid -ErrorAction Stop; $aliveOld = $true } catch { $aliveOld = $false }
       if ($aliveOld) {
-        Write-Log ('another ' + $script:myLayout + ' window alive pid=' + $oldPid + ', exit')
         exit
       }
     }
@@ -650,8 +638,7 @@ public class LyricWin32 {
       if ($o.PSObject.Properties.Name -contains 'clickThrough') { $o.clickThrough = $ct }
       else { $o | Add-Member -NotePropertyName clickThrough -NotePropertyValue $ct }
       ([System.Text.Json.JsonSerializer]::Serialize($o, [System.Text.Json.JsonSerializerOptions]@{ WriteIndented = $true })) | Set-Content -LiteralPath $ConfigFile -Encoding utf8
-      Write-Log ('lock -> clickThrough=' + $ct)
-    } catch { Write-Log ('lock error: ' + $_.Exception.Message) }
+    } catch {}
   }
   $btnClose = & $mkIcon ([char]0xE711) { $win.Close() }
 
@@ -1035,7 +1022,6 @@ public class LyricWin32 {
         if ($script:aiMs -lt $lo) { $script:aiMs = $lo }
         if ($script:aiMs -gt $hi) { $script:aiMs = $hi }
       }
-      Write-Log ('ai reflow pages=' + $script:aiPages.Count + ' ms=' + [int]$script:aiMs + ' raw=' + [int]$script:aiFileMs + ' delay=' + [int]$script:aiDelay + ' ch=' + $chSum + ' w=' + [int]$script:aiAvailW + ' as=' + $as + ' new=' + [int][bool]$newSay)
       if ($newSay) {
         $script:aiT0 = Get-Date
         $script:aiPageIdx = 0
@@ -1237,7 +1223,6 @@ public class LyricWin32 {
     if ([Math]::Abs($dh) -gt 1) {
       $win.Top = [double]$win.Top + $dh
       $win.Height = [double]$want.h
-      Write-Log ('autosize h=' + [int]$want.h + ' w=' + [int]$want.w)
     }
     # 宽度变了要保住中心点：左右两边一起伸缩，否则一直往右长，看着一边飘
     # 勾了「居中」就钉在屏幕中间（上下仍按拖动位置），否则围绕拖动位置的中心伸缩
@@ -1261,12 +1246,10 @@ public class LyricWin32 {
     [LyricWin32]::ApplyLevel($script:hwnd, [string]$c.zorder)
     $win.ResizeMode = [System.Windows.ResizeMode]::NoResize; $grip.Visibility = 'Collapsed'
 
-    Write-Log ('style ex=' + $ex + ' clickThrough=' + $ct + ' zorder=' + $c.zorder + ' source=' + $c.source + ' layout=' + $c.layout)
   }
 
   $win.Add_SourceInitialized({
     $script:hwnd = (New-Object System.Windows.Interop.WindowInteropHelper $win).Handle
-    Write-Log ('hwnd=' + $script:hwnd)
     & $applyStyle
   })
 
@@ -1292,8 +1275,7 @@ public class LyricWin32 {
       & $repaint
       $fs = 0
       if ($hostLyric.Children.Count -gt 0) { $fs = [int]$hostLyric.Children[0].FontSize }
-      Write-Log ('resize -> ' + [int]$win.Width + 'x' + [int]$win.Height + ' lyricFont=' + $fs)
-    } catch { Write-Log ('resize repaint error: ' + $_.Exception.Message) }
+    } catch {}
   })
   $win.Add_SizeChanged({
     if ($script:hwnd -eq [IntPtr]::Zero) { return }
@@ -1312,7 +1294,7 @@ public class LyricWin32 {
         if ($st -ne $script:confStamp) {
           $script:confStamp = $st
           $nc = Get-Conf
-          if (-not $nc.on) { Write-Log 'conf on=false -> exit'; $win.Close(); return }
+          if (-not $nc.on) {$win.Close(); return }
           $oldLayout = [string]$c.layout
           $relayout = ([string]$nc.layout -ne [string]$c.layout) -or ([string]$nc.source -ne [string]$c.source)
           $needFlow = ([string]$nc.layout -ne [string]$c.layout) -or ([bool]$nc.showBar -ne [bool]$c.showBar) -or ([string]$nc.label -ne [string]$c.label)
@@ -1322,7 +1304,6 @@ public class LyricWin32 {
           if (([bool]$c.showBg -ne $wasBgOn) -or ([string]$c.background -ne $wasBg)) {
             # 文字垫底是建窗时按「有没有背景」定的，只有重开窗口才能一起改过来
             Save-Geom $script:myLayout $win.Left $win.Top $win.Width $win.Height
-            Write-Log ('bg changed showBg=' + [bool]$c.showBg + ' bg=' + [string]$c.background + ', exit for restart')
             $win.Close(); return
           }          $bar2 = ([string]$c.layout -ne 'column')
           if ($needFlow) {
@@ -1355,7 +1336,6 @@ public class LyricWin32 {
           if ([string]$c.layout -ne $oldLayout) {
             # 横版、竖排各是一套窗口：版式一变就把自己关掉，由上层按另一套几何重开
             Save-Geom $script:myLayout $win.Left $win.Top $win.Width $win.Height
-            Write-Log ('layout changed ' + $oldLayout + ' -> ' + [string]$c.layout + ', exit for restart')
             $win.Close(); return
           }          & $applyStyle
           $script:textBgOn = if ($null -ne $c.textBg) { [bool]$c.textBg } else { $false }
@@ -1368,7 +1348,6 @@ public class LyricWin32 {
             $win.Left = [Math]::Round($wa.X + ($wa.Width - [double]$win.Width) / 2)
             $script:anchorCx = [double]$win.Left + [double]$win.Width / 2
           }
-          Write-Log 'config reloaded'
         }
       }
 
@@ -1385,9 +1364,8 @@ public class LyricWin32 {
             if ($script:bgc) { $border.Background = [System.Windows.Media.BrushConverter]::new().ConvertFromString([string]$script:bgc) }
             else { $border.Background = [System.Windows.Media.Brushes]::Transparent }
             & $repaint
-            Write-Log ('theme changed -> repaint')
           }
-        } catch { Write-Log ('theme watch error: ' + $_.Exception.Message) }
+        } catch {}
       }
 
       $g = ([string]$script:myLayout) + '|' + [int]$win.Left + ',' + [int]$win.Top + ',' + [int]$win.Width + ',' + [int]$win.Height
@@ -1418,7 +1396,7 @@ public class LyricWin32 {
         if ($t6 -ne '' -and [int]::TryParse($t6, [ref]$d6) -and $d6 -ge 0 -and $d6 -lt 8000) { $script:aiFileDelay = [int]$d6 }
       }
 
-      if ($l0 -eq '__EXIT__') { Write-Log 'got __EXIT__'; $win.Close(); return }
+      if ($l0 -eq '__EXIT__') {$win.Close(); return }
       if ($l0 -eq '__HIDE__') {
         $hostLyric.Children.Clear(); $hostSpeak.Children.Clear()
         $script:lyric = ''; $script:speak = ''; $script:ai = ''; $script:tr = ''
@@ -1429,16 +1407,14 @@ public class LyricWin32 {
 
       $ns = Get-Style $c
       $changed = $false
-      if ($l0 -ne $script:lyric) { $script:lyric = $l0; $changed = $true; $script:slide = $true; Write-Log ('lyric[' + $l0.Length + ']=' + $l0) }
+      if ($l0 -ne $script:lyric) { $script:lyric = $l0; $changed = $true; $script:slide = $true;}
       # 歌词清空＝换歌/放完，宽度重置，下一首重新长
       if ($l0 -eq '') { $script:songW = 0 }
-      if ($l1 -ne $script:speak) { $script:speak = $l1; $changed = $true; Write-Log ('next[' + $l1.Length + ']=' + $l1) }
-      if ($t5 -ne $script:tr) { $script:tr = $t5; $changed = $true; Write-Log ('tr[' + $t5.Length + ']=' + $t5) }
-      if ($l2 -ne $script:ai) { $script:ai = $l2; $changed = $true; Write-Log ('ai[' + $l2.Length + ']=' + $l2) }
+      if ($l1 -ne $script:speak) { $script:speak = $l1; $changed = $true;}
+      if ($t5 -ne $script:tr) { $script:tr = $t5; $changed = $true;}
+      if ($l2 -ne $script:ai) { $script:ai = $l2; $changed = $true;}
       if ($changed) { & $repaint }
     } catch {
-      Write-Log ('tick error: ' + $_.Exception.Message)
-      Write-Log ('  at ' + (($_.ScriptStackTrace) -replace "`r`n", ' | '))
     }
   })
   $timer.Start()
@@ -1474,7 +1450,6 @@ public class LyricWin32 {
         if ($elapsed -ge ($delay + $dur + 400)) {
           if (-not $script:aiDone) {
             $script:aiDone = $true
-            Write-Log ('ai done at ' + [int]$elapsed + 'ms / delay ' + [int]$delay + ' + end ' + [int]$dur)
             & $aiVis 'Collapsed'
             & $repaint
           }
@@ -1560,15 +1535,10 @@ public class LyricWin32 {
         if ($v -eq $PID) { Remove-Item -LiteralPath $script:pidFile -Force -ErrorAction SilentlyContinue }
       }
     } catch { }
-    Write-Log 'window closed'
   })
 
-  Write-Log ('show at ' + [int]$win.Left + ',' + [int]$win.Top + ' size=' + [int]$win.Width + 'x' + [int]$win.Height + ' layout=' + $c.layout)
   $win.ShowDialog() | Out-Null
-  Write-Log '--- exit ---'
 }
 catch {
-  Write-Log ('FATAL: ' + $_.Exception.GetType().Name + ': ' + $_.Exception.Message)
-  Write-Log ('stack: ' + $_.ScriptStackTrace)
   exit 1
 }

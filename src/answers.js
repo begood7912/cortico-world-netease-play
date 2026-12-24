@@ -7,18 +7,18 @@
  *   2）他真选了某一项时那条事件的正文到底怎么写，也需要一份原始样本才敢写匹配。
  *
  * 只做两件事，都不改播放：
- *   - 把所有 `desktop-pet.answer` 的原始正文追加进 `data/answer-log.jsonl`（排错用）
+ *   - 把所有 `desktop-pet.answer` 的原始正文记进日志（`data/log/app.log`，scope=answer；排错用）
  *   - 认出是「关掉了提问」且属于我们那次（正文里有「要放歌」）时，回调 `onAnswer`
  *
  * 别的世界也在弹气泡，所以「是不是我们那次」靠标题文本判 —— 我们那版标题写的是「要放歌吗？」。
  */
 import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { state } from './store.js';
+import { external } from './log.js';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const LOG = state('answer-log.jsonl');
 
 /** 我们弹的那版气泡标题里一定有这三个字。 */
 const ASK_HINT = '要放歌';
@@ -106,7 +106,7 @@ let cursor = null;
 
 function log(rec) {
   try {
-    appendFileSync(LOG, `${JSON.stringify(rec)}\n`, 'utf8');
+    external('answer', String((rec && rec.kind) || 'rec'), rec || {});
   } catch { /* 写不了就不写，不能影响采样 */ }
 }
 
@@ -230,4 +230,4 @@ export function stopAnswerWatch() {
   }
 }
 
-export const PATHS = { LOG, TICK_MS };
+export const PATHS = { TICK_MS };

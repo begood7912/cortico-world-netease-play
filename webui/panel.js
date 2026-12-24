@@ -2884,7 +2884,7 @@ export default {
             const want = fmtClock(next);
             if ((cell.textContent || '') !== want) { cell.textContent = want; painted++; }
           }
-          /* 排错用：后端把它记进 data/log/panel-durs.log（看它是跑了没命中，还是压根没跑） */
+          /* 排错用：后端把它记进 data/log/app.log（scope=panel；看它是跑了没命中，还是压根没跑） */
           try { await ctx.invoke('durDelta', [{ since: durVer, probe: { cells: cells.length, titled, hit, painted } }]); } catch { /* 记不上不影响 */ }
         }
 
@@ -4582,7 +4582,7 @@ const paintModeIco = (mode) => {
         const progVal = el('span', 'np-ctl-v', '—');
         progWrap.append(progLabel, prog, progVal);
         /* 3.0.5（用户口径）：下载按钮就放在播放进度条**后面**。
-           存本机（data/downloads），MP3/FLAC 自动写标题/歌手/专辑/封面；
+           存本机下载目录（设置里的 dlDir，默认 D:\陪听mp3），MP3/FLAC 自动写标题/歌手/专辑/封面；
            走直链下载，不吃客户端下载次数。下载跑后台 job，按钮上直接显百分比。 */
         const btnDl = el('button', 'np-ctl-btn np-ctl-dl np-ctl-ico');
         btnDl.append(ico(ICO_DL, 18));
@@ -8546,7 +8546,7 @@ ctl.append(srcRow, btnRow, altRow, volWrap, progWrap);
                 next: zh ? '以为翻过这座山丘' : 'Thought I crossed the hill',
                 ai: zh ? '她说：这一句我挺喜欢的' : 'She says: I like this line',
               });
-              status.textContent = r && r.running ? (zh ? '已拉起窗口，看屏幕' : 'Window up') : (zh ? '窗口没起来，看 data\\lyricwin.log' : 'Not started');
+              status.textContent = r && r.running ? (zh ? '已拉起窗口，看屏幕' : 'Window up') : (zh ? '窗口没起来：把“歌词窗”开关关一下再打开' : 'Not started');
             } catch (e) {
               status.textContent = String((e && e.message) || e);
             }

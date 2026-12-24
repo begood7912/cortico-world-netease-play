@@ -863,7 +863,7 @@ export class NeteasePlayWorld {
     /* 0.17.66：开口失败不再是无声的。
        以前 `sayIdle` 里任何一处抛异常，都被采样器的 `.catch(()=>{})` 吞掉：
        表现就是「安静到点了，但桌宠一声不出、也没有三个选项的窗口」，日志里一行线索都没有。
-       现在到点后把「没开口的原因」落进 events.jsonl（`idle.skip`），能一眼看出卡在哪道闸。 */
+       现在到点后把「没开口的原因」记进统一日志（`idle.skip`，scope=idle），能一眼看出卡在哪道闸。 */
     setIdleSayer(async (info) => {
       const r = await this.sayIdle(info);
       if (!r || r.ok === false) {

@@ -13,10 +13,11 @@
  * 下载跑在后台 job 里（一首 320k 约 10MB，几秒），面板 0.9 秒读一次进度 ——
  * 和酷狗卡那个 MPV 下载同一套做法，invoke 不会因为下载卡住而超时。
  */
-import fs, { appendFileSync } from 'node:fs';
+import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
-import { DATA_DIR, LOG_DIR, ensureDir } from './store.js';
+import { DATA_DIR, ensureDir } from './store.js';
+import { external } from './log.js';
 import { neteaseUrl, neteaseCandidates, kugouUrl } from './playlink.js';
 import { qqVkey, qqTierOf } from './qqpanel.js';
 import { getNeteaseCookie, neteaseTierOf } from './neteasepanel.js';
@@ -24,14 +25,11 @@ import { findLocalSong } from './localplay.js';
 
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/146.0.0.0 Safari/537.36';
 
-/* 3.0.11：下载链路落一份日志到 data/log/dl.log。
-   搜索页那三个「下载」是在渲染进程里点的，出问题时界面上只剩「0% 准备中」，
-   看不到到底卡在哪一步（按名搜空 / 取链失败 / 写盘失败），事后无从查。
-   每步都记一行，出问题直接看这个文件。 */
+/* 3.0.11：下载链路记录每卡一步（按名搜空 / 取链失败 / 写盘失败），
+   现在统一进 `data/log/app.log`（scope=download），不再单独开 dl.log。 */
 function dlog(msg) {
   try {
-    ensureDir(LOG_DIR);
-    appendFileSync(path.join(LOG_DIR, 'dl.log'), `${new Date().toISOString()} ${msg}\n`, 'utf8');
+    external('download', 'step', { msg: String(msg) });
   } catch { /* 日志写不进去不能影响下载 */ }
 }
 /* 0.2.50 的教训：网易云直链主机节点会 403，同一串 path/query/authSecret 换节点就能 206。

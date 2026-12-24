@@ -251,7 +251,32 @@ async function api(method, path, { query = {}, body = null, timeoutMs = 12000, s
 
 let cookieMemo = { at: 0, header: '' };
 
-export async function cookieHeader(force = false) {
+/* 4.0.40（用户口径）：cookie 中转文件全盘只留一个固定名，读完把内容改写成空（不删文件）；
+ * 老版本按 pid 拷出的空壳（qishui-cookies-<pid>.db）启动时清一次。 */
+const COOKIE_TMP = join(DATA_DIR, 'qishui-cookies.tmp.db');
+let cookieSwept = false;
+function sweepCookieShells() {
+  if (cookieSwept) return;
+  cookieSwept = true;
+  try {
+    for (const n of readdirSync(DATA_DIR)) {
+      if (/^qishui-cookies-.*\.db$/.test(n) && n !== 'qishui-cookies.tmp.db') {
+        try { unlinkSync(join(DATA_DIR, n)); } catch { /* 被占用就下次再说 */ }
+      }
+    }
+  } catch { /* 目录读不了就算了，别拖住主流程 */ }
+}
+
+/* 并发只读一次：多个请求同时要 cookie 时排成一队，共用一个中转文件。 */
+let cookiePending = null;
+export function cookieHeader(force = false) {
+  if (!force && cookieMemo.header && Date.now() - cookieMemo.at < 60 * 1000) return Promise.resolve(cookieMemo.header);
+  if (cookiePending) return cookiePending;
+  cookiePending = doCookieHeader(force).finally(() => { cookiePending = null; });
+  return cookiePending;
+}
+
+async function doCookieHeader(force = false) {
   if (!force && cookieMemo.header && Date.now() - cookieMemo.at < 60 * 1000) return cookieMemo.header;
   const file = cookiePath();
   if (!file) return cacheHeader();
@@ -261,8 +286,8 @@ export async function cookieHeader(force = false) {
   let rows = [];
   try {
     const { DatabaseSync } = await import('node:sqlite');
-    const copy = join(DATA_DIR, `qishui-cookies-${process.pid}.db`);
     ensureDir(DATA_DIR);
+    sweepCookieShells();
     /* 4.0.30：客户端在跑时会把 Cookies 独占锁住（EBUSY），等一会儿再试两次。 */
     let raw = null;
     for (let i = 0; i < 10 && !raw; i += 1) {
@@ -271,11 +296,16 @@ export async function cookieHeader(force = false) {
       }
     }
     if (!raw) return cacheHeader();
-    writeFileSync(copy, raw);
-    const db = new DatabaseSync(copy, { readOnly: true });
-    rows = db.prepare('select host_key,name,value,encrypted_value,length(encrypted_value) as len from cookies').all();
-    db.close();
-    try { writeFileSync(copy, ''); } catch { /* 删不掉就留着，下次覆盖 */ }
+    /* 4.0.40：中转文件固定一个名，读完把内容改写成空 —— 磁盘上只留这一个文件，不留明文 cookie。 */
+    writeFileSync(COOKIE_TMP, raw);
+    try {
+      const db = new DatabaseSync(COOKIE_TMP, { readOnly: true });
+      try {
+        rows = db.prepare('select host_key,name,value,encrypted_value,length(encrypted_value) as len from cookies').all();
+      } finally { db.close(); }
+    } finally {
+      try { writeFileSync(COOKIE_TMP, ''); } catch { /* 写不动就下次覆盖 */ }
+    }
   } catch { return cacheHeader(); }
   const parts = [];
   for (const row of rows) {

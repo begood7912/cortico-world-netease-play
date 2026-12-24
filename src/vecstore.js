@@ -30,7 +30,8 @@
  */
 import { existsSync, readFileSync, writeFileSync, renameSync, appendFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
-import { DATA_DIR, LOG_DIR, ensureDir, readJson, writeJson, logPath } from './store.js';
+import { DATA_DIR, ensureDir, readJson, writeJson } from './store.js';
+import { event } from './log.js';
 import { embedTexts } from './embed.js';
 import { SOURCES } from './playspec.js';
 
@@ -542,9 +543,7 @@ export async function warmVectors(cfg, songs) {
     }
     const ms = Date.now() - t0;
     try {
-      ensureDir(LOG_DIR);
-      appendFileSync(logPath('vec.log'),
-        `${new Date().toISOString()} warm 差额=${miss.length} 已算=${n} 命中=${hit} 用时=${ms}ms\n`, 'utf8');
+      event('vec.warm', { miss: miss.length, done: n, hit, ms });
     } catch { /* 日志写不了无所谓 */ }
     return { n, ms, hit, miss: miss.length };
   })().finally(() => { warmInflight = null; warmKey = ''; });

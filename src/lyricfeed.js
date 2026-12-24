@@ -50,8 +50,10 @@ let startedAt = 0;
  */
 export function lyricAi(text, holdMs = AI_HOLD_MS, speakMs = 0, delayMs = 0) {
   const t = String(text == null ? '' : text).replace(/[\r\n]+/g, ' ').trim();
-  // 整句一次写进文本文件，逐字/裁左贴右都由窗口那边按 16ms 帧自己做
-  aiText = t.length > 120 ? `${t.slice(0, 119)}…` : t;
+  /* 4.0.40：不再截断。120 字上限是「AI 行只有一行、不换页」那会儿的保险；
+     现在已经按宽度切屏逐屏替换，整句多长都能吐完。语音本来也不截，
+     文字截了就会出现「声音还在念、字到 120 字就没了」的假不同步。 */
+  aiText = t;
   const hold = Math.max(1000, Number(holdMs) || AI_HOLD_MS);
   aiMs = aiText ? Math.max(0, Math.round(Number(speakMs) || 0)) : 0;
   aiDelay = aiText ? Math.max(0, Math.min(8000, Math.round(Number(delayMs) || 0))) : 0;

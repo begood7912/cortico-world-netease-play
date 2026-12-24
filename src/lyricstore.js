@@ -15,7 +15,9 @@ import { join } from 'node:path';
 import { DATA_DIR, cachePath, ensureDir, readJson, songKey, writeJson } from './store.js';
 import { DL_DIR_DEFAULT, normDir } from './download.js';
 
-const SOURCES = new Set(['netease', 'kugou', 'qq']);
+/* 4.0.40：汽水也进缓存夹。此前 normSource 不认 'qishui' 会回落成 'netease'，
+   汽水歌词被以 netease__ 名义存盘，与同歌名的网易云缓存互相覆盖。 */
+const SOURCES = new Set(['netease', 'kugou', 'qq', 'qishui']);
 const BAD = /[\\/:*?"<>|\r\n\t]/g;
 
 /** 老版本的歌词夹：只用来搬家，之后不再写。 */

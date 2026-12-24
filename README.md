@@ -160,19 +160,18 @@ webui/            客户端面板（panel.js + panel.css）
 也不需要——它们只用于改代码时自查。
 
 ```
-node local\_scratch\_t_all.mjs              # 全量：MPV 链路 + 网页版 + 纯逻辑（默认跳过客户端那一组）
-node local\_scratch\_t_all.mjs --list        # 只列清单：跑哪些、跳过哪些
-node local\_scratch\_t_all.mjs --with-client # 连客户端组（网易云/酷狗/QQ 客户端）一起跑
+node local\_scratch\_t_all.mjs            # 默认组：纯逻辑 + 只读（不切歌）
+node local\_scratch\_t_all.mjs --live     # 加上会真起播 / 要宿主在跑的那一组
+node local\_scratch\_t_all.mjs --list     # 只列清单：跑哪些、跳过哪些
 
-node local\_scratch\_t_manifest.mjs          # manifest 分层/归属/对端声明
-node local\_scratch\_t_source.mjs            # 来源开关：翻译、门控、天气只读缓存
-node local\_scratch\_t_schema.mjs            # 设置项 schema
+node local\_scratch\_t_schema.mjs         # 设置项 schema：键表 / 默认值 / 区间
+node local\_scratch\_t_proc.mjs           # 进程外壳 / 子进程参数
+node local\_scratch\_t_pool5.mjs          # 评论池 5 条、每遍 5 选 1、她的话作废
 ```
 
-客户端那一组（`_t_addplay` / `_t_fast` / `_t_smoke` / `_t_kugou_vip*` / `_t_qq_client*` / `_t_qq_sign*` 等 15 个）
-需要音乐客户端本身开着才能跑，那块代码长期稳定、平时不动，所以全量默认不跑。
-
-`_t_source.mjs` 默认不碰 `data/`；要在本包目录里跑「设置页切换」那一段，设 `NCM_TEST_LIVE=1`。
+2026-12-23 梳理过一轮：12 月那批逐 bug 的临时探针（324 个）已归档删除，只留 13 个还对得上当前代码的
+（清单见 `local\_scratch\README.md`）。跑之前会自动把会被写到的数据文件备份到 `_scratch\_guard\`，
+跑完还原，不会把本机曲库和听歌流水写脏。
 
 发布流程（含这些命令的完整顺序）见 `PUBLISH.md`。
 

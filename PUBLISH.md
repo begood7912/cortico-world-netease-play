@@ -91,14 +91,15 @@ D:\Dev\node\node.exe --check src\proc.js
 D:\Dev\node\node.exe --check py\fastplay.js
 D:\Dev\node\node.exe --check webui\panel.js
 & 'C:\Users\begoo\AppData\Local\Programs\Python\Python312\python.exe' -m py_compile py\addplay.py
-D:\Dev\node\node.exe local\_scratch\_t_all.mjs   # 全量回归：一次跑完所有 _t_*.mjs，末尾看「全部通过」
+D:\Dev\node\node.exe local\_scratch\_t_all.mjs   # 默认组（纯逻辑 + 只读，不切歌）：末尾看「全部通过」
+D:\Dev\node\node.exe local\_scratch\_t_all.mjs --live   # 发版前再补一次会真起播的那组
 D:\Dev\node\npm.cmd pack --dry-run              # 末尾看 total files / package size
 ```
 
 **测试脚本只在开发机上，不进仓库、也不进 npm 包**（`.gitignore` 里 `_t_*`、`_probe_*`、
 `local/` 全挡着；发布包 `files` 白名单里也没有它们）。全部脚本放在 `local\_scratch\`，
 在开发目录下用 `local\_scratch\` 前缀调用。`_t_all.mjs` 是全量入口：**只在这一步跑**，
-平时改一行只跑相关的那一个，别每次改动都全跑一遍（200 多个文件，一次好几分钟）。
+平时改一行只跑相关的那一个，别每次改动都全跑一遍（2026-12-23 梳理后只剩 13 个，默认组十几秒）。
 
 网页探针 / 一次性实验脚本统一用 `_probe_*` 前缀：`_t_all` 只扫 `_t_*.mjs`，`_probe_*` 不会被它跑。
 
@@ -106,30 +107,29 @@ D:\Dev\node\npm.cmd pack --dry-run              # 末尾看 total files / packag
 
 | 改了什么 | 跑哪个 |
 |---|---|
-| 酷狗取链 / 登录态 / 酷狗卡 | `_t_kugou_state.mjs` |
-| 点歌快路径（`py\fastplay.js`） | `_t_fast.mjs`（要网易云客户端在跑） |
-| 点歌慢路径（`py\addplay.py`） | `_t_addplay.mjs`（dry-run，不真加歌） |
-| 歌名 → ID 解析 / 解析失败计数 | `_t_songid.mjs`、`_t_track.mjs` |
-| 听歌记录 / 脏数据清理 | `_t_prune.mjs`、`_t_store.mjs` |
-| 接力挑歌 / 接受判定 / 切歌判定 | `_t_offer.mjs`、`_t_offer_click.mjs`、`_t_sametrack.mjs` |
-| 安静时间 / 空闲 / 微信 | `_t_quiet.mjs`、`_t_idle_floor.mjs`、`_t_idle_wx.mjs`、`_t_wx.mjs` |
-| 语音 / TTS | `_t_tts.mjs`、`_t_edge.mjs` |
-| 设置项 / 模块清单 / 文案 | `_t_schema.mjs`、`_t_manifest.mjs`、`_t_strings.mjs` |
+| 设置项 schema / 键表 / 区间 | `_t_schema.mjs` |
 | 进程外壳 / 子进程参数 | `_t_proc.mjs` |
-| 来源 / 天气缓存 | `_t_source.mjs` |
-| world 引用 / describe.json | `_t_world_refs.mjs`、`_t_describe.mjs` |
-| 日志 / 事件 | `_t_log.mjs`、`_t_events.mjs` |
-| 用户动作 / 接管 | `_t_useraction.mjs`、`_t_takeover.mjs` |
+| 硬控制命令（下一首 / 换一首 / 暂停…）路由 | `_t_nextreco.mjs` |
+| 评论池 5 条 / 每遍 5 选 1 / 她的话作废 | `_t_pool5.mjs` |
+| QQ 音乐安装目录定位 | `_t_qqfind.mjs` |
+| 单首取直链耗时（三源） | `_t_link_time.mjs` |
+| 汽水解密代理（字节数 / 整曲耗时） | `_t_qsproxy_len.mjs`、`_t_qsproxy_speed.mjs` |
+| 播放态快照（歌名/歌手/进度/音源） | `_t_half.mjs`、`_t_snap10.mjs`（live） |
+| 身份整对（MPV 报新曲、队列还指旧曲） | `_t_identity_pair.mjs`（live） |
+| 汽水整曲能不能放完 | `_t_qsplay_verify.mjs`（live） |
+| QQ 登录态 → 换直链 | `_t_qq_chain.mjs`（live，会写配置） |
 
-**网易云**目前没有单独的功能测试（账号/直链都挂在宿主和客户端上），改这块就 `_t_smoke.mjs`
-（需要宿主在跑、客户端开着）配合手动点一首验证；发版前的全量仍然会覆盖到 `_t_proc` 等间接路径。
+**没被表覆盖的改动**（账号、点歌快/慢路径、听歌记录、接力判定、安静/空闲、TTS、网易云客户端）
+现在没有常驻用例了 —— 2026-12-23 把逐 bug 的临时探针全部归档删除。要验这类改动就：
+改完手工点一首歌走一遍真实链路，再 `_t_all.mjs --live` 跑 `_t_half` / `_t_identity_pair` 看播放态对不对。
+不要再为了一个 bug 长期囤探针：问题修完就删，要留就先在 `_scratch\README.md` 的表里登记一行。
 
 ```powershell
-D:\Dev\node\node.exe local\_scratch\_t_all.mjs kugou   # 只跑文件名含 kugou 的
-D:\Dev\node\node.exe local\_scratch\_t_kugou_state.mjs # 直接跑单个
+D:\Dev\node\node.exe local\_scratch\_t_all.mjs qq       # 只跑文件名含 qq 的
+D:\Dev\node\node.exe local\_scratch\_t_qqfind.mjs       # 直接跑单个
 ```
 
-`_t_fast.mjs` 是快路径负例（搜不存在的歌 → `ok:false` 属正常）；`_t_all.mjs` 只看退出码，不用逐个人眼判。
+`_t_all.mjs` 只看退出码，不用逐个人眼判；默认组跑前会把会被写到的数据文件备份到 `_scratch\_guard\`、跑完还原。
 
 ### 2. 升版本号
 
@@ -139,11 +139,22 @@ D:\Dev\node\node.exe local\_scratch\_t_kugou_state.mjs # 直接跑单个
 (Get-Content package.json -Raw) -replace '"version": "旧版本"','"version": "新版本"' | Set-Content package.json -NoNewline -Encoding utf8
 ```
 
-### 3. 发布（默认直发）
+### 3. 出包 + 发布（默认直发）
+
+**先出包，别再直接从仓库 publish**——日志不再剥离（发布包与开发包同一套：全部日志集中进 `data/log/app.log`，只留 4 天，规则见 `docs/日志规则.md`）。出包仍走脚本：
 
 ```powershell
 cd D:\Dev\coopanion-world-netease-play
-D:\Dev\node\npm.cmd publish --userconfig='C:\Users\begoo\.npmrc-npmjs' --registry https://registry.npmjs.org --access public
+D:\Dev\node\node.exe tools\make-package.mjs
+```
+
+报告里 `forbidden_hits` 和 `syntax_errors` **必须都是 0**，产物是 `dist\cortico-world-netease-play-<版本>.tgz`（约 1.6MB / 155 文件）。
+这一步做的事：照 `files` 白名单铺一份（含 `docs/日志规则.md`）→ 扫成品（见到旧的多文件日志名或 `--log-file` 就报错）→ 逐个 `node --check` → `npm pack`。
+
+再发布这个 tgz：
+
+```powershell
+D:\Dev\node\npm.cmd publish dist\cortico-world-netease-play-<版本>.tgz --userconfig='C:\Users\begoo\.npmrc-npmjs' --registry https://registry.npmjs.org --access public
 ```
 
 **直发是实测可行的，别再当成「必然 E403」：**

@@ -44,7 +44,7 @@ export const MANIFEST = [
   // L1 接口层
   { id: 'index', layer: 'L1', status: 'current', kind: 'internal', entry: ['index.js', 'world.js', 'events.js', 'envprompt.js'], affects: ['panel', 'settings', 'chain', 'cards', 'reco', 'account', 'voice'], note: '包入口与装配；events.js 是事件自描述的唯一真源（推送与 describe 共用）；envprompt.js 启动时把宿主那份 worlds\\netease-play\\ENV_PROMPT.md 副本对齐成包内这份（备份后覆盖），解决「包改了、宿主还读旧说明」' },
   { id: 'tools', layer: 'L1', status: 'current', kind: 'internal', entry: ['tools.js', 'lastsongs.js'], affects: ['chain', 'account'], note: '工具 handler 与结果格式化；lastsongs.js 记最近一次列榜结果（TTL 10 分钟），让「放第一首/放某首」按榜单 id 直取' },
-  { id: 'intent', layer: 'L1', status: 'current', kind: 'mixed', endpoints: ['model'], entry: ['intent.js'], affects: ['chain', 'voice', 'panel'], note: '两个语义入口 netease_do / netease_help：硬规则 + 43 项能力 195 条例句的 1024 维向量路由（bge-m3，本地 Ollama），命中后转给内部 handler；向量缓存 data\\intent-vec.json、路由日志 data\\intent.log' },
+  { id: 'intent', layer: 'L1', status: 'current', kind: 'mixed', endpoints: ['model'], entry: ['intent.js'], affects: ['chain', 'voice', 'panel'], note: '两个语义入口 netease_do / netease_help：硬规则 + 43 项能力 195 条例句的 1024 维向量路由（bge-m3，本地 Ollama），命中后转给内部 handler；向量缓存 data\\intent-vec.json、路由记录进 data\\log\\app.log（scope=intent）' },
   { id: 'panel', layer: 'L1', status: 'current', kind: 'internal', entry: ['panel.js'], affects: ['panel'], note: '面板四个页签的快照，只读' },
 
   // L2 业务层
@@ -71,7 +71,7 @@ export const MANIFEST = [
     { id: 'search', layer: 'L3', status: 'current', kind: 'internal', entry: ['searchpanel.js', 'chartcat.js', 'chartsnap.js', 'chartcovers.js', 'chartrise.js', 'crossup.js', 'playlistpanel.js', 'playlistcache.js', 'playlistlast.js'], affects: ['panel'], note: '音乐搜索页后端：榜单目录（三家人家接口现取，带封面/更新周期/曲目数，chartcat.js）、榜封面存本地（chartcovers.js，149 张约 1.1 MB，只补缺不刷新）、全部榜每小时四段快照（chartsnap.js，今日 24 时版 / 近 7 日 / 上周 7 日 / 更早按周留 4 周）；chartrise.js 比「上一整点 vs 这一整点」挑出每小时冲得最狠的那首（只读盘上的快照，不联网），risepick.js 是安静推歌的涨幅挑选；playlistpanel.js 是歌单页后端（四源搜歌单/取曲目/起播），playlistcache.js 存搜索词与整页快照，playlistlast.js 存上次打开/播放的歌单；旧的 searchpanel.js 只留历史' },
   /* 3.0.5（用户口径）：此刻页进度条后面那颗「下载」—— 直链存本机 MP3/FLAC。
      取链复用 netease 那块（neteaseUrl），这里只管下载、校验、写标签、落盘。 */
-  { id: 'download', layer: 'L3', status: 'current', kind: 'mixed', endpoints: ['netease'], entry: ['download.js'], affects: ['panel'], note: '下载当前这首：直链多 CDN 重试 + 大小校验 + ID3v2.3/FLAC 标签与封面，落 data/downloads，后台 job 报进度' },
+  { id: 'download', layer: 'L3', status: 'current', kind: 'mixed', endpoints: ['netease'], entry: ['download.js'], affects: ['panel'], note: '下载当前这首：直链多 CDN 重试 + 大小校验 + ID3v2.3/FLAC 标签与封面，落到设置里的下载目录（dlDir，默认 D:\陪听mp3），后台 job 报进度' },
   { id: 'audioout', layer: 'L3', status: 'current', kind: 'endpoint', endpoints: ['proc'], entry: ['audioout.js'], affects: ['panel', 'chain'], note: '原生 C++/WASAPI 系统输出端点峰值探测：任意声卡有声就不算安静，输入不参与' },
   { id: 'py', layer: 'L3', status: 'current', kind: 'endpoint', endpoints: ['proc'], entry: ['python.js', 'proc.js', 'nowplaying.js', 'progress.js', 'detach.js', 'launchgate.js'], affects: ['chain', 'account', 'voice'], note: '子进程统一外壳（proc.js 参数表）与 SMTC 读取；detach.js 是所有外部进程的脱钩口径（cwd 与宿主目录分离、env 去 ELECTRON_*）' },
   { id: 'model', layer: 'L3', status: 'current', kind: 'endpoint', endpoints: ['model'], entry: ['ollama.js', 'embed.js', 'cloudpanel.js'], affects: ['cards', 'reco'], note: '本机与云端模型、显存模式、向量' },
@@ -98,7 +98,7 @@ export const MANIFEST = [
   { id: 'identity', layer: 'L3', status: 'current', kind: 'mixed', endpoints: ['kugou'], entry: ['identity.js'], affects: ['panel', 'chain', 'account'], note: '播放记录身份校验：hash 串歌时不信旧歌手，按歌名反查正式原唱' },
   { id: 'schema', layer: 'L4', status: 'current', kind: 'internal', entry: ['settingspanel.js', 'prompts.js', 'settings.schema.js', 'quietHours.js'], affects: ['settings'], note: '40+ 个键的类型、默认值、白名单；安静时间的窗口判定' },
   { id: 'strings', layer: 'L4', status: 'current', kind: 'internal', entry: ['strings.js'], affects: ['panel', 'settings'], note: '全部说明文字，一张表 + 固定 ID（已收设置页 30 项 · 60 个 ID）' },
-  { id: 'log', layer: 'L4', status: 'current', kind: 'internal', entry: ['log.js'], affects: ['panel', 'chain', 'cards', 'reco'], note: '事件统一信封 {at, type, ...}（data/log/events.jsonl）；对端失败另走 data/log/external.log' },
+  { id: 'log', layer: 'L4', status: 'current', kind: 'internal', entry: ['log.js'], affects: ['panel', 'chain', 'cards', 'reco'], note: '全项目唯一日志出口：一行一条 JSON 写进 data/log/app.log（at/level/scope/type），只留 4 天；规则见 docs/日志规则.md' },
 ];
 
 const BY_ID = new Map(MANIFEST.map((b) => [b.id, b]));

@@ -14,7 +14,7 @@
  *   单行 __EXIT__ 退出   __HIDE__ 隐藏
  */
 import { spawn, execSync } from 'node:child_process';
-import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync, mkdirSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { PKG_ROOT } from './proc.js';
 import { external } from './log.js';
@@ -56,6 +56,98 @@ export const LYRIC_DEFAULTS = {
   aiSize: 14, aiColor: '#FFE9A8',
 };
 
+/* 4.0.40：配置归一化 —— 一份 schema 收住所有键的类型/范围，读和写都过它。
+   背景：themeMap 曾因「JSON 反序列化出的 PSCustomObject / 被转成有序字典」两种形态
+   读不到，改了映射不生效；同类坑（数字写成字符串、枚举写歪、颜色写中文）不该再靠
+   消费端各自兜。这里只收已知键，未知键原样保留（面板还会写 showBar / label 这类）。 */
+const CONF_SOURCES = ['netease', 'kugou', 'qq', 'qishui'];
+const CONF_LAYOUTS = ['bar', 'column'];
+const CONF_ZORDERS = ['top', 'normal', 'bottom'];
+const CONF_THEME_SLOTS = ['outline', 'bg', 'lyric', 'speak', 'ai'];
+/* 主题色板的键形如 ink / sheet-2 / chart-2 / accent-2：字母数字加连字符 */
+const CONF_THEME_KEY = /^[a-z0-9][a-z0-9-]*$/i;
+
+const isHexColor = (v) => typeof v === 'string' && /^#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(v.trim());
+
+function clampNum(v, def, min, max, int = false) {
+  if (v === null || v === undefined || v === '') return def;
+  const n = Number(v);
+  if (!Number.isFinite(n)) return def;
+  const c = Math.min(max, Math.max(min, n));
+  return int ? Math.round(c) : c;
+}
+
+/* 布尔只认真布尔：写歪（'true'、1、null）一律回默认，不去猜。 */
+function asBool(v, def) {
+  return typeof v === 'boolean' ? v : def;
+}
+
+function asColor(v, def) {
+  return isHexColor(v) ? String(v).trim().toUpperCase() : def;
+}
+
+/** themeMap：只认五个槽位，值必须像色板键；多余的槽位/空值/非字符串都回默认。 */
+export function normalizeThemeMap(raw) {
+  const out = { ...LYRIC_DEFAULTS.themeMap };
+  const src = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : null;
+  if (!src) return out;
+  for (const slot of CONF_THEME_SLOTS) {
+    const v = src[slot];
+    if (typeof v === 'string' && CONF_THEME_KEY.test(v.trim())) out[slot] = v.trim();
+  }
+  return out;
+}
+
+/** 归一化一份歌词窗配置：类型、枚举、范围、颜色、主题映射。未知键保留。 */
+export function normalizeLyricConf(raw) {
+  const src = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  const out = { ...src };
+  delete out.sources;
+
+  out.on = asBool(src.on, LYRIC_DEFAULTS.on);
+  out.layout = CONF_LAYOUTS.includes(src.layout) ? src.layout : LYRIC_DEFAULTS.layout;
+  out.source = CONF_SOURCES.includes(String(src.source || '').trim().toLowerCase())
+    ? String(src.source).trim().toLowerCase()
+    : LYRIC_DEFAULTS.source;
+  out.zorder = CONF_ZORDERS.includes(src.zorder) ? src.zorder : LYRIC_DEFAULTS.zorder;
+  out.clickThrough = asBool(src.clickThrough, LYRIC_DEFAULTS.clickThrough);
+  out.showSpeak = asBool(src.showSpeak, LYRIC_DEFAULTS.showSpeak);
+  out.showAi = asBool(src.showAi, LYRIC_DEFAULTS.showAi);
+  out.showLyric = asBool(src.showLyric, LYRIC_DEFAULTS.showLyric);
+  out.showBg = asBool(src.showBg, LYRIC_DEFAULTS.showBg);
+  out.textBg = asBool(src.textBg, LYRIC_DEFAULTS.textBg);
+  out.themeFollow = asBool(src.themeFollow, LYRIC_DEFAULTS.themeFollow);
+  out.scrollAni = asBool(src.scrollAni, LYRIC_DEFAULTS.scrollAni);
+  out.lyricRows = ['double', 'single'].includes(src.lyricRows) ? src.lyricRows : LYRIC_DEFAULTS.lyricRows;
+
+  /* 几何：null = 没记过；宽度/高度 0 = 自动 */
+  out.x = clampNum(src.x, null, -20000, 20000);
+  out.y = clampNum(src.y, null, -20000, 20000);
+  out.width = clampNum(src.width, 0, 0, 8000, true);
+  out.height = clampNum(src.height, 0, 0, 4000, true);
+
+  out.radius = clampNum(src.radius, LYRIC_DEFAULTS.radius, 0, 60, true);
+  out.padding = clampNum(src.padding, LYRIC_DEFAULTS.padding, 0, 80, true);
+  out.shadowBlur = clampNum(src.shadowBlur, LYRIC_DEFAULTS.shadowBlur, 0, 60, true);
+  out.textOpacity = clampNum(src.textOpacity, LYRIC_DEFAULTS.textOpacity, 0, 100, true);
+  out.aiOpacity = clampNum(src.aiOpacity, LYRIC_DEFAULTS.aiOpacity, 0, 100, true);
+  out.opacity = clampNum(src.opacity, LYRIC_DEFAULTS.opacity, 0, 1);
+
+  out.lyricSize = clampNum(src.lyricSize, LYRIC_DEFAULTS.lyricSize, 10, 80, true);
+  out.speakSize = clampNum(src.speakSize, LYRIC_DEFAULTS.speakSize, 10, 80, true);
+  out.aiSize = clampNum(src.aiSize, LYRIC_DEFAULTS.aiSize, 8, 60, true);
+
+  out.lyricColor = asColor(src.lyricColor, LYRIC_DEFAULTS.lyricColor);
+  out.speakColor = asColor(src.speakColor, LYRIC_DEFAULTS.speakColor);
+  out.aiColor = asColor(src.aiColor, LYRIC_DEFAULTS.aiColor);
+  out.background = String(src.background || '') === 'transparent'
+    ? 'transparent'
+    : asColor(src.background, LYRIC_DEFAULTS.background);
+
+  out.themeMap = normalizeThemeMap(src.themeMap);
+  return out;
+}
+
 let child = null;          // 当前窗口进程
 let lastText = { lyric: '', speak: '', ai: '' };
 
@@ -82,25 +174,67 @@ function writeJson(path, obj) {
 /** 当前配置（data/lyricwin.json + 默认值兜底）。旧版的 sources 三套在这里并成一套。 */
 export function lyricConfig() {
   const saved = readJson(CFG_PATH, null) || {};
-  const cfg = { ...LYRIC_DEFAULTS, ...saved };
+  const flat = { ...saved };
   /* 迁移：老配置里有 sources[音源]{lyricSize,lyricColor,...}，取当前音源那一套铺平；
      已经写了平铺键的以平铺为准。 */
   if (saved.sources && typeof saved.sources === 'object') {
     const legacy = saved.sources[saved.source] || saved.sources.netease || {};
     for (const k of ['lyricSize', 'lyricColor', 'speakSize', 'speakColor', 'aiSize', 'aiColor']) {
-      if (saved[k] === undefined && legacy[k] !== undefined) cfg[k] = legacy[k];
+      if (flat[k] === undefined && legacy[k] !== undefined) flat[k] = legacy[k];
     }
+    delete flat.sources;
   }
-  delete cfg.sources;
-  if (!['bar', 'column'].includes(cfg.layout)) cfg.layout = 'bar';
-  if (!['top', 'normal', 'bottom'].includes(cfg.zorder)) cfg.zorder = 'top';
-  if (!['netease', 'kugou', 'qq'].includes(cfg.source)) cfg.source = 'netease';
-  return cfg;
+  /* 所有读出口都过同一份归一化：类型/范围/枚举写歪的一律回默认，不等消费端兜 */
+  return normalizeLyricConf(flat);
 }
 
-/** 进程在不在（只看我们自己起的那一个）。 */
+/* 4.0.40：起窗守卫。
+   宿主重启、面板调用、独立脚本都可能来起窗，而真正只有那一个 powershell 进程能活。
+   以前 alive() 只看本进程的 child：别的入口 child=null，于是盲起一个替身，替身立刻退出 0，
+   叠起来就是「每秒一条 start / exit(0)」的重启风暴（存档日志里 12-18 一小时 3071 连）。
+   这里补两件事：
+     ① lock 文件（data\lyricwin.pid）：起窗后写 pid，退出时删；任何进程靠它认出现有窗口，不再重复起。
+     ② 退避：起窗后 4 秒内就退出的算失败，一分钟内失败 3 次就冷却一分钟，别无限补窗。 */
+const PID_PATH = join(DATA_DIR, 'lyricwin.pid');
+const SPAWN_FAIL_MS = 4000;      // 起窗后多久内退出算「没起来」
+const FAIL_WINDOW_MS = 60000;    // 失败计数的统计窗口
+const FAIL_LIMIT = 3;            // 窗口内失败几次就冷却
+const COOLDOWN_MS = 60000;
+let failAt = [];
+let cooldownUntil = 0;
+
+function pidAlive(pid) {
+  const n = Number(pid);
+  if (!n || !Number.isFinite(n)) return false;
+  try { process.kill(n, 0); return true; } catch { return false; }
+}
+
+function lockPid() {
+  try { return Number(readFileSync(PID_PATH, 'utf8').trim()) || 0; } catch { return 0; }
+}
+
+function writeLock(pid) {
+  try {
+    mkdirSync(DATA_DIR, { recursive: true });
+    writeFileSync(PID_PATH, String(pid), 'utf8');
+  } catch { /* 写不进就退化成只看 child */ }
+}
+
+function clearLock(want) {
+  try {
+    const cur = lockPid();
+    if (!cur) return;
+    if (want === undefined || Number(want) === cur) unlinkSync(PID_PATH);
+  } catch { /* 没锁文件就算了 */ }
+}
+
+/** 进程在不在：本进程起的那个，或者 lock 里记着且 pid 还活着（别的入口起的）。 */
 function alive() {
-  return !!(child && child.exitCode === null && !child.killed);
+  if (child && child.exitCode === null && !child.killed) return true;
+  const p = lockPid();
+  if (p && pidAlive(p)) return true;
+  if (p) clearLock();          // 锁里的 pid 已经没了：清掉，下次能起
+  return false;
 }
 
 /**
@@ -217,41 +351,53 @@ export function lyricSnapshot() {
 /** 合并写回。旧调用方还传 sources 的话，按当前音源并成平铺键，不再存三套。 */
 export function lyricSet(patch) {
   const cfg = lyricConfig();
-  const next = { ...cfg, ...(patch || {}) };
+  const raw = { ...cfg, ...(patch || {}) };
   if (patch && patch.sources) {
     const legacy = patch.sources[cfg.source] || patch.sources.netease || {};
     for (const k of ['lyricSize', 'lyricColor', 'speakSize', 'speakColor', 'aiSize', 'aiColor']) {
-      if (legacy[k] !== undefined) next[k] = legacy[k];
+      if (legacy[k] !== undefined) raw[k] = legacy[k];
     }
-    delete next.sources;
+    delete raw.sources;
+  }
+  /* 写入端也过同一份归一化：写歪的值当场纠回来，并把改过的键报给调用方 */
+  const next = normalizeLyricConf(raw);
+  const fixed = Object.keys(raw).filter((k) => JSON.stringify(raw[k]) !== JSON.stringify(next[k]));
+  /* 纠成默认值＝这条根本不合法（比如字号写成「巨大」）。这种情况保留用户原来的值，
+     别把设置清回默认 —— 前端控件正常不会送出这种值，能走到这里的都是异常调用。 */
+  for (const k of fixed) {
+    if (JSON.stringify(next[k]) === JSON.stringify(LYRIC_DEFAULTS[k]) && cfg[k] !== undefined) next[k] = cfg[k];
   }
 
   if (!writeJson(CFG_PATH, next)) return { ok: false, error: '写配置失败' };
   /* 横版、竖排各是一套窗口：换版式＝关掉旧窗，过一会儿按另一套记下的几何重开。
      两个窗口不并存，也不共用位置记录。 */
-  if (patch && patch.layout && patch.layout !== cfg.layout) {
+  if (next.layout !== cfg.layout) {
     lyricStop();
-    external('lyricwin', 'layout-switch', { from: cfg.layout, to: patch.layout });
+    external('lyricwin', 'layout-switch', { from: cfg.layout, to: next.layout });
     if (next.on) {
       const t = setTimeout(() => { try { lyricStart(); } catch { /* 下一轮 snapshot 会重试 */ } }, 400);
       if (t && typeof t.unref === 'function') t.unref();
     }
-    return { ok: true, conf: lyricConfig() };
+    return { ok: true, conf: lyricConfig(), fixed };
   }
   if (next.on && !alive()) lyricStart();
   if (!next.on && alive()) lyricStop();
-  external('lyricwin', 'set', { keys: Object.keys(patch || {}) });
-  return { ok: true, conf: lyricConfig() };
+  external('lyricwin', 'set', { keys: Object.keys(patch || {}), fixed });
+  return { ok: true, conf: lyricConfig(), fixed };
 }
 
 export function lyricStart() {
   if (process.platform !== 'win32') return { ok: false, error: '歌词窗只支持 Windows' };
   if (!existsSync(SCRIPT)) return { ok: false, error: `脚本不存在：${SCRIPT}` };
   if (alive()) return { ok: true, running: true, already: true };
+  if (Date.now() < cooldownUntil) {
+    return { ok: false, running: false, error: '窗口连续起不来，冷却中', cooldownSec: Math.ceil((cooldownUntil - Date.now()) / 1000) };
+  }
   writeJson(CFG_PATH, lyricConfig());
   /* 关键：lyricStop 会往文本文件写 __EXIT__，新窗口一起来就读到它自杀（表现为"关了再打开打不开"）。
      起窗前先把文件重置成当前三行文本。 */
   try { mkdirSync(DATA_DIR, { recursive: true }); writeFileSync(TXT_PATH, `${lastText.lyric}\n${lastText.speak}\n${lastText.ai}\n${lastText.aiMs || 0}\n${lastText.tr || ''}\n${lastText.aiDelay || 0}`, 'utf8'); } catch { /* 写不进就算了 */ }
+  const startedAt = Date.now();
   try {
     child = spawn(
       PS_EXE,
@@ -262,16 +408,31 @@ export function lyricStart() {
          正解＝不 detach + stdio ignore + unref：窗口独立活着，父进程照常退出。 */
       { stdio: 'ignore', windowsHide: true, cwd: PKG_ROOT },
     );
+    const pid = child.pid;
     child.on('error', (e) => {
       external('lyricwin', 'spawn-error', { error: String((e && e.message) || e) });
     });
     child.on('exit', (code) => {
-      external('lyricwin', 'exit', { code });
+      const lived = Date.now() - startedAt;
+      external('lyricwin', 'exit', { code, lived });
+      clearLock(pid);
       child = null;
+      if (lived < SPAWN_FAIL_MS) {
+        /* 起来就退：算一次失败。攒到上限就冷却一分钟，挡住「每秒补窗」的风暴。 */
+        failAt = failAt.filter((t) => Date.now() - t < FAIL_WINDOW_MS).concat(Date.now());
+        if (failAt.length >= FAIL_LIMIT) {
+          failAt = [];
+          cooldownUntil = Date.now() + COOLDOWN_MS;
+          external('lyricwin', 'spawn-cooldown', { seconds: Math.round(COOLDOWN_MS / 1000), lastCode: code });
+        }
+      } else {
+        failAt = [];
+      }
     });
     child.unref();
-    external('lyricwin', 'start', { pid: child.pid });
-    return { ok: true, running: true, pid: child.pid };
+    writeLock(pid);
+    external('lyricwin', 'start', { pid });
+    return { ok: true, running: true, pid };
   } catch (e) {
     external('lyricwin', 'spawn-failed', { error: String((e && e.message) || e) });
     return { ok: false, error: String((e && e.message) || e) };
@@ -285,6 +446,8 @@ export function lyricStop() {
   } catch { /* 写不进去就让进程自己留着 */ }
   const pid = child && child.pid;
   child = null;
+  /* lock 不在这里删：窗口读到 __EXIT__ 还会活一小会儿，等它真退了由 exit 回调按 pid 清；
+     别的进程来收窗时也交给 alive() 发现 pid 没了再清。 */
   external('lyricwin', 'stop', { pid: pid || 0 });
   return { ok: true, running: false };
 }
@@ -321,7 +484,7 @@ export function lyricHide() {
 
 /** 只改当前音源（跟播放器切换时调）。 */
 export function lyricSource(source) {
-  const s = ['netease', 'kugou', 'qq'].includes(String(source)) ? String(source) : 'netease';
+  const s = CONF_SOURCES.includes(String(source)) ? String(source) : 'netease';
   return lyricSet({ source: s });
 }
 
