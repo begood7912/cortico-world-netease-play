@@ -177,7 +177,7 @@ export function putTrack(meta = {}) {
     // 2026-12-06：计数只由 bumpPlayCount 增，补元数据（查时长/专辑）不该算听了一遍。
     playCount: Number(old.playCount) || Number(meta.playCount) || 0,
     /* 4.0.4（用户口径）：新入库**不算**已核对 —— 入库只是有了名字和 ID，对不对还没验。
-       「已核对」只由 markVerifyOk 在真核过之后写（见 needsVerify）。 */
+       4.0.41：核对已经搬到起播前（闸1 + settleSourceKey），这条注释只留作历史说明。 */
     at: old.at || new Date().toISOString(),
   };
   // 如果旧条目是按 hash 存的、现在拿到了 MixSongID，把旧 key 也保留，别让老记录丢。
@@ -391,53 +391,11 @@ export function trackDbPath() {
 }
 
 /* ---------------------------------------------------------------------------
-   4.0.4（用户口径 2026-12-06）：播放时核对，但不是每次都查。
-
-   用户原话：「这个记录不要每次都查……这首歌如果是超过一个星期没查过的时候执行一次，
-   播放的时候执行一次；如果说是一个星期以前查过的话就不做。」
-   以及：「新入库的歌也要有标记 —— 从现在开始，新入库的和以前老的，只要播放一次就都要查一次，
-   查过以后一个星期不再查。」
-
-   所以：`verifyOkAt` 是唯一依据。
-     · 没这个字段（新入库的、老的、补过元数据的）→ 待查；
-     · 有且在一周内 → 跳过；
-     · 有但超过一周 → 再查一次。
-   注意 putTrack / fillTrackDuration 都**不写**这个字段，否则补个时长就被当成「查过了」。
+   4.0.41（用户口径 2026-12-25）：`needsVerify` / `markVerifyOk` / `VERIFY_TTL_MS`
+   整套「一周一次核对 + 已核对时间戳」已删除 —— 播后核对链路取消，判错前移到起播前的
+   闸1（形状归源）+ settleSourceKey（本源核名 + 库/网回填）。
+   历史曲库里残留的 verifyOkAt / verifyNote 字段保留不动（只是不再读写判定）。
    --------------------------------------------------------------------------- */
-export const VERIFY_TTL_MS = 7 * 24 * 60 * 60 * 1000;
-
-/** 这条（这个源 + 这个 ID）现在该不该核对。返回 { need, rec, lastAt, days }。 */
-export function needsVerify(source, keys = {}, ttlMs = VERIFY_TTL_MS) {
-  const rec = getTrack(source, keys);
-  if (!rec) return { need: true, rec: null, lastAt: '', days: null };
-  const at = Date.parse(str(rec.verifyOkAt));
-  if (!at || Number.isNaN(at)) return { need: true, rec, lastAt: '', days: null };
-  const age = Date.now() - at;
-  return {
-    need: age > ttlMs,
-    rec,
-    lastAt: str(rec.verifyOkAt),
-    days: Math.floor(age / 86400000),
-  };
-}
-
-/** 核对通过（或已按核对结果改正）→ 记时间，之后一周内不再查。 */
-export function markVerifyOk(source, keys = {}, note = '') {
-  const rec = getTrack(source, keys);
-  if (!rec) return null;
-  const db = load();
-  for (const [k, v] of Object.entries(db)) {
-    if (v !== rec) continue;
-    db[k] = {
-      ...v,
-      verifyOkAt: new Date().toISOString(),
-      ...(note ? { verifyNote: note } : {}),
-    };
-    writeJson(FILE, db);
-    return db[k];
-  }
-  return null;
-}
 
 /**
  * 4.0.4（用户口径 2026-12-06）：串号就地改正 —— 旧 ID 抹掉、新 ID 写回同一条。

@@ -14,25 +14,26 @@ import { spawn, execFileSync } from 'node:child_process';
 import { dirname } from 'node:path';
 import { detachOpts } from './detach.js';
 import { launchRecent, noteLaunch } from './launchgate.js';
-import { neteaseUrl, neteaseResolve, neteaseMetaById, kugouUrl, kugouClientUrl, altAcross, tierLadder, strictPair, rankCandidate, baseTitleOf, qishuiUrl, qishuiResolve } from './playlink.js';
+import { neteaseUrl, neteaseResolve, kugouUrl, kugouClientUrl, altAcross, tierLadder, strictPair, rankCandidate, baseTitleOf, qishuiUrl, qishuiResolve } from './playlink.js';
 import { openInClient as qishuiOpenInClient, clientPresent as qishuiClientPresent, loginState as qishuiLoginState, trackDetail as qishuiTrackDetail } from './qishui.js';
 import { rememberCover, coverBatch } from './covers.js';
 import { qqSearch, qqVkey, qqTierOf, qqLoggedIn } from './qqpanel.js';
 import { markAuthLost } from './authlost.js';
 import { rememberAlt, rememberBad, altLabel } from './songalts.js';
 import { resolveIdentity } from './identity.js';
-import { fillTrackDuration, getTrack, listTracks, purgeCrossSourceId, needsVerify, putTrack } from './trackdb.js';
+import { fillTrackDuration, getTrack, listTracks, purgeCrossSourceId, putTrack } from './trackdb.js';
 import * as mpvio from './mpvio.js';
 import { markIdleAnswered } from './idle.js';
 import { clearQuiet } from './quiet.js';
 import { recordPick } from './fastplay.js';
-import { schedulePlayVerify } from './playerctl.js';
 import { logPlay } from './play.js';
-import { sourceOfBackend, deriveSong, readinessOf, readinessFor, stripPreviewTitle } from './playspec.js';
+import { sourceOfBackend, deriveSong, readinessFor, stripPreviewTitle } from './playspec.js';
 import { qqPlaySongid, qqExe } from './qqclient.js';
 import { QQ_MISS_HINT } from './qqlocate.js';
 import { kugouLocate, KUGOU_MISS_HINT } from './kugoulocate.js';
 import { songidOf, rememberMid } from './qqid.js';
+import { sanitizeFor, sourceOfItem, fits } from './sourceid.js';
+import { settleSourceKey } from './songcheck.js';
 import { findLocalSong } from './localplay.js';
 import { accountOf, accountNote, freeTier } from './acctgate.js';
 
@@ -212,6 +213,33 @@ export async function playOnce(cfg, s, by, backendId, opts = {}) {
      交给 kugouUrl 做 ID 对齐才能选到同名同歌手的那一版；但网易云的数字 id 绝不能当酷狗 ID 用。
      这段判定已收进 playspec.deriveSong（看 idSource 和 id 的形状），这里只取结果。 */
   let mixSongId = str(carried.mixSongId);
+  /* 闸1 收下来的 QQ songmid（净化后的）：QQ 分支只认它，不再直接读 carried.songmid。 */
+  let gateSongmid = str(carried.songmid);
+
+  /* 4.0.41 闸1（用户口径 2026-12-25）：起播前先把 id 归源 —— 四家各有固定形状
+     （网易云 5~10 位纯数字、酷狗 32 位十六进制 hash 或 8~10 位 MixSongID、
+      QQ 14 位字母数字混排、汽水 17~20 位纯数字），形状不属于本家的 id 一律丢掉，
+     改走「歌名 + 歌手」搜索。以前是拿到 id 就直投当前音源，于是汽水 19 位 id 被喂给网易云、
+     网易云 10 位 id 被喂给汽水，两边报的都是「取不到链」。 */
+  {
+    const gate = sanitizeFor(backendSource, {
+      id, hash, highHash, sqHash, songmid: str(carried.songmid), mixSongId,
+      qsId: str(carried.qsId),
+    });
+    if (gate.dropped.length) {
+      logPlay({
+        ev: 'idgate', backend: backendId, source: backendSource, title,
+        dropped: gate.dropped.map((d) => `${d.field}=${String(d.value).slice(0, 12)}（${d.looks}）`),
+        kept: { id: gate.id, hash: gate.hash.slice(0, 8), mixSongId: gate.mixSongId, songmid: gate.songmid },
+      });
+    }
+    id = gate.id;
+    hash = gate.hash;
+    highHash = gate.highHash;
+    sqHash = gate.sqHash;
+    mixSongId = gate.mixSongId;
+    gateSongmid = gate.songmid;
+  }
 
   /* #77（用户口径 2026-12-08）：**动手放之前先对一眼本地库** ——
      下载目录里已经有这首歌（歌名完全对上、歌手对得上）就直接标「本地已有」并把本地文件交给 MPV；
@@ -291,6 +319,46 @@ export async function playOnce(cfg, s, by, backendId, opts = {}) {
       mixSongId = '';
     }
   }
+  /* 4.0.41（用户口径 2026-12-25）：判源这一步闸1 已经做完，这里再核一次
+     「本源这个 ID 到底是不是这首歌」——拿它去问本源，名字对就直接用；
+     不对 / 压根没有 ID → 先查本地曲库，命中就用库里那条；库里没有才上网同源搜一次，
+     搜到就顺手补进曲库。四家（网易云/酷狗/QQ/汽水）同一套，不再各写一份。 */
+  {
+    const st = await settleSourceKey(c, backendSource, {
+      id, hash, highHash, sqHash, songmid: gateSongmid, mixSongId, albumId,
+    }, { title, artist, durationMs: Number(s.durMs) || 0 });
+    if (st.mismatch) {
+      logPlay({
+        ev: 'namemismatch', backend: backendId, source: backendSource, title,
+        id: st.mismatch.id, got: st.mismatch.title || '（本源查无此 ID）', gotArtist: st.mismatch.artist,
+        via: st.via || 'search',
+      });
+    }
+    if (st.via) {
+      logPlay({
+        ev: 'backfill', backend: backendId, source: backendSource, title, via: st.via,
+        id: st.id, songmid: st.songmid, hash: String(st.hash || '').slice(0, 8),
+      });
+    }
+    id = st.id;
+    hash = st.hash;
+    mixSongId = st.mixSongId;
+    gateSongmid = st.songmid;
+    /* 4.0.41（用户口径 2026-12-25）：ID 对、歌名也对，但本源标记这一源「没这首歌的版权」——
+       不取链、不搜索、不清库，就报一句「XX 没有这首歌的版权」。
+       （《晴天》netease 186016 就是这种：条目在、能查到 269 秒，可网易云没有播放权。） */
+    if (st.blocked === 'copyright') {
+      try { rememberBad(backendSource, title, artist, 'unavailable'); } catch { /* 记不上不影响提示 */ }
+      logPlay({ ev: 'play.nocopy', backend: backendId, source: backendSource, title, id: st.id });
+      const who = { netease: '网易云', kugou: '酷狗', qq: 'QQ 音乐', qishui: '汽水' }[backendSource] || '这个平台';
+      const msg = `${who}没有这首歌的版权`;
+      return {
+        ok: false, title, artist, reason: 'nocopy', origin,
+        message: msg, error: msg, ms: Date.now() - t0, backend: backendId,
+      };
+    }
+  }
+
   const song = { name: title, artist, id, hash, highHash, sqHash, albumId, mixSongId };
 
   /* 4.0.5（用户口径 2026-12-06：「时间要立即补，不是二三十秒以后」）：
@@ -385,39 +453,10 @@ export async function playOnce(cfg, s, by, backendId, opts = {}) {
         // #30/#37/#40：记账带音源 + 各家专用 id（酷狗 MixSongID，网易云 songId）
         try { recordPick({ songId: pickedId, name: bookTitle, artist: out.artist, client: backendId }); } catch { /* 记账失败不影响播放 */ }
       }
-      /* 4.0.0（用户口径）：「歌曲播放之后要补查一次，放的不对就重新核对歌名，防止数据库污染」。
-         点歌那一刻账本记的是「请求的那条」，实际放出来的是不是同一首、歌名对不对，
-         只有放起来之后才知道 —— 4.0.0 起改成轮询等到目标真起播再核对（见 playerctl.js）。 */
-      /* 2026-12-06（用户口径）：只有「我们自己库」来的记录才需要事后核对 ——
-         页面实时数据（live）源头就是准的，不去打扰；AI 来的本来就没有固定 ID。
-         2026-12-06 追加：AI 报名字命中本地曲库那次也算「库里来的」（origin 置成 db），
-         同样要核一次 —— 库里的 ID 可能串过号，放起来才知道对不对。 */
-      if (origin === 'db') {
-        const vKeys = {
-          id: pickedId,
-          hash: hash || highHash || sqHash,
-          songmid: str(r.songmid) || str(carried.songmid),
-        };
-        /* 4.0.4（用户口径 2026-12-06）：不是每次都核 —— 核过的记时间，一周内跳过；
-           新入库的一样算「没核过」，第一次播放就核一次。 */
-        const chk = needsVerify(backendSource, vKeys);
-        if (chk.need) {
-          /* wantSec 是**这条记录自己声明的时长** —— 核对时的期望值。
-             库里没记时长时，退回这次远端给的时长。 */
-          const recSec = Math.round((Number(chk.rec && chk.rec.durationMs) || 0) / 1000);
-          const wantSec = recSec || Math.round((Number(r.durationMs) || 0) / 1000);
-          schedulePlayVerify(c, backendId, {
-            title: bookTitle,
-            artist: out.artist,
-            ...vKeys,
-            mixSongId: mixSongId || str(r.mixSongId),
-            source: backendSource,
-            client: backendId,
-            preview: r.preview === true,
-            wantSec,
-          });
-        }
-      }
+      /* 4.0.41（用户口径 2026-12-25）：播后核对整条取消 —— 判错挪到起播前的核名 + 回填
+         （见 playerplay 入口的 settleSourceKey）。MPV 除 QQ 都不给 ID3 标签，
+         播后拿回来的是我们自己回填的名字，比不出对错，只会白跑轮询。
+         这里不再挂 schedulePlayVerify。 */
       markIdleAnswered();
       clearQuiet('played');
     }
@@ -644,7 +683,7 @@ export async function playOnce(cfg, s, by, backendId, opts = {}) {
       /* 0.2.69：MPV·QQ —— songmid/media_mid 在就直取，没有就先搜一次。
          榜单点歌会把 songmid 和 media_mid 一起带过来，所以正常情况这里一次网络都不用多跑。
          0.2.75：读 `carried`（已把 carry 层和顶层合过）而不是裸参 —— 只带 carry 的调用方也能命中。 */
-      let mid = str(carried.songmid);
+      let mid = gateSongmid;
       let mediaMid = str(carried.mediaMid);
       let nm = title;
       let ar = artist;
@@ -821,7 +860,9 @@ export async function playOnce(cfg, s, by, backendId, opts = {}) {
     if (backendId === 'qishui-client') {
       /* 4.0.30：汽水客户端只能「深链起播」——它自己会把窗口前置，插件这边拿不到暂停/进度。
          顺序：有数字 id 直接起播；没有就去汽水搜一版（严格对得上才放）。 */
-      let qid = /^\d{6,}$/.test(str(carried.id || carried.qsId)) ? str(carried.id || carried.qsId) : '';
+      /* 4.0.41 闸1：id 已在入口按汽水形状（17~20 位）过了一遍，这里直接用净化值，
+         不再用 6 位宽规则放行别家的数字 id。 */
+      let qid = fits('qishui', id) ? id : '';
       let nm = title;
       let ar = artist;
       let pick = null;
@@ -866,11 +907,11 @@ export async function playOnce(cfg, s, by, backendId, opts = {}) {
         if (qishuiClientPresent()) qsLogin = await qishuiLoginState();
       } catch { /* 读不到登录态按未登录提示 */ }
       const meta = await qishuiUrl(c, {
-        id: carried.id || carried.qsId, name: title, artist, durMs: Number(s.durMs) || 0,
+        id, name: title, artist, durMs: Number(s.durMs) || 0,
       }, 15000, { direct, tier: str(c && c.qishuiTier) });
       if (!meta.ok) {
         const dm = wantDur
-          ? await fillTrackDuration(c, { source: 'qishui', id: str(carried.id || carried.qsId), title, artist }, 5000)
+          ? await fillTrackDuration(c, { source: 'qishui', id: str(id), title, artist }, 5000)
           : 0;
         const loginish = !qsLogin.loggedIn;
         return finish({
@@ -913,25 +954,12 @@ export async function playOnce(cfg, s, by, backendId, opts = {}) {
       // 0.2.51：光看「有没有带 hash/MixSongID」不够 —— 只传了一个裸 id 时也要用曲库验一下它是谁的
       /* direct：页面上点的就是网易云那一条，id 就是答案 —— 别因为携带了别家 hash 就丢掉它去搜。
          其余（AI 报名字）沿用老判据：带了别家 ID 或 id 不可信，就按歌名+歌手搜。 */
-      let foreign = direct ? !/^\d{4,}$/.test(str(id)) : (hash || mixSongId || !neteaseIdTrusted(id));
-      /* 4.0.5（用户报障：《光年之外》怎么点都不能播，而网易云明明有这首歌）：
-         纯数字也不等于「这是网易云的 ID」—— 酷狗 MixSongID 恰好也是 8 位数字（53214003），
-         从记录那一行点歌时被原样递过来，取链三档全空还误报「要 VIP」。
-         这里按 ID 在网易云曲库核一次：查回来的歌名跟我们要的不是同一首 → 丢掉这个 ID，按歌名+歌手重搜。
-         只比歌名，不比歌手（歌手写法各家不一）；含 Live 等后缀的版本原样保留，仍算两首歌。 */
-      if (!foreign && title) {
-        const info = await neteaseMetaById(str(id));
-        const norm = (x) => str(x).toLowerCase().replace(/[\s\-_·,.，。、()（）[\]【】「」'"]/g, '');
-        const a = norm(info && info.name);
-        const b = norm(title);
-        if (info && info.missing) {
-          logPlay({ ev: 'netease.reid', why: '网易云查无这个 ID', from: str(id), want: str(title) });
-          foreign = true;
-        } else if (info && a && b && !(a === b || a.includes(b) || b.includes(a))) {
-          logPlay({ ev: 'netease.reid', why: '这个 ID 是另一首歌', from: str(id), got: str(info.name), want: str(title) });
-          foreign = true;
-        }
-      }
+      /* 4.0.41 闸1：direct 也不再只看「4 位以上数字」—— 形状必须是网易云的 5~10 位，
+         19 位汽水 id / 11 位以上假 id 一律当别家，改走搜索。 */
+      let foreign = direct ? !fits('netease', str(id)) : (hash || mixSongId || !neteaseIdTrusted(id));
+      /* 4.0.41（用户口径 2026-12-25）：这里原来还有一段「按 ID 去网易云核歌名，不在同一首就改走搜索」。
+         核名已经上提到起播入口的 settleSourceKey（四家统一做），这里再核一次就是白跑一遍网络，
+         所以整段删掉 —— foreign 只看形状与携带字段即可。 */
       // 0.2.51：脏 id 不许进曲库（否则下次 neteaseIdTrusted 反而被自己写脏的记录骗过）
       const durId = foreign ? '' : str(id);
       const got = foreign ? { ok: true, id: '', via: 'search' } : await neteaseResolve(song);
@@ -1281,22 +1309,33 @@ export async function playOnBackend(cfg, s, by, backendId, opts = {}) {
     ...(noLogin ? { needLogin: true } : {}),
   };
 }
+/* 4.0.41（用户实测 2026-12-24）：听歌记录里有一批老条目 `source` 是空的，
+   整批灌元数据后这些条目在队列里谁也不认得，取链直接返回空 → 窗口连跳几首就断。
+   这里按字段形状兜一次底（32 位 hex 是酷狗 hash、纯数字是网易云 id、12 位混排是 QQ songmid），
+   真有 source 的那些条目完全不受影响。 */
+function guessSourceOfItem(s) {
+  /* 4.0.41 闸1：改走 sourceid.sourceOfItem —— 汽水 19 位必须先判，否则会被
+     老的「5 位以上纯数字 = 网易云」规则吃掉（这条规则让队列补链把汽水歌丢给网易云）。 */
+  return sourceOfItem(s || {});
+}
+
 /* 3.0.20（用户口径）：给 MPV 的播放窗口按「队列条目」重取一条可用的直链。
    只负责取链，不播放、不入队 —— 窗口那边（mpvio 的 ensureNext / 事件里的重试）自己验活、自己投递。 */
 export async function resolveQueueUrl(cfg, item) {
-  const src = String((item && item.source) || '');
   const s = item || {};
+  const src = str(s.source) || guessSourceOfItem(s);
   try {
     /* 4.0.38（用户口径 2026-12-21）：整单改成「用到才取链」后，汽水也必须能从队列条目
        现取链 —— 以前这里只认 QQ/酷狗/网易云，汽水是靠 playAll 逐首预取链才放得出来。 */
     if (src === 'qishui') {
+      /* 4.0.41 闸1：队列补链也只认汽水形状（17~20 位），别家的数字 id 直接当没有。 */
       const id = str(s.id || s.qsId);
-      if (!/^\d{6,}$/.test(id)) return '';
+      if (!fits('qishui', id)) return '';
       const meta = await qishuiUrl(cfg, { id, name: str(s.title), artist: str(s.artist) });
       return meta && meta.ok && meta.url ? String(meta.url) : '';
     }
     if (src === 'qq') {
-      const mid = str(s.songmid) || str(s.id);
+      const mid = str(s.songmid) || (fits('qq', str(s.id)) ? str(s.id) : '');
       if (!mid) return '';
       /* 4.0.0：队列补链同样要把「songmid 顶 mediaMid」的脏值挡掉，否则补出来还是 404。 */
       let mm = str(s.mediaMid);
@@ -1313,9 +1352,12 @@ export async function resolveQueueUrl(cfg, item) {
       return got && got.ok && got.url ? String(got.url) : '';
     }
     if (src === 'kugou') {
+      /* 4.0.41 闸1：hash 认 32 位十六进制，id 只认 8~10 位 MixSongID；
+         队列里混进来的别家数字 id 一律当没有，交给按名字重搜。 */
+      const g = sanitizeFor('kugou', { hash: s.hash, highHash: s.highHash, sqHash: s.sqHash, mixSongId: s.mixSongId, id: s.id });
       const song = {
         title: str(s.title), name: str(s.title), artist: str(s.artist),
-        hash: str(s.hash), id: str(s.id), mixSongId: str(s.mixSongId) || str(s.id),
+        hash: g.hash, id: g.id, mixSongId: g.mixSongId,
         durationMs: Number(s.durationMs) || 0,
       };
       const meta = await kugouUrl(cfg, song, 10000, { tier: true, autoRefresh: true });
@@ -1323,7 +1365,7 @@ export async function resolveQueueUrl(cfg, item) {
     }
     if (src === 'netease') {
       const id = str(s.id);
-      if (!id) return '';
+      if (!fits('netease', id)) return '';
       const meta = await neteaseUrl(cfg, id);
       return meta && meta.ok && meta.url ? String(meta.url) : '';
     }

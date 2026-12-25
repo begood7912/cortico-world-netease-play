@@ -697,8 +697,16 @@ export async function kugouMeta(cfg, s = {}, timeoutMs = 6000) {
     });
     const j = await r.json();
     const d = (j && j.data) || {};
+    const code = str(j && (j.err_code != null ? j.err_code : j.error));
+    /* 4.0.41（用户口径 2026-12-25）：补 missing 语义 —— 酷狗 songinfo 对「这个 hash 不存在」
+       明确回 err_code=30000（实测：真 hash 对得上歌名，假 hash 一律 30000）。
+       只有这一种算「查无此 ID」，其它非 0（登录失效 / 限流 / 参数不全）都只是「核不了」，
+       调用方保留原 ID 先播，不能把能放的歌当错 ID 清掉。 */
+    if (code === '30000') {
+      return { ok: false, missing: true, error: '酷狗查无此 hash' };
+    }
     if (!j || j.err_code !== 0 || !str(d.song_name)) {
-      return { ok: false, error: `酷狗详情失败（${str(j && (j.err_code || j.error)) || '无数据'}）` };
+      return { ok: false, error: `酷狗详情失败（${code || '无数据'}）` };
     }
     return {
       ok: true,
@@ -1062,9 +1070,17 @@ function normTitleText(t) {
 export async function neteaseMetaById(songId, timeoutMs = 4000) {
   const id = str(songId);
   if (!/^\d{4,}$/.test(id)) return null;
+  const hdrs = { 'User-Agent': UA, Referer: 'https://music.163.com/' };
+  /* 4.0.41（用户口径 2026-12-25）：改成 v3 详情接口 —— 老接口只给歌名/歌手，不给版权位，
+     所以《晴天》这种「条目在、但没有播放权」的歌非得等取链失败才发现，还把原因说成限流。
+     v3 顺带返回 privileges：`st = -200` 就是「这源没这首歌的版权」（下架/无授权），
+     只有这一种算无版权；`pl = 0` 不能当判据（未登录/非会员时 VIP 歌也是 0，会误杀）。 */
   try {
-    const r = await fetch(`https://music.163.com/api/song/detail?ids=%5B${id}%5D`, {
-      headers: { 'User-Agent': UA, Referer: 'https://music.163.com/' },
+    const body = new URLSearchParams({ c: JSON.stringify([{ id }]) });
+    const r = await fetch('https://music.163.com/api/v3/song/detail', {
+      method: 'POST',
+      headers: { ...hdrs, 'Content-Type': 'application/x-www-form-urlencoded' },
+      body,
       signal: AbortSignal.timeout(timeoutMs),
     });
     const j = await r.json();
@@ -1072,11 +1088,15 @@ export async function neteaseMetaById(songId, timeoutMs = 4000) {
     /* 接口通了、但是这个 ID 在网易云根本不存在 → 明确告诉调用方「查无此号」，
        不能和「网络失败、不知道」混成同一个 null。 */
     if (!s) return { id, missing: true };
+    const pv = (j.privileges && j.privileges[0]) || {};
+    const st = Number(pv.st);
     return {
       id,
       name: str(s.name),
       artist: (s.artists || []).map((a) => str(a.name)).join('/'),
       duration: Math.round((Number(s.duration) || 0) / 1000),
+      noCopy: st === -200,
+      fee: Number(s.fee) || 0,
     };
   } catch {
     return null;
@@ -1348,7 +1368,10 @@ export async function qishuiUrl(cfg, s = {}, timeoutMs = 15000, opts = {}) {
   let via = 'id';
   let pick = null;
   const direct = opts.direct === true;
-  if (!/^\d{6,}$/.test(id)) {
+  /* 4.0.41 闸1：汽水 track_id 是 17~20 位纯数字。以前这里只要求「6 位以上数字」，
+     网易云 10 位 id、酷狗 8 位 MixSongID 都能混进来，trackDetail 查回空记录 →
+     报「汽水没给可用音频档」，其实压根没走搜索。形状不对就当没有 id，走搜索。 */
+  if (!/^\d{17,20}$/.test(id)) {
     const r = await qishuiResolve({ name: title, artist }, timeoutMs);
     if (!r.ok || !r.id) {
       return { ok: false, error: direct ? '当前源没有这首歌' : (r.error || '汽水搜不到这首歌'), candidates: r.candidates || [] };

@@ -12,7 +12,7 @@ import { syncEnvPromptCopy } from './envprompt.js';
 // 4.0.0：本机 HTTP 接口（给 doubao.link 上的「陪听记忆」网页版用）
 import { startWebApi, noteCfg } from './webapi.js';
 // 0.2.53：启动时把 MPV 的播放模式补一遍（默认随机）—— MPV 常驻，光等 ensureRunning 等不到
-import { ensureMode as ensureMpvMode, startIdleWatch, stopIdleWatch, current as mpvCurrent, quitMpv, setKeepAlive as setMpvKeepAlive, setUrlProvider as setMpvUrlProvider, startWheel as startMpvWheel, stopWheel as stopMpvWheel } from './mpvio.js';
+import { ensureMode as ensureMpvMode, startIdleWatch, stopIdleWatch, current as mpvCurrent, quitMpv, setKeepAlive as setMpvKeepAlive, setUrlProvider as setMpvUrlProvider, startWheel as startMpvWheel, stopWheel as stopMpvWheel, insertMeta as mpvInsertMeta } from './mpvio.js';
 import { resolveQueueUrl } from './playerplay.js';
 import { startSampler, stopSampler, setAnnouncer, setWarmer, setLikeSayer, setCommentSayer, setIdleSayer, setIdleSec, setIdleRepeat, setIdleAnchor, setChainGate, idleSecs, lastPlayedAt, lastTrack, readListens } from './listening.js';
 import { refresh as refreshOllama, refreshCloud, setCloudHint, cloudCfgOnDisk, cloudModelNames, EMBED_KIND, CHAT_KIND, MODEL_SOURCE_KIND, VRAM_MODE_KIND, hasModel } from './ollama.js';
@@ -358,7 +358,7 @@ export class NeteasePlayWorld {
   }
 
   tools() {
-    /* 4.0.50（用户口径 2026-12-10）：默认只对外留 netease_do / netease_help。
+    /* 4.0.41（用户口径 2026-12-10）：默认只对外留 netease_do / netease_help。
        2026-12-15（用户口径）：本地模型测试期，把内部 12 个动作也直接暴露，
        让模型自己挑 play / chart / ctl / search，不再先猜一句话。 */
     if (!this._allTools) this._allTools = makeTools(this);
@@ -1604,12 +1604,13 @@ export class NeteasePlayWorld {
    * 第一首真放，后面几首 enqueue 进队列，接力会接着往下走。
    * 网易云客户端那条链路排不了队 —— 只放第一首，别假装排上了。
    */
-  async playAskAll(list) {
+  async playAskAll(list, opts = {}) {
     const c = (this.ctx && this.ctx.cfg) || {};
-    /* 4.0.27（用户实测「把热歌榜前十名都放」只排进了第一首）：这里原来写死 slice(0,5)，
-       前十首进到这儿被砍成 5 条，5 条里再失败一两条，队列里就只剩三四个。
-       一起排的这批不再设 5 首上限，跟 playBatch 的上限（20）对齐。 */
-    const picks = (Array.isArray(list) ? list : []).filter((p) => p && p.name).slice(0, 20);
+    /* 4.0.41 起：这批不再设 5 首上限，跟 playBatch 的上限（20）对齐。
+       4.0.41（用户口径 2026-12-24）：整张榜要一次排上（网易云/QQ 约 200、酷狗 TOP500 500），
+       上限由调用方给（playBatch 传 max:600），不传仍是老的 20。 */
+    const cap = Math.max(20, Math.min(600, Number(opts && opts.max) || 20));
+    const picks = (Array.isArray(list) ? list : []).filter((p) => p && p.name).slice(0, cap);
     if (!picks.length) return { ok: false, reason: 'no-picks' };
     markIdleAnswered();
     markOrigin('her-offer', picks[0]);
@@ -1620,41 +1621,77 @@ export class NeteasePlayWorld {
     const BACKEND_OF = { netease: 'mpv-netease', kugou: 'mpv-kugou', qq: 'mpv-qq' };
     let played = 0;
     let queued = 0;
-    for (let i = 0; i < picks.length; i += 1) {
-      const p = picks[i];
-      const backendId = BACKEND_OF[String(p.source || '')] || (needs && needs.id) || 'mpv-netease';
+    /* 4.0.41（用户口径 2026-12-24）：这批也改成「只搜到 ID 就丢队列、切到哪首才现取链」——
+       第一首真起播（取链），剩下的**一条链都不取**，整批把元数据插到「当前之后」，
+       之后由 mpvio 的 ensureNext 逐首现取。原来逐首 enqueueUrl 是同步等 20 次取链。 */
+    const metaOf = (p) => {
       const pid = String(p.id || (p.key ? String(p.key).replace(/^#/, '') : '')).trim();
-      const passedId = /^\d{4,}$/.test(pid) || /^[0-9A-Za-z]{10,}$/.test(pid) ? pid : '';
-      let r = null;
-      try {
-        if (canQueue || backendId !== 'mpv-netease') {
-          r = await playOnBackend(c, { title: p.name, artist: p.artist || '', id: passedId, direct: false }, 'auto', backendId, {
-            enqueue: i > 0,
-            /* 4.0.27（用户口径）：第 2 首起插队 —— 插在「当前这首 + i」的位置，
-               2 → 紧跟当前、3 → 紧跟第 2 首… 老队列往后挪，不等它们放完。 */
-            insertOffset: i,
-          });
-        } else {
-          if (i > 0) break;
-          r = await playSong(c, { name: p.name, artist: p.artist || '' }, 'auto');
-        }
-      } catch (e) {
-        r = { ok: false, message: String((e && e.message) || e) };
+      const src = String(p.source || '').replace(/^mpv-/, '');
+      return {
+        title: String(p.name || ''),
+        artist: String(p.artist || ''),
+        source: src,
+        id: pid,
+        hash: String(p.hash || ((src === 'kugou' && p.key) ? String(p.key).replace(/^#/, '') : '')),
+        albumId: String(p.albumId || ''),
+        mixSongId: String(p.mixSongId || ''),
+        highHash: String(p.highHash || ''),
+        songmid: String(p.songmid || ''),
+        mediaMid: String(p.mediaMid || ''),
+        songid: String(p.songid || ''),
+        durationMs: Number(p.durationMs || p.duration || 0) || 0,
+      };
+    };
+    const first = picks[0];
+    const firstBackend = BACKEND_OF[String(first.source || '')] || (needs && needs.id) || 'mpv-netease';
+    const fid = String(first.id || (first.key ? String(first.key).replace(/^#/, '') : '')).trim();
+    const firstId = /^\d{4,}$/.test(fid) || /^[0-9A-Za-z]{10,}$/.test(fid) ? fid : '';
+    let r = null;
+    try {
+      if (canQueue || firstBackend !== 'mpv-netease') {
+        r = await playOnBackend(c, { title: first.name, artist: first.artist || '', id: firstId, direct: false }, 'auto', firstBackend, { enqueue: false });
+      } else {
+        r = await playSong(c, { name: first.name, artist: first.artist || '' }, 'auto');
       }
-      if (r && r.ok) {
-        if (i === 0) played += 1;
-        else queued += 1;
-      } else if (i === 0) break; // 第一首都放不出来，后面排队没意义
+    } catch (e) {
+      r = { ok: false, message: String((e && e.message) || e) };
+    }
+    if (r && r.ok) played += 1;
+    /* 第一首放出来了才排后面 —— 客户端那条链路排不了队，就只放这一首。 */
+    const rest = picks.slice(1);
+    const isMpv = String((needs && needs.backend) || '') === 'mpv' || /^mpv-/.test(String((needs && needs.id) || ''));
+    const idOf = (p) => {
+      const pid = String(p.id || (p.key ? String(p.key).replace(/^#/, '') : '')).trim();
+      return /^\d{4,}$/.test(pid) || /^[0-9A-Za-z]{10,}$/.test(pid) ? pid : '';
+    };
+    if (played && rest.length) {
+      if (isMpv) {
+        try {
+          const q = mpvInsertMeta(rest.map(metaOf), { offset: 1 });
+          queued = Number(q && q.count) || 0;
+        } catch { queued = 0; }
+      } else if (canQueue) {
+        /* 酷狗客户端这种：它自己的小队列只能逐首塞，照旧一首一首排（不碰 MPV 队列）。 */
+        for (let i = 0; i < rest.length; i += 1) {
+          const p = rest[i];
+          try {
+            const one = await playOnBackend(c, { title: p.name, artist: p.artist || '', id: idOf(p), direct: false }, 'auto', needs.id, {
+              enqueue: true,
+              insertOffset: i + 1,
+            });
+            if (one && one.ok) queued += 1;
+          } catch { /* 这首没排上不影响后面 */ }
+        }
+      }
     }
     if (!played) {
       logChainEvent('ask-all-fail', { list: picks.map((p) => p.name) });
       return { ok: false, reason: 'first-failed' };
     }
-    /* 4.0.27（用户口径）：一起排的这批要**一首不漏按顺序进队列**。
-       某一条取链失败不该把后面全丢掉，逐条继续试；条数如实报。 */
-    const missed = picks.length - played - queued;
+    /* 4.0.41（用户口径）：这批是「只搜 ID 就丢队列」，一次插完不取链，
+       所以只会有「客户端排不了队」这一种漏排，不再有逐首取链失败。 */
     const tail = queued > 0
-      ? `后面 ${queued} 首都排进队列了，一首接一首往下走${missed > 0 ? `（另有 ${missed} 首没取到播放地址，没排上）` : ''}。`
+      ? `后面 ${queued} 首都排进队列了，一首接一首往下走。`
       : '这次就放这一首。';
     await this.pushHerLine(`那就先放《${picks[0].name}》，${tail}`, { kind: 'queue-start', pick: picks[0] });
     return { ok: true, played, queued };

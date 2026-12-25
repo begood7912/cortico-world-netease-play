@@ -1,5 +1,5 @@
 /**
- * 语义入口（4.0.50 / 2026-12-10，用户口径）：
+ * 语义入口（4.0.41 / 2026-12-10，用户口径）：
  * 对外只暴露两个工具 —— netease_do（一句话进，这边自己判该干什么）与 netease_help（拿不准时查）。
  *
  * 为什么要这么改：原来 10 个工具声明 11,807 字、提示词 3,494 字，每轮都占着上下文；
@@ -626,7 +626,7 @@ function stripSource(text, src) {
 }
 
 /* 显式音源只挂播放类能力；换源、读榜、搜索不挂。 */
-const PLAY_SRC_CAPS = new Set(['play.song', 'play.batch', 'play.artist', 'play.random_one', 'play.random_n', 'play.source_once']);
+const PLAY_SRC_CAPS = new Set(['play.song', 'play.batch', 'play.artist', 'play.random_one', 'play.random_n', 'play.source_once', 'chart.top']);
 function withSource(args, src, cap) {
   if (!src || !args) return args;
   if (cap === 'playlist.hot') {
@@ -817,9 +817,11 @@ function hardRoute(text) {
     }
   }
 
-  /* 「换到酷狗放」「换音源」这类是换源，不是点歌；但「网易云日语榜」是读榜，放行 */
-  if ((/酷狗|QQ\s*音乐|播放器|音源|源放|换到/.test(body) && !/榜/.test(body))
-      || (/网易云/.test(body) && !/榜/.test(body))) return null;
+  /* 「换到酷狗放」「换音源」这类是换源，不是点歌；但「网易云日语榜」「酷狗TOP500」是读榜，放行。
+     2026-12-24：TOP500 这种榜名不带「榜」字，原来单看 /榜/ 会把它当成「换源」整句放弃。 */
+  const looksChart = /榜/.test(body) || /TOP\s*500/i.test(body);
+  if ((/酷狗|QQ\s*音乐|播放器|音源|源放|换到/.test(body) && !looksChart)
+      || (/网易云/.test(body) && !looksChart)) return null;
   const V = '(?:放|播放|播|听|想听|我要听|点歌|点播|点一首|来一首|要听)';
   /* ASR 常在动词后插入「呃/嗯」：播放呃网易云热歌榜 → 播放网易云热歌榜 */
   body = body.replace(new RegExp('^(' + V + ')\\s*(?:呃|嗯|啊|哎|额)[\\s，,、]*'), '$1');
@@ -967,20 +969,70 @@ function hardRoute(text) {
     return { cap: 'playlist.hot', args: { hotPlaylist: { query: body } } };
   }
 
-  /* 0a) 「播放热歌榜前 10」「新歌榜前 10」：榜名 + 数量 → 整批排上（第一首起播，其余入队）。
-     以前「前十」只会读榜，要放得一首首说「放第 N 首」。 */
-  const boardW = body.match(/([^\s，,。.]{1,12}榜)/);
-  const qianNum = body.match(/前\s*([0-9]{1,2}|[一二三四五六七八九十两]{1,3})\s*(?:首|名|个)?/);
-  if (boardW && qianNum && !/^(看|读|查|看看|瞧|浏览|了解)/.test(body)) {
-    const n = numTok(qianNum[1]);
-    const board = boardW[1]
-      .replace(/^(放|播放|播|听|来|看看|看|读|打开|查|我想|要|用)/, '')
-      .replace(/(网易云|酷狗|QQ\s*音乐|QQ)/g, '')
-      .replace(/榜$/, '')
-      .replace(/^的/, '')
-      .trim();
-    if (n && n <= 30 && board && !/^(单|行|列|排|霸|上)$/.test(board)) {
-      return { cap: 'chart.top', args: { view: 'top', board, play: true, take: n } };
+  /* 0a) 「播放热歌榜前 10」「酷狗 TOP500 前十首都放」：榜名 + 数量 → 整批排上
+     （第一首起播，其余入队）。
+     4.0.41（用户实测 2026-12-24）：这里原来只认「…榜」结尾，而且把榜名里的平台词和动词
+     抠得不干净 —— 「用QQ音乐播放QQ音乐热歌榜前十首」抽出 board="音乐热歌"、
+     「酷狗TOP500前十首」连 board 都没了（TOP500 不含「榜」字），于是两次都按当前音源
+     回落成网易云热歌榜，AI 只能回「QQ/酷狗读不到」。现在：① 允许 TOP500 这种不带「榜」的
+     榜名；② 榜名统一清洗（去动词、去平台词、去「前十/都放」尾巴）；③ 平台词映射成 source。 */
+  const platSrcOf = (b) => {
+    if (/酷狗|kugou/i.test(b)) return 'kugou';
+    if (/QQ\s*音乐|QQ音乐|qq/i.test(b)) return 'qq';
+    if (/汽水/.test(b)) return 'qishui';
+    if (/网易云|网易/.test(b)) return 'netease';
+    return '';
+  };
+  const boardClean = (raw) => {
+    let s = String(raw || '');
+    /* 先按已知平台/榜名各剥一层，直到不再变化（「用QQ音乐播放QQ音乐热歌榜」要剥两遍）。 */
+    for (let i = 0; i < 4; i += 1) {
+      const before = s;
+      s = s
+        .replace(/^(?:帮我|给我|请|你)?(?:用|在|打开|看看|看|读|查)?\s*(?:QQ\s*音乐|QQ音乐|酷狗音乐|酷狗|网易云音乐|网易云|汽水音乐|汽水)?\s*(?:播放|放|播|听|来|看看|看|读|打开|查|点开|我想听|想听|要|整一个)?\s*(?:的)?/g, '')
+        .replace(/^(?:QQ\s*音乐|QQ音乐|酷狗音乐|酷狗|网易云音乐|网易云|汽水音乐|汽水|音乐)\s*/g, '')
+        .replace(/(?:榜|的前|前十|前十首|前10|前\s*[0-9一二三四五六七八九十]{1,3}\s*(?:首|名|个)?|都放|全放|全部|一起放|都听|全听|排行)\s*(?:的|首|名|个)?/g, '')
+        .trim();
+      if (s === before) break;
+    }
+    /* 「QQ音乐热歌榜和酷狗TOP500一起放」这种两家连说的，一次只处理第一家的榜 ——
+       工具一次只吃一个榜，剩下的那一句再单独说一遍就行，别拼成一个识别不了的榜名。 */
+    const seg = s.split(/[和跟与、,，]/)[0];
+    return String(seg).replace(/^的/, '').replace(/的$/, '').trim();
+  };
+  const boardRaw = body.match(/([^\s，,。.]{1,14}(?:榜))/) || body.match(/(TOP\s*500)/i);
+  /* 数量：前面「前 10 首」或后面「50 首」都算 —— 「热歌榜随机 50 首」这句里没有「前」字。 */
+  const qianNum = body.match(/前\s*([0-9]{1,3}|[一二三四五六七八九十两]{1,3})\s*(?:首|名|个)?/)
+    || body.match(/([0-9]{1,3}|[一二三四五六七八九十两]{1,3})\s*首/);
+  /* 4.0.41（用户口径 2026-12-24）：一个说法 = **一张榜**。
+     · 「听热歌榜」→ 不给数量：整张榜的歌全排进队列（whole），200/500 首一次入队、切到哪首才取链；
+     · 「热歌榜前十首」→ take 10；「热歌榜随机 50 首」→ take 50 + random；
+     · 「全部榜单 / 所有榜」→ scope:all（四家全上，只有这么说才走）；
+     · 「放热歌榜第 3 名」不是整榜，留给下面的 0a2 按名次放。 */
+  const rankPick = /第\s*([0-9]{1,2}|[一二三四五六七八九十]{1,3})\s*(名|首|个)/.test(body);
+  if (boardRaw && !rankPick && (qianNum || verb) && !/^(看|读|查|看看|瞧|浏览|了解)/.test(body)) {
+    const board = boardClean(boardRaw[1]);
+    /* 「全部榜单」里的「全部」会被 boardClean 当形容词删掉，剩个「单」—— 所以用原句判 all。 */
+    const allScope = /(?:全部|所有)(?:的)?(?:榜单|排行榜|榜)/.test(body);
+    const n = qianNum ? numTok(qianNum[1]) : 0;
+    const okBoard = allScope || (board && !/^(单|行|列|排|霸|上)$/.test(board) && board.length <= 12);
+    if (okBoard && (!n || n <= 500)) {
+      const src = platSrcOf(body);
+      const rand = /随机|随便|随意/.test(body);
+      return {
+        cap: 'chart.top',
+        args: {
+          view: 'top',
+          ...(allScope ? { scope: 'all' } : { board }),
+          play: true,
+          /* 「全部榜」绝不整榜全量（156 个榜会爆队列）：默认合计 30 首、按榜均分，最多 200。 */
+          ...(allScope
+            ? { take: Math.min(200, n || 30) }
+            : (n ? { take: Math.min(500, n) } : { whole: true })),
+          ...(rand ? { random: true } : {}),
+          ...(src ? { source: src } : {}),
+        },
+      };
     }
   }
 
@@ -1310,19 +1362,40 @@ function buildArgs(capId, text, cfg) {
       return { songs: [songArg(s)], source: src };
     }
     case 'chart.top': {
-      /* 「看欧美榜」「网易云欧美榜」这种：去掉动词、平台名、结尾的「榜」，
-         再交给 handler 按名字模糊匹配（它要的是关键词，不是全名） */
-      const b = t.match(/([^\s，,。.]{1,14}榜)/);
-      let board = b ? b[1]
-        .replace(/^(播放|放|播|听|看|读|打开|查|看看|我要看|想看|来|用)/, '')
-        .replace(/(网易云|酷狗|QQ\s*音乐|QQ)/g, '')
-        .replace(/榜$/, '') : '';
-      if (!board) {
-        const lg = langOf(t);
-        if (lg) board = lg.board;
-      }
+      /* 4.0.41（用户口径 2026-12-24）：这里的产出要和硬规则 0a 完全一致 ——
+         「听热歌榜」= whole（整榜入队）、「前 N 首」= take、「随机」= random、「全部榜单」= scope all。
+         榜名清洗照抄 0a（去动词、去平台词、去「前十/都放」这类尾巴）。 */
+      const verbHere = /(放|播放|播|听|点歌|点播|来一首|要听|想听)/.test(t);
+      const rankPick = /第\s*([0-9]{1,2}|[一二三四五六七八九十]{1,3})\s*(名|首|个)/.test(t);
+      const b = t.match(/([^\s，,。.]{1,14}榜)/) || t.match(/(TOP\s*500)/i);
+      let board = b ? String(b[1])
+        .replace(/^(?:帮我|给我|请|你)?(?:用|在|打开|看看|看|读|查)?\s*(?:QQ\s*音乐|QQ音乐|酷狗音乐|酷狗|网易云音乐|网易云|汽水音乐|汽水)?\s*(?:播放|放|播|听|来|看看|看|读|打开|查|点开|我想听|想听|要|整一个)?\s*(?:的)?/, '')
+        .replace(/^(?:QQ\s*音乐|QQ音乐|酷狗音乐|酷狗|网易云音乐|网易云|汽水音乐|汽水|音乐)\s*/, '')
+        .replace(/(?:榜|的前|前十|前十首|前10|都放|全放|全部|一起放|排行)/g, '')
+        .replace(/^的/, '')
+        .trim() : '';
+      const lg = langOf(t);
+      if (!board && lg) board = lg.board;
+      const allScope = /^(全部|所有|整个)$/.test(board)
+        || /(?:全部|所有)(?:的)?(?:榜单|排行榜|榜)/.test(t);
+      const numM = t.match(/前\s*([0-9]{1,3}|[一二三四五六七八九十两]{1,3})\s*(?:首|名|个)?/)
+        || t.match(/([0-9]{1,3})\s*首/)
+        || t.match(/([一二三四五六七八九十两]{1,3})\s*首/);
+      const n = numM ? numTok(numM[1]) : 0;
       const isLang = /欧美|日语|韩语|粤语|泰语|越南|俄语|英语|英文/.test(board);
-      return board ? { view: 'top', board, ...(isLang ? { lang: board } : {}) } : { view: 'top' };
+      const out = { view: 'top' };
+      if (allScope) out.scope = 'all';
+      else if (board) out.board = board;
+      if (isLang && board) out.lang = board;
+      /* 只有「真的让我放」才带 play：整榜 / 前 N 首 / 随机。纯看榜（看、念、有什么）只报不排。 */
+      if ((verbHere || /随机|随便|任意/.test(t) && n > 0) && !rankPick && (allScope || board)) {
+        out.play = true;
+        if (allScope) out.take = Math.min(200, n || 30);
+        else if (n) out.take = Math.min(500, n);
+        else out.whole = true;
+        if (/随机|随便|随意/.test(t)) out.random = true;
+      }
+      return out;
     }
     case 'chart.new': return { view: 'new' };
     case 'chart.rise': return { view: 'rise' };

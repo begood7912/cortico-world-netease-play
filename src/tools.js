@@ -42,6 +42,8 @@ import { kugouSearch } from './kugoupanel.js';
 /* 4.0.38（用户口径 2026-12-09）：榜单交给 AI —— 读榜 / 直接放榜上的歌。 */
 import { chartCatalogCached } from './chartcat.js';
 import { ensureSnap, compareSnap, readSnap } from './chartsnap.js';
+/* 4.0.41（用户口径 2026-12-24）：榜名归一 —— 酷狗 TOP500 就是它的热歌榜，靠别名命中，不开语法特例 */
+import { aliasesFor, aliasHit } from './chartalias.js';
 /* 4.0.24（用户口径 2026-12-10）：跨平台变化 —— 同步轮算好的 digest，工具只读 */
 import { digestView } from './crossup.js';
 /* 4.0.38：「建议听什么」在没有涨幅时退到「榜前未听过」，要读听歌记录 */
@@ -488,7 +490,15 @@ export const CHART_DECL = {
     + '「你现在建议我听什么 / 有什么值得一听的 / 今天听什么」→ `view: "rise"`（这一小时往上冲得最狠的那批，'
     + '没整点基线时自动退回日涨幅），挑三条讲理由；'
     + '「酷狗飙升榜前十念一下」「放热歌榜第 8 首」→ `board` 只给关键词（「飙升」「热歌」「酷狗热歌」「QQ 新歌」）。'
-    + '榜单目录有四家（网易云 / 酷狗 / QQ / 汽水）共 155 个榜；`limit` 默认 10，多榜时每榜最多 3 条。'
+    + '榜单目录有四家（网易云 / 酷狗 / QQ / 汽水）共 155 个榜。**「听热歌榜」= 只读热歌榜这一张榜**，'
+    + '不说源就按当前音源那家（酷狗它叫 TOP500，说「酷狗热歌榜」也命中）；'
+    + '新歌榜 / 飙升榜 / 欧美榜 / 日语榜 / 粤语榜 / 韩语榜这些同样一个说法一张榜 —— '
+    + '哪家没这张榜就自动落到有的那家（「听粤语榜」落酷狗粤语金曲榜），播放按歌所属那家走；'
+    + '整张榜的歌全排进队列给 `whole: true`（榜单 100-500 首，一次入队、切到哪首才取链，很快）；'
+    + '只要前 N 首给 `take: N`，要随机就从整榜抽再加 `random: true`。'
+    + '**「听 X 榜」这种话只给 `board` + `play: true` 也够** —— 没给 index/keyword、也没给 take/whole 时，'
+    + '这边会自己按「整榜排上」处理，不用你补 `whole`。'
+    + '`limit` 默认 10，多榜时按榜均分（不再「每家只 3 条」）。'
     + '**别用 do 的 [Q] 去搜榜上有什么**，那边只搜不读榜。'
     + '没点名榜时，这边会自己弹一个「放还是不放」的确认框给用户（三项：放第一首 / 全都放 / 等一会再说），'
     + '这三项都由这边自己执行 —— 你**不要再说「要不要我放」**，也不用调工具接手；'
@@ -499,11 +509,32 @@ export const CHART_DECL = {
   parameters: {
     type: 'object',
     properties: {
-      view: { type: 'string', enum: ['top', 'new', 'rise'], description: 'top=读榜（默认）；new=新歌榜；rise=这一小时涨幅最狠的那批（「建议我听什么」走它）。' },
-      board: { type: 'string', description: '榜名关键词，如「热歌」「飙升」「新歌」「酷狗 TOP500」；不给就读选中的三个榜，或按 view 走。' },
-      source: { type: 'string', description: 'netease / kugou / qq；只在同名榜分不清时填。' },
-      limit: { type: 'integer', description: '列多少条，默认 10（最多 30）。' },
-      play: { type: 'boolean', description: 'true = 直接放，要同时给 index 或 keyword；配 all:true 时是把这一批一起排上。' },
+      view: { type: 'string', enum: ['top', 'new', 'rise'], description: 'top=读榜（默认）；new=新歌榜（等价于 board:"新歌"）；rise=这一小时涨幅最狠的那批（「建议我听什么」走它）。' },
+      board: { type: 'string', description: '榜名关键词，如「热歌」「飙升」「新歌」「粤语」「酷狗 TOP500」；一张榜就填这个。不给就读选中的三个榜，或按 view 走。' },
+      charts: {
+        type: 'array',
+        description: '这次要读哪几张榜（点名列了多家时才填）：每项 { source, board }，source 可省（省了按当前音源）。'
+          + '只有一句话提一张榜时不要用它，直接给 board。',
+        items: {
+          type: 'object',
+          properties: {
+            source: { type: 'string', description: 'netease / kugou / qq / qishui' },
+            board: { type: 'string', description: '榜名关键词，如「热歌」「TOP500」「飙升」' },
+          },
+        },
+      },
+      scope: {
+        type: 'string',
+        enum: ['one', 'all'],
+        description: 'one=就读那一张榜（默认）；all=四家所有榜都读 —— 只有他明说「所有榜 / 全部榜」才用，量很大。',
+      },
+      take: { type: 'integer', description: '排多少首（「前十首」给 10、「随机 50 首」给 50）。多榜时默认是合计、按榜均分；perChart:true 才是每榜各 take 首。' },
+      whole: { type: 'boolean', description: 'true = 整张榜的歌全排进队列（他说「听热歌榜 / 把热歌榜的歌都放上」时用，整榜 200-500 首）。与 take 二选一。' },
+      perChart: { type: 'boolean', description: 'true = 多榜时每张榜各 take 首；默认 false（take 是合计）。' },
+      random: { type: 'boolean', description: 'true = 从整个榜里随机抽，不按名次取前几（「热歌榜随机 50 首」）。' },
+      source: { type: 'string', description: 'netease / kugou / qq / qishui；只在同名榜分不清、或要指定某一家时填。' },
+      limit: { type: 'integer', description: '列多少条，默认 10（最多 30）。多榜时按榜均分。' },
+      play: { type: 'boolean', description: 'true = 直接放：配 index / keyword 放一首，配 take / whole 整批排上。' },
       all: { type: 'boolean', description: '他刚听完一口气报的几首，说「全都放 / 这几首都放」时：配 play:true 用它，把这一批一起排上（先放第一首，后面进队列）。' },
       index: { type: 'integer', description: '榜上的名次（1 起），配合 play 用。' },
       keyword: { type: 'string', description: '歌名片段，配合 play 用；他只说歌名时填这个。' },
@@ -1652,9 +1683,10 @@ export function makeTools(world) {
          榜目录与小时快照都在盘上，不联网也读得到；快照过期才补一次。 */
             handler: async (args) => {
         const c = cfg();
-        const key = String(args.board || '').trim();
         const wantSrc = String(args.source || '').trim().toLowerCase();
         const view = String(args.view || '').trim().toLowerCase();
+        /* 4.0.41：AI 有时会说 view:"new" 而不给 board —— 等价成「新歌」，别让它跑去读四家热歌榜。 */
+        const key = String(args.board || '').trim() || (view === 'new' ? '新歌' : '');
         const limit = Math.min(30, Math.max(1, Math.trunc(Number(args.limit) || 10)));
         const SRC = { netease: '网易云', kugou: '酷狗', qq: 'QQ', qishui: '汽水' };
         const home = wantSrc || (() => { try { return chartSourceOf(c); } catch { return 'netease'; } })();
@@ -1667,15 +1699,18 @@ export function makeTools(world) {
         const langKey = String(args.lang || '').trim();
         const hhmm = (t) => new Date(Number(t) || Date.now()).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
         /* 语音「全都放」（2026-12-09 用户口径）：不用他去点界面，说一句就这几首一起排上。
-           第一首真放，后面进队列，接力接着走。 */
-        const playBatch = async (list, max = 20) => {
+           第一首真放，后面进队列，接力接着走。
+           4.0.41（2026-12-24）：整张榜入队要 200/500 首，原来的 20 上限改成 600；回执别把 500 个歌名念完。 */
+        const playBatch = async (list, max = 600) => {
           const clean = (list || []).filter((x) => x && x.name).slice(0, max);
           if (!clean.length) return '这会儿没有可排的歌。';
           if (!world || typeof world.playAskAll !== 'function') return '这边没法批量排歌。';
           let r = null;
-          try { r = await world.playAskAll(clean); } catch { r = { ok: false }; }
+          try { r = await world.playAskAll(clean, { max }); } catch { r = { ok: false }; }
+          const names = clean.map((x) => `《${x.name}》`);
+          const brief = names.length > 8 ? `${names.slice(0, 3).join('、')} 等 ${names.length} 首` : names.join('、');
           return r && r.ok
-            ? `都排上了：${clean.map((x) => `《${x.name}》`).join('、')}，先放《${clean[0].name}》，后面一首接一首往下走。`
+            ? `都排上了：${brief}，先放《${clean[0].name}》，后面一首接一首往下走。`
             : `第一首《${clean[0].name}》都没放出来，这批先算了。`;
         };
 
@@ -1758,6 +1793,8 @@ export function makeTools(world) {
                   group: String((g && (g.name || g.label)) || ''),
                   id: String(b.id),
                   name: String(b.name || b.id),
+                  /* 4.0.41：目录里是接口给的官方名（酷狗叫 TOP500），口语叫法靠别名表补上 */
+                  aliases: aliasesFor(sKey, String(b.id)),
                   cover: String(b.cover || ''),
                   freq: String(b.freq || ''),
                 });
@@ -1798,11 +1835,17 @@ export function makeTools(world) {
           }
           return d[a.length][b.length];
         };
-        const boardScore = (kw, name) => {
+        /* 4.0.41：先按「正名 / 别名」算精确度，再退回原来的模糊分（ASR 听错也得落得回去）。
+           同档不硬判输赢 —— 交给下面的 tie（当前音源优先 → 名字含「热歌」优先）。 */
+        const boardScore = (kw, name, aliases) => {
+          const ah = aliasHit(kw, name, aliases);
+          if (ah >= 1000) return 14;   // 整串相等（正名或别名）
+          if (ah >= 500) return 12;    // 前缀 / 后缀命中
+          if (ah >= 100) return 10;    // 中间包含
           const a = strip(kw);
           const b = strip(name);
           if (!a || !b) return 0;
-          if (a === b) return 10;
+          if (a === b) return 14;
           if (a.includes(b) || b.includes(a)) return 6 + Math.min(a.length, b.length);
           const l = lcs(a, b);
           let s = l >= 2 ? l : 0;
@@ -1819,7 +1862,7 @@ export function makeTools(world) {
           let best = null;
           let bestScore = 0;
           for (const b of pool) {
-            const s = boardScore(kw, b.name);
+            const s = boardScore(kw, b.name, b.aliases);
             if (!s) continue;
             const tie = best && s === bestScore
               ? ((b.source === home) - (best.source === home))
@@ -1833,9 +1876,30 @@ export function makeTools(world) {
           return bestScore >= 2 ? best : null;
         };
 
-        /* ② 找要读的榜：给了 board 就那一个；没给就读「播放器卡里选中的那三个榜」 */
+        /* ② 找要读的榜。4.0.41（用户口径 2026-12-24）：
+           一个说法 = **一张榜**（「听热歌榜」就读热歌榜那一张，整榜 200/500 首一起入队），
+           只有明说「所有榜 / 全部榜」或句子里点了好几家，才多榜。
+           `charts` 是「这次要读哪几张」的清单，每项 { source?, board }；source 空就按当前音源找。 */
+        const chartsIn = Array.isArray(args.charts)
+          ? args.charts.filter((x) => x && (x.board || x.keyword))
+          : [];
+        const scopeIn = String(args.scope || '').trim().toLowerCase();
         let boards = [];
-        if (key) {
+        if (chartsIn.length) {
+          for (const ch of chartsIn) {
+            const kw = String(ch.board || ch.keyword || '').trim();
+            if (!kw) continue;
+            const one = resolve(kw, String(ch.source || '').trim().toLowerCase() || wantSrc);
+            if (one && !boards.some((b) => b.source === one.source && b.id === one.id)) boards.push(one);
+          }
+          if (!boards.length) {
+            return `没找到${chartsIn.map((x) => `「${x.board || x.keyword}」`).join('、')}这样的榜，`
+              + '先说清楚是哪家的哪张榜（如「网易云热歌榜」「酷狗TOP500」）。';
+          }
+        } else if (scopeIn === 'all' || /^(全部|所有|全部榜单|所有榜单)$/.test(key)) {
+          /* 只有明说「所有榜 / 全部榜」才四家全上；这是极端说法，曲目量很大，交给下面的 take 均分 */
+          boards = flat.slice();
+        } else if (key) {
           let one = resolve(key, wantSrc);
           /* 客户端播放器：语种榜只认自己家那一路，别拿酷狗的粤语榜去喂 QQ 客户端 */
           if (one && clientSrc && langKey) {
@@ -1878,6 +1942,8 @@ export function makeTools(world) {
         };
         const texts = [];
         const first = { rows: [], board: null, snap: null };
+        /* 4.0.41：每个榜的整份 rows 都留着 —— 整榜入队要的是全量，不能只拿第一个榜 */
+        const perBoards = [];
         /* 每个榜的第一名 —— 弹框第二项「全都放」排的就是这几首 */
         const tops = [];
         /* 2026-12-10（用户口径）：报出来的歌把 id + 源一起记下 ——
@@ -1886,13 +1952,18 @@ export function makeTools(world) {
         for (const board of boards) {
           const got = await rowsOf(board);
           if (!got) { texts.push(`${SRC[board.source] || board.source} · ${board.name}：这会儿没取到歌单`); continue; }
+          perBoards.push({ board, rows: got.rows });
           if (!first.rows.length) { first.rows = got.rows; first.board = board; first.snap = got.snap; }
           const t1 = got.rows[0];
           if (t1 && t1.name) tops.push({ name: String(t1.name), artist: String(t1.artist || ''), id: String(t1.id || ''), source: String(board.source || ''), board: String(board.name || '') });
           for (const x of got.rows) {
             if (x && x.name) listed.push({ name: String(x.name), artist: String(x.artist || ''), id: String(x.id || ''), source: String(board.source || ''), board: String(board.name || ''), rank: Number(x.rank) || 0 });
           }
-          const per = boards.length > 1 ? Math.min(3, limit) : limit;
+          /* 4.0.41：多榜时不再「每家只 3 条」—— 总数就是 limit，按榜均分（至少 1 条），
+             perChart 才每榜各给 limit 条。原来 min(3, limit) 是「几家一起问每家只 3 首」的根源。 */
+          const per = boards.length > 1 && args.perChart !== true
+            ? Math.max(1, Math.floor(limit / boards.length))
+            : limit;
           const lines = got.rows.slice(0, per).map((x) => {
             const d = Number(x.delta) || 0;
             const mark = x.state === 'new' ? '　NEW' : (d > 0 ? `　▲${d}` : (d < 0 ? `　▼${-d}` : ''));
@@ -1911,21 +1982,77 @@ export function makeTools(world) {
               : (first.rows || []).slice(0, 3).map((x) => ({ name: x.name, artist: x.artist, id: String(x.id || ''), source: String((first.board && first.board.source) || '') }));
             return playBatch(list);
           }
+          /* 4.0.41（用户口径 2026-12-24）：整张榜 / 每榜 N 首 —— 整批灌元数据，一次入队。
+             「听热歌榜」= whole（整榜全量，网易云 200、酷狗 500 首都排上）；
+             「热歌榜前十首都放」= take:10；
+             「热歌榜随机 50 首」= take:50 + random。
+             多榜时默认合计 take 首（按榜均分），perChart 才每榜各 take 首。 */
+          const whole = args.whole === true
+            /* 4.0.41：他说「听 X 榜」时，AI 可能只给 board + play:true（忘了 whole）——
+               既没点名某一首（index/keyword）也没给 take，就按整榜排上，别退化成「只报不排」。 */
+            || (!Number(args.index) && !String(args.keyword || '').trim() && !Number(args.take));
+          const take = whole ? 0 : Math.min(500, Math.max(1, Math.trunc(Number(args.take) || 0)));
+          if (whole || take) {
+            const use = perBoards.length
+              ? perBoards
+              : (first.rows.length ? [{ board: first.board || boards[0], rows: first.rows }] : []);
+            if (!use.length) return `「${(boards[0] && boards[0].name) || ''}」这会儿没数据，放不了。`;
+            const shuf = (arr) => [...arr].sort(() => Math.random() - 0.5);
+            const picked = [];
+            /* 快照里酷狗的 32 位 hash、专辑 id、时长都在 extra / durMs 上 ——
+               带上它们，切到那一首就不用再去搜一遍（取链快一截），hash 空也照样能按 MixSongID 搜。 */
+            const take1 = (x, board) => ({
+              name: String(x.name || ''),
+              artist: String(x.artist || ''),
+              id: String(x.id || ''),
+              source: String(board.source || ''),
+              board: String(board.name || ''),
+              hash: String((x.extra && (x.extra.h || x.extra.hash)) || ''),
+              highHash: String((x.extra && (x.extra.hh || '')) || ''),
+              albumId: String((x.extra && x.extra.aid) || ''),
+              mixSongId: String(board.source === 'kugou' ? (x.id || '') : ((x.extra && x.extra.mid) || '')),
+              durationMs: Number(x.durMs) || 0,
+            });
+            if (whole || args.perChart === true) {
+              for (const pb of use) {
+                const rows = args.random === true ? shuf(pb.rows) : pb.rows;
+                const part = whole ? rows : rows.slice(0, take);
+                for (const x of part) {
+                  if (!x || !x.name) continue;
+                  picked.push(take1(x, pb.board));
+                }
+              }
+            } else {
+              const cnt = use.length;
+              const base = Math.floor(take / cnt);
+              let rest = take - base * cnt;
+              for (const pb of use) {
+                const quota = base + (rest > 0 ? 1 : 0);
+                if (rest > 0) rest -= 1;
+                if (quota <= 0) continue; // 「全部榜 + 合计 30 首」时，排在后面的榜就不取
+                let rows = pb.rows;
+                if (args.random === true) rows = shuf(rows);
+                for (const x of rows.slice(0, quota)) {
+                  if (!x || !x.name) continue;
+                  picked.push(take1(x, pb.board));
+                }
+              }
+            }
+            const uniq = [];
+            const seen = new Set();
+            for (const p of picked) {
+              const k = `${p.source}:${p.name}`;
+              if (seen.has(k)) continue;
+              seen.add(k);
+              uniq.push(p);
+            }
+            if (!uniq.length) return `「${use[0].board.name}」这会儿没可排的歌。`;
+            return playBatch(uniq, 600);
+          }
+          /* 单首：在第一个榜里按名次 / 歌名找（原来的路径，不动） */
           const rows = first.rows;
           const board = first.board || boards[0];
           if (!rows.length) return `「${board.name}」这会儿没数据，放不了。`;
-          /* 「播放热歌榜前 10」：整批排上，第一首起播、其余入队；带 random 就从这榜里随机抽。 */
-          const take = Math.min(30, Math.max(1, Math.trunc(Number(args.take) || 0)));
-          if (take) {
-            let list = rows.slice(0, take);
-            if (args.random === true && rows.length > take) {
-              list = [...rows].sort(() => Math.random() - 0.5).slice(0, take);
-            }
-            return playBatch(
-              list.map((x) => ({ name: x.name, artist: x.artist, id: String(x.id || ''), source: String((board && board.source) || '') })),
-              take,
-            );
-          }
           const i = Math.trunc(Number(args.index) || 0);
           const kw = String(args.keyword || '').trim();
           let it = null;

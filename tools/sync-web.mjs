@@ -26,6 +26,18 @@ const bodyStart = s + open.length;
 const e = html.indexOf('</script>', bodyStart);
 if (e < 0) throw new Error('web.html 第一段 script 没有闭合');
 
-const out = `${html.slice(0, bodyStart)}${inline}\n${html.slice(e)}`;
+let out = `${html.slice(0, bodyStart)}${inline}\n${html.slice(e)}`;
+
+/* CSS 也要一起同步：web.html 第一个 <style> 段就是 panel.css 的原样副本。
+   只同步 JS 不同步 CSS，网页版刷新多少遍看到的还是旧样式（2026-12-24 踩到过）。 */
+const css = fs.readFileSync(new URL('panel.css', dir), 'utf8');
+const so = out.indexOf('<style>');
+const se = so >= 0 ? out.indexOf('</style>', so) : -1;
+if (so >= 0 && se > so) {
+  out = `${out.slice(0, so + '<style>'.length)}${css}${out.slice(se)}`;
+} else {
+  console.warn('web.html 里没找到 <style>…</style>，CSS 未同步');
+}
+
 fs.writeFileSync(new URL('web.html', dir), out);
-console.log(`同步完成：内联 ${inline.split('\n').length} 行，web.html ${out.length} 字节`);
+console.log(`同步完成：内联 ${inline.split('\n').length} 行 JS + panel.css ${css.split('\n').length} 行，web.html ${out.length} 字节`);

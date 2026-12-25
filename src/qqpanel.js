@@ -412,7 +412,12 @@ export async function qqMeta(mid, timeoutMs = 6000) {
     });
     const j = await r.json();
     const ti = (j && j.req_1 && j.req_1.data && j.req_1.data.track_info) || null;
-    if (!ti || !str(ti.name)) return { ok: false, error: `QQ 详情无数据（${str(j && j.req_1 && j.req_1.code) || '空'}）` };
+    const code = str(j && j.req_1 && j.req_1.code);
+    /* 4.0.41（用户口径 2026-12-25）：补 missing 语义 —— QQ 对「这个 songmid 不存在」
+       回 code=400（实测：真 mid 回 code 0 带 track_info，假 mid 一律 400）。
+       只有 400 算「查无此 ID」；网络错 / 其它 code 都只是「核不了」，任其抛到上层保留原 ID。 */
+    if (code === '400' && !str(ti && ti.name)) return { ok: false, missing: true, error: 'QQ 查无此 songmid' };
+    if (!ti || !str(ti.name)) return { ok: false, error: `QQ 详情无数据（${code || '空'}）` };
     return {
       ok: true,
       source: 'qq',

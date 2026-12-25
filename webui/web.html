@@ -48,7 +48,7 @@
   gap: 12px;
   padding: 16px 18px;
   font-size: 13px;
-  color: var(--ink, #1b1e24);
+  color: var(--ink, var(--ink, #1b1e24));
   line-height: 1.65;
 }
 
@@ -90,7 +90,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  background: #eef1f6;
+  background: var(--p-fill, #eef1f6);
   color: #7c8698;
   font-size: 19px;
   font-weight: 600;
@@ -129,11 +129,18 @@
   line-height: 1;
   padding: 4px 7px;
   border-radius: 999px;
-  border: 1px solid var(--line, #e5e7eb);
+  border: 1px solid var(--line, var(--p-line, #e5e7eb));
   background: rgba(107, 114, 128, 0.06);
-  color: var(--ink-soft, #6b7280);
+  color: var(--ink-soft, var(--npr-sub, #6b7280));
   white-space: nowrap;
 }
+/* 4.0.41（用户口径）：`.np-ctl-src` 现在是**第二枚**（实际播放的源，带底色），
+   所以它也要能按每家上色 —— 以前只有白框那款有颜色规则，换位置后就成一片灰。 */
+.np-ctl-src.ne { background: rgba(198, 47, 47, .1); border-color: rgba(198, 47, 47, .35); color: #a83a34; }
+.np-ctl-src.kg { background: rgba(44, 162, 240, .12); border-color: rgba(44, 162, 240, .4); color: #1e7fb8; }
+.np-ctl-src.qq { background: rgba(49, 194, 124, .13); border-color: rgba(49, 194, 124, .4); color: #1a8f5a; }
+.np-ctl-src.qs { background: rgba(240, 51, 74, .13); border-color: rgba(240, 51, 74, .4); color: #c22b40; }
+.np-ctl-src[hidden] { display: none; }
 /* 2026-12-05（用户口径）：「此刻」页头部也挂两条 —— 前一条是播放器卡的档位，
    这一条是这首**实际**从哪家放的（`ctlState.trackSource`）。跟陪听记忆播放条一致。
    4.0.0（检查后修）：两条规则曾各写一份、只差尺寸；现在公共部分合成一条，
@@ -143,9 +150,9 @@
   flex: 0 0 auto;
   font-size: 11px;
   padding: 0 7px;
-  background: #fff;
-  border: 1px solid var(--line, #e5e7eb);
-  color: var(--ink-soft, #6b7280);
+  background: var(--sheet, #fff);
+  border: 1px solid var(--line, var(--p-line, #e5e7eb));
+  color: var(--ink-soft, var(--npr-sub, #6b7280));
   white-space: nowrap;
 }
 .np-ctl-src2 { line-height: 1; padding: 4px 7px; border-radius: 999px; }
@@ -171,9 +178,9 @@
   line-height: 1;
   padding: 5px 9px;
   border-radius: 7px;
-  border: 1px solid var(--line, #e5e7eb);
-  background: #fff;
-  color: var(--ink, #111827);
+  border: 1px solid var(--line, var(--p-line, #e5e7eb));
+  background: var(--sheet, #fff);
+  color: var(--ink, var(--ink, #111827));
   cursor: pointer;
 }
 .np-ctl-btn:hover:not(:disabled) { border-color: var(--ink-dim, #9ca3af); }
@@ -200,18 +207,18 @@
   line-height: 1.2;
   padding: 5px 8px;
   border-radius: 7px;
-  border: 1px solid var(--line, #e5e7eb);
-  background: #fff;
-  color: var(--ink, #111827);
+  border: 1px solid var(--line, var(--p-line, #e5e7eb));
+  background: var(--sheet, #fff);
+  color: var(--ink, var(--ink, #111827));
 }
 .np-dl-input:focus { outline: none; border-color: var(--accent, #c2601f); }
 .np-dl-row .np-btn { flex: 0 0 auto; white-space: nowrap; }
 /* 播放列表：贴在控制条下面，不撑整页；内容多时自己滚。 */
 .np-queue {
   margin: 4px 0 2px;
-  border: 1px solid var(--line, #e5e7eb);
+  border: 1px solid var(--line, var(--p-line, #e5e7eb));
   border-radius: 8px;
-  background: #fff;
+  background: var(--sheet, #fff);
   padding: 6px 8px 7px;
 }
 .np-queue-head {
@@ -243,7 +250,7 @@
 .np-queue-artist { font-size: 11px; color: var(--ink-dim, #9ca3af); white-space: nowrap; }
 .np-queue-src {
   font-size: 10px; line-height: 1; padding: 3px 5px; border-radius: 999px;
-  white-space: nowrap; color: var(--ink-soft, #6b7280);
+  white-space: nowrap; color: var(--ink-soft, var(--npr-sub, #6b7280));
   background: rgba(107, 114, 128, 0.1);
 }
 .np-queue-src-kugou { color: #2f7d52; background: rgba(47, 125, 82, 0.1); }
@@ -257,14 +264,14 @@
 .np-queue-del:hover { color: #b42318; background: rgba(180, 35, 24, 0.08); }
 .np-ctl-vol { display: flex; align-items: center; gap: 6px; }
 .np-ctl-k { font-size: 11.5px; color: var(--ink-dim, #9ca3af); }
-.np-ctl-v { font-size: 11.5px; color: var(--ink-soft, #6b7280); min-width: 34px; font-variant-numeric: tabular-nums; }
+.np-ctl-v { font-size: 11.5px; color: var(--ink-soft, var(--npr-sub, #6b7280)); min-width: 34px; font-variant-numeric: tabular-nums; }
 .np-ctl-range {
   -webkit-appearance: none;
   appearance: none;
   width: 96px;
   height: 3px;
   border-radius: 2px;
-  background: linear-gradient(to right, var(--accent, #c2601f) var(--np-pct, 0%), var(--line, #e5e7eb) var(--np-pct, 0%));
+  background: linear-gradient(to right, var(--accent, #c2601f) var(--np-pct, 0%), var(--line, var(--p-line, #e5e7eb)) var(--np-pct, 0%));
   outline: none;
   cursor: pointer;
 }
@@ -274,7 +281,7 @@
   width: 11px;
   height: 11px;
   border-radius: 50%;
-  background: #fff;
+  background: var(--sheet, #fff);
   border: 1px solid var(--accent, #c2601f);
 }
 .np-ctl-prog .np-ctl-range { width: 140px; }
@@ -284,7 +291,7 @@
   flex: 1 1 210px;
   min-width: 190px;
   padding: 11px 13px;
-  border: 1px solid var(--line, #e5e7eb);
+  border: 1px solid var(--line, var(--p-line, #e5e7eb));
   border-radius: 10px;
   background: var(--sheet, #ffffff);
 }
@@ -292,7 +299,7 @@
   margin: 0 0 8px;
   font-size: 12.5px;
   font-weight: 600;
-  color: var(--ink-soft, #6b7280);
+  color: var(--ink-soft, var(--npr-sub, #6b7280));
   letter-spacing: 0.02em;
 }
 
@@ -405,7 +412,7 @@
 .np-verdict {
   font-size: 17px;
   font-weight: 650;
-  color: var(--ink-soft, #6b7280);
+  color: var(--ink-soft, var(--npr-sub, #6b7280));
   margin-bottom: 4px;
 }
 /* 三档判断各一个颜色：喜欢偏暖、一般灰、不喜欢偏冷 */
@@ -420,7 +427,7 @@
   border-left: 2px solid rgba(194, 96, 31, 0.32);
   font-size: 13px;
   line-height: 1.6;
-  color: var(--ink-soft, #6b7280);
+  color: var(--ink-soft, var(--npr-sub, #6b7280));
   word-break: break-word;
 }
 .np-like-lyric { font-style: italic; }
@@ -430,7 +437,7 @@
   margin: 0;
   font-size: 13px;
   line-height: 1.7;
-  color: var(--ink-soft, #6b7280);
+  color: var(--ink-soft, var(--npr-sub, #6b7280));
 }
 
 /* 卡①的正文：比她别的字稍大一点，是她说话的口吻 */
@@ -438,7 +445,7 @@
   margin: 0;
   font-size: 13px;
   line-height: 1.75;
-  color: var(--ink, #1b1e24);
+  color: var(--ink, var(--ink, #1b1e24));
 }
 .np-hearing { opacity: 0.7; font-style: italic; }
 /* 0.16.53：卡② 顶上那行「歌手《歌名》· 100 多万人喜欢」—— 比正文轻，跟标题贴着 */
@@ -446,7 +453,7 @@
   margin: -2px 0 8px;
   font-size: 12px;
   line-height: 1.5;
-  color: var(--ink-dim, #6b7280);
+  color: var(--ink-dim, var(--npr-sub, #6b7280));
 }
 
 .np-wants {
@@ -455,7 +462,7 @@
   font-size: 12.5px;
   line-height: 1.95;
 }
-.np-wants li { color: var(--ink, #1b1e24); }
+.np-wants li { color: var(--ink, var(--ink, #1b1e24)); }
 .np-artist {
   margin-left: 6px;
   font-size: 11.5px;
@@ -482,7 +489,7 @@
   margin: 8px 0 10px;
 }
 .np-artist-box .np-artist-note,
-.np-artist-meta { color: var(--ink-dim, #6b7280); }
+.np-artist-meta { color: var(--ink-dim, var(--npr-sub, #6b7280)); }
 .np-artist-bracket { color: #0d9488; font-weight: 700; }
 .np-artist-name { color: #0f766e; font-weight: 700; }
 .np-artist-parts {
@@ -500,9 +507,9 @@
   padding: 4px 10px;
   font-size: 12px;
   font-family: inherit;
-  color: var(--ink, #1b1e24);
-  background: var(--sheet-2, #f7f8fa);
-  border: 1px solid var(--line, #e5e7eb);
+  color: var(--ink, var(--ink, #1b1e24));
+  background: var(--sheet-2, var(--p-fill-weak, #f7f8fa));
+  border: 1px solid var(--line, var(--p-line, #e5e7eb));
   border-radius: 7px;
   cursor: pointer;
   line-height: 1.6;
@@ -530,9 +537,9 @@
   padding: 4px 8px;
   font-size: 12px;
   font-family: inherit;
-  color: var(--ink, #1b1e24);
+  color: var(--ink, var(--ink, #1b1e24));
   background: var(--sheet, #fff);
-  border: 1px solid var(--line, #e5e7eb);
+  border: 1px solid var(--line, var(--p-line, #e5e7eb));
   border-radius: 7px;
   line-height: 1.6;
 }
@@ -572,7 +579,7 @@
   margin: 0;
   font-size: 14px;
   line-height: 1.85;
-  color: var(--ink, #1b1e24);
+  color: var(--ink, var(--ink, #1b1e24));
   white-space: pre-line;
   word-break: break-word;
 }
@@ -636,7 +643,7 @@
 .np-chips-label { font-size: 11px; color: var(--ink-dim, #9ca3af); }
 .np-chips > .np-playable { font-size: 11px; }
 
-.np-model-status { margin: 6px 0 0; font-size: 12px; color: var(--ink-soft, #6b7280); }
+.np-model-status { margin: 6px 0 0; font-size: 12px; color: var(--ink-soft, var(--npr-sub, #6b7280)); }
 .np-model-status.bad { color: #b91c1c; }
 
 /* ---- 安静时她主动开口的那句（今天听点什么的互动段） ---- */
@@ -649,7 +656,7 @@
   font-size: 12px; line-height: 1.6;
 }
 .np-idle-label { color: #b45309; font-size: 11px; letter-spacing: 0.02em; }
-.np-idle-say { flex: 1 1 auto; min-width: 0; color: var(--ink, #111827); }
+.np-idle-say { flex: 1 1 auto; min-width: 0; color: var(--ink, var(--ink, #111827)); }
 .np-idle-go { flex: 0 0 auto; font-size: 11px; }
 .np-idle-quiet { margin: 8px 0 0; font-size: 11px; }
 
@@ -662,7 +669,7 @@
   font: inherit; font-size: 11px; line-height: 1.4;
   padding: 3px 10px; border-radius: 999px; cursor: pointer;
   border: 1px solid rgba(245, 158, 11, 0.55);
-  background: #fff; color: #b45309;
+  background: var(--sheet, #fff); color: #b45309;
 }
 .np-ask-yes { background: #f59e0b; border-color: #f59e0b; color: #fff; font-weight: 600; }
 .np-ask-yes:hover { background: #d97706; }
@@ -675,15 +682,15 @@
 .np-rc-again {
   flex: 0 0 auto; font: inherit; font-size: 11px;
   padding: 3px 10px; border-radius: 999px; cursor: pointer;
-  border: 1px solid rgba(107, 114, 128, 0.35); background: #fff;
-  color: var(--ink-soft, #6b7280);
+  border: 1px solid rgba(107, 114, 128, 0.35); background: var(--sheet, #fff);
+  color: var(--ink-soft, var(--npr-sub, #6b7280));
 }
-.np-rc-again:hover { border-color: rgba(107, 114, 128, 0.7); color: var(--ink, #111827); }
+.np-rc-again:hover { border-color: rgba(107, 114, 128, 0.7); color: var(--ink, var(--ink, #111827)); }
 .np-rc-again:disabled { opacity: 0.55; cursor: default; }
 /* 0.17.43（B6）：命令发出去、还没回来 → 按钮置灰，一眼看出"在办、别催"
    0.2.100（用户口径）：改成灰底灰字（原来是一键变黑，看着像还能点） */
 .np-rc-again.np-rc-busy {
-  background: #f3f4f6;
+  background: var(--p-fill-weak, #f3f4f6);
   border-color: rgba(107, 114, 128, 0.22);
   color: #9ca3af;
   opacity: 1;
@@ -701,7 +708,7 @@
   font-size: 12px; line-height: 1.6;
 }
 .np-chain-label { color: #1d4ed8; font-size: 11px; letter-spacing: 0.02em; }
-.np-chain-say { flex: 1 1 auto; min-width: 0; color: var(--ink, #111827); }
+.np-chain-say { flex: 1 1 auto; min-width: 0; color: var(--ink, var(--ink, #111827)); }
 .np-chain-count { flex: 0 0 auto; font-size: 11px; color: var(--ink-dim, #9ca3af); }
 .np-chain-go { flex: 0 0 auto; font-size: 11px; }
 .np-chain-wait { flex: 0 0 auto; font-size: 11px; color: var(--ink-dim, #9ca3af); }
@@ -715,11 +722,11 @@
   border-radius: 0 6px 6px 0;
   font-size: 12px; line-height: 1.55;
 }
-.np-quiet-text { flex: 1 1 auto; min-width: 0; color: var(--ink-dim, #6b7280); }
+.np-quiet-text { flex: 1 1 auto; min-width: 0; color: var(--ink-dim, var(--npr-sub, #6b7280)); }
 .np-quiet-off {
   flex: 0 0 auto; font-size: 11px; padding: 2px 8px; cursor: pointer;
   border: 1px solid rgba(107, 114, 128, 0.35); border-radius: 999px;
-  background: transparent; color: var(--ink, #111827);
+  background: transparent; color: var(--ink, var(--ink, #111827));
 }
 .np-quiet-off:hover { background: rgba(107, 114, 128, 0.12); }
 .np-quiet-off:disabled { opacity: 0.5; cursor: default; }
@@ -728,7 +735,7 @@
 .np-setrow + .np-setrow {
   margin-top: 12px;
   padding-top: 12px;
-  border-top: 1px solid var(--line, #e5e7eb);
+  border-top: 1px solid var(--line, var(--p-line, #e5e7eb));
 }
 .np-sethead {
   display: flex;
@@ -740,7 +747,7 @@
   font-size: 13.5px;
   line-height: 1.55;
   font-weight: 600;
-  color: var(--ink-soft, #6b7280);
+  color: var(--ink-soft, var(--npr-sub, #6b7280));
   word-break: keep-all;
   overflow-wrap: anywhere;
 }
@@ -754,7 +761,7 @@
 .np-subgroup {
   margin: 12px 0;
   padding: 9px 12px 3px;
-  border: 1px solid var(--line, #e5e7eb);
+  border: 1px solid var(--line, var(--p-line, #e5e7eb));
   border-left: 3px solid #d97757;                 /* 跟勾选框同色系 */
   border-radius: 10px;
   background: rgba(217, 119, 87, 0.045);
@@ -764,20 +771,20 @@
   font-size: 12px;
   font-weight: 600;
   line-height: 1.5;
-  color: var(--ink, #1b1e24);
+  color: var(--ink, var(--ink, #1b1e24));
 }
 .np-subgroup .np-setrow + .np-setrow { border-top-color: rgba(0, 0, 0, 0.06); }
 /* ---- 提示词卡（0.16.52）：三组多行输入 + 保存 / 取消 / 还原默认 ---- */
 .np-promptbox + .np-promptbox {
   margin-top: 14px;
   padding-top: 12px;
-  border-top: 1px solid var(--line, #e5e7eb);
+  border-top: 1px solid var(--line, var(--p-line, #e5e7eb));
 }
 .np-prompttitle {
   font-size: 13.5px;
   line-height: 1.55;
   font-weight: 600;
-  color: var(--ink-soft, #6b7280);
+  color: var(--ink-soft, var(--npr-sub, #6b7280));
 }
 .np-promptfield { margin-top: 8px; }
 .np-promptsublabel { margin: 0 0 4px; font-size: 12px; }
@@ -793,9 +800,9 @@
   font-family: inherit;
   font-size: 12.5px;
   line-height: 1.6;
-  color: var(--ink, #111827);
+  color: var(--ink, var(--ink, #111827));
   background: var(--paper, #fff);
-  border: 1px solid var(--line, #e5e7eb);
+  border: 1px solid var(--line, var(--p-line, #e5e7eb));
   border-radius: 8px;
 }
 .np-prompt:focus {
@@ -817,7 +824,7 @@
   justify-content: flex-end;
   margin-top: 14px;
   padding-top: 12px;
-  border-top: 1px solid var(--line, #e5e7eb);
+  border-top: 1px solid var(--line, var(--p-line, #e5e7eb));
 }
 .np-btn {
   font: inherit;
@@ -826,9 +833,9 @@
   padding: 8px 14px;
   cursor: pointer;
   border-radius: 8px;
-  border: 1px solid var(--line, #e5e7eb);
+  border: 1px solid var(--line, var(--p-line, #e5e7eb));
   background: transparent;
-  color: var(--ink, #111827);
+  color: var(--ink, var(--ink, #111827));
 }
 .np-btn:hover { background: rgba(107, 114, 128, 0.10); }
 .np-btn.primary {
@@ -837,7 +844,7 @@
   color: #fff;
 }
 .np-btn.primary:hover { filter: brightness(1.06); }
-.np-btn.ghost { color: var(--ink-dim, #6b7280); }
+.np-btn.ghost { color: var(--ink-dim, var(--npr-sub, #6b7280)); }
 
 /* ---- 二选一（0.17.33）：接力按哪张卡挑下一首。点一个，另一个自动灭 ----
    不用两个复选框（会出现两个都开），只存一个值，界面只是把那个值画成高亮。 */
@@ -872,7 +879,7 @@
 .np-multi-panel {
   margin-top: 10px;
   padding: 10px 12px 12px;
-  border: 1px solid var(--line, #e5e7eb);
+  border: 1px solid var(--line, var(--p-line, #e5e7eb));
   border-left: 3px solid #d97757;
   border-radius: 10px;
   background: rgba(217, 119, 87, 0.045);
@@ -883,7 +890,7 @@
   margin: 10px 0 5px;
   font-size: 12px;
   font-weight: 600;
-  color: var(--ink, #1b1e24);
+  color: var(--ink, var(--ink, #1b1e24));
   padding-bottom: 3px;
   border-bottom: 1px dashed rgba(0, 0, 0, 0.08);
 }
@@ -901,21 +908,21 @@
   color: #8a8f98; font-size: 20px; font-weight: 600;
 }
 .np-about-head { min-width: 0; }
-.np-about-name { font-size: 17px; font-weight: 600; color: var(--ink, #1b1e24); line-height: 1.3; }
+.np-about-name { font-size: 17px; font-weight: 600; color: var(--ink, var(--ink, #1b1e24)); line-height: 1.3; }
 .np-about-pkg { margin-top: 3px; font-size: 12px; color: #8a8f98; word-break: break-all; }
 .np-about-links { display: flex; flex-wrap: wrap; gap: 18px; margin: 0 0 14px; font-size: 12.5px; }
 .np-about-link { color: #d97757; text-decoration: none; }
 .np-about-link:hover { text-decoration: underline; }
 .np-about-h {
   margin: 14px 0 6px; padding-bottom: 5px;
-  font-size: 12.5px; font-weight: 600; color: #6b7280;
-  border-bottom: 1px solid var(--line, #e5e7eb);
+  font-size: 12.5px; font-weight: 600; color: var(--npr-sub, #6b7280);
+  border-bottom: 1px solid var(--line, var(--p-line, #e5e7eb));
 }
-.np-about-p { margin: 0 0 2px; font-size: 13px; line-height: 1.65; color: var(--ink, #1b1e24); }
+.np-about-p { margin: 0 0 2px; font-size: 13px; line-height: 1.65; color: var(--ink, var(--ink, #1b1e24)); }
 .np-about-row { display: flex; gap: 16px; padding: 7px 0; border-bottom: 1px solid rgba(0, 0, 0, 0.05); font-size: 12.5px; }
 .np-about-row:last-child { border-bottom: 0; }
 .np-about-k { flex: 0 0 96px; color: #8a8f98; }
-.np-about-v { color: var(--ink, #1b1e24); word-break: break-all; }
+.np-about-v { color: var(--ink, var(--ink, #1b1e24)); word-break: break-all; }
 
 /* ---- QWeather 配置卡（0.17.23 原型）：照宿主「实时天气」配置页抄的版式 ---- */
 .np-qw-h { margin: 0 0 10px; font-size: 14px; font-weight: 600; }
@@ -934,8 +941,8 @@
 .np-qw-test:hover { color: #d97757; }
 .np-qw-note { margin: 2px 0 0; font-size: 12px; }
 .np-qw-help {
-  margin-top: 14px; border: 1px solid var(--line, #e5e7eb); border-radius: 12px;
-  background: #fff; overflow: hidden;
+  margin-top: 14px; border: 1px solid var(--line, var(--p-line, #e5e7eb)); border-radius: 12px;
+  background: var(--sheet, #fff); overflow: hidden;
 }
 .np-qw-help-head { display: flex; align-items: center; justify-content: space-between; padding: 12px 14px; cursor: pointer; }
 .np-qw-help-title { font-size: 13.5px; font-weight: 600; }
@@ -951,12 +958,12 @@
 }
 .np-qw-step-link:hover { text-decoration: underline; }
 /* 0.1.10：橙字下面的两段操作提示（0.17.24 曾把七步全删，这里只放用户明确要的两段） */
-.np-qw-tip { margin: 4px 0 2px; font-size: 12.5px; line-height: 1.7; color: var(--muted, #6b7280); }
-.np-qw-step { margin: 3px 0; padding-left: 1.2em; text-indent: -1.2em; font-size: 13px; line-height: 1.75; color: var(--ink, #1b1e24); }
+.np-qw-tip { margin: 4px 0 2px; font-size: 12.5px; line-height: 1.7; color: var(--muted, var(--npr-sub, #6b7280)); }
+.np-qw-step { margin: 3px 0; padding-left: 1.2em; text-indent: -1.2em; font-size: 13px; line-height: 1.75; color: var(--ink, var(--ink, #1b1e24)); }
 
 /* ---- 0.17.24：原型卡追加的几块（预报与提醒 / 地点） ---- */
 .np-qw-mt { margin-top: 18px; }
-.np-qw-path { margin: 2px 0 10px; font-size: 13px; color: var(--ink, #1b1e24); }
+.np-qw-path { margin: 2px 0 10px; font-size: 13px; color: var(--ink, var(--ink, #1b1e24)); }
 .np-qw-cols { display: flex; gap: 14px; }
 .np-qw-col { flex: 1 1 0; min-width: 0; }
 .np-qw-searchrow { display: flex; align-items: center; gap: 10px; margin-top: 12px; }
@@ -969,21 +976,21 @@
 .np-qw-hours { display: flex; gap: 10px; margin-top: 10px; padding-bottom: 4px; overflow-x: auto; }
 .np-qw-hour {
   flex: 0 0 auto; min-width: 62px; padding: 8px 10px; text-align: center;
-  border: 1px solid var(--line, #e5e7eb); border-radius: 10px; background: #fff;
+  border: 1px solid var(--line, var(--p-line, #e5e7eb)); border-radius: 10px; background: var(--sheet, #fff);
 }
 .np-qw-hour-t { font-size: 11.5px; color: #8a8f98; }
 .np-qw-hour-v { margin: 3px 0; font-size: 15px; font-weight: 600; }
-.np-qw-hour-d { font-size: 11px; color: #6b7280; white-space: nowrap; }
+.np-qw-hour-d { font-size: 11px; color: var(--npr-sub, #6b7280); white-space: nowrap; }
 
 /* ---- 0.17.27：卡最上面那块（实况 + 72 小时），按间隔自动刷新 ---- */
 .np-qw-live {
   margin: 2px 0 16px; padding: 12px 14px 10px;
-  border: 1px solid var(--line, #e5e7eb); border-left: 3px solid #d97757; border-radius: 12px;
+  border: 1px solid var(--line, var(--p-line, #e5e7eb)); border-left: 3px solid #d97757; border-radius: 12px;
   background: rgba(217, 119, 87, 0.04);
 }
 .np-qw-live-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 6px; }
 .np-qw-live-title { font-size: 13px; font-weight: 600; }
-.np-qw-live-now { font-size: 13px; line-height: 1.7; color: var(--ink, #1b1e24); }
+.np-qw-live-now { font-size: 13px; line-height: 1.7; color: var(--ink, var(--ink, #1b1e24)); }
 .np-qw-live-days { margin-top: 8px; }
 .np-qw-day { margin-top: 8px; }
 .np-qw-day-t { font-size: 11.5px; color: #8a8f98; margin-bottom: 4px; }
@@ -995,13 +1002,13 @@
 }
 .np-qw-daily:first-child { border-top: 0; }
 .np-qw-daily-d { flex: 0 0 92px; color: #8a8f98; }
-.np-qw-daily-w { flex: 1 1 auto; color: var(--ink, #1b1e24); }
+.np-qw-daily-w { flex: 1 1 auto; color: var(--ink, var(--ink, #1b1e24)); }
 .np-qw-daily-t { flex: 0 0 auto; font-weight: 600; }
 .np-qw-daily-p { flex: 0 0 auto; color: #8a8f98; }
 
 /* ---- 0.17.29：实况三行 ---- */
-.np-qw-live-r1 { font-size: 13px; font-weight: 600; color: var(--ink, #1b1e24); }
-.np-qw-live-r2, .np-qw-live-r3 { margin-top: 3px; font-size: 12px; color: #6b7280; }
+.np-qw-live-r1 { font-size: 13px; font-weight: 600; color: var(--ink, var(--ink, #1b1e24)); }
+.np-qw-live-r2, .np-qw-live-r3 { margin-top: 3px; font-size: 12px; color: var(--npr-sub, #6b7280); }
 
 /* 0.2.28：听歌榜按「歌名 / 歌手 / 各家客户端 / 听歌次数」排。
    网易云、酷狗、QQ 这几列是歌曲本身时长，不是累计听歌时间。
@@ -1079,8 +1086,8 @@
 .np-list-limit { display: flex; align-items: center; gap: 5px; }
 .np-list-num {
   width: 64px; padding: 5px 7px;
-  border: 1px solid var(--line, #e5e7eb); border-radius: 6px;
-  background: #fff; color: inherit; font: inherit; font-size: 12px;
+  border: 1px solid var(--line, var(--p-line, #e5e7eb)); border-radius: 6px;
+  background: var(--sheet, #fff); color: inherit; font: inherit; font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
 .np-kg-mpv { display: flex; align-items: center; gap: 10px; }
@@ -1187,9 +1194,9 @@
   font-size: 13.5px;
   padding: 9px 12px;
   border-radius: 8px;
-  border: 1px solid var(--line, #e5e7eb);
+  border: 1px solid var(--line, var(--p-line, #e5e7eb));
   background: transparent;
-  color: var(--ink, #111827);
+  color: var(--ink, var(--ink, #111827));
 }
 .np-sr-in:focus { outline: none; border-color: var(--accent, #f97316); }
 .np-sr-go {
@@ -1214,9 +1221,9 @@
   line-height: 1;
   padding: 5px 9px;
   border-radius: 999px;
-  border: 1px solid var(--line, #e5e7eb);
+  border: 1px solid var(--line, var(--p-line, #e5e7eb));
   background: transparent;
-  color: var(--ink-dim, #6b7280);
+  color: var(--ink-dim, var(--npr-sub, #6b7280));
   cursor: pointer;
   max-width: 12em;
   overflow: hidden;
@@ -1233,7 +1240,7 @@
   gap: 4px;
   min-width: 0;
   padding: 8px;
-  border: 1px solid var(--line, #e5e7eb);
+  border: 1px solid var(--line, var(--p-line, #e5e7eb));
   border-radius: 10px;
 }
 .np-sr-colhead {
@@ -1242,10 +1249,10 @@
   align-items: baseline;
   gap: 6px;
   padding: 2px 2px 6px;
-  border-bottom: 1px solid var(--line, #e5e7eb);
+  border-bottom: 1px solid var(--line, var(--p-line, #e5e7eb));
 }
-.np-sr-ctitle { font-size: 12.5px; font-weight: 600; color: var(--ink, #111827); }
-.np-sr-count { font-size: 11px; color: var(--ink-dim, #6b7280); white-space: nowrap; }
+.np-sr-ctitle { font-size: 12.5px; font-weight: 600; color: var(--ink, var(--ink, #111827)); }
+.np-sr-count { font-size: 11px; color: var(--ink-dim, var(--npr-sub, #6b7280)); white-space: nowrap; }
 .np-sr-list { display: flex; flex-direction: column; gap: 2px; }
 
 .np-sr-row {
@@ -1261,7 +1268,7 @@
 }
 .np-sr-row:hover { background: rgba(107, 114, 128, 0.10); }
 .np-sr-row.np-busy { opacity: 0.6; }
-.np-sr-t { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 13px; color: var(--ink, #111827); }
+.np-sr-t { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 13px; color: var(--ink, var(--ink, #111827)); }
 .np-sr-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .np-sr-badge {
   flex: 0 0 auto;
@@ -1279,7 +1286,7 @@
   gap: 6px;
   min-width: 0;
   font-size: 11.5px;
-  color: var(--ink-dim, #6b7280);
+  color: var(--ink-dim, var(--npr-sub, #6b7280));
   overflow: hidden;
   white-space: nowrap;
 }
@@ -1291,9 +1298,9 @@
   line-height: 1;
   padding: 3px 7px;
   border-radius: 5px;
-  border: 1px solid color-mix(in srgb, var(--ink-dim, #6b7280) 35%, transparent);
+  border: 1px solid color-mix(in srgb, var(--ink-dim, var(--npr-sub, #6b7280)) 35%, transparent);
   background: transparent;
-  color: var(--ink-dim, #6b7280);
+  color: var(--ink-dim, var(--npr-sub, #6b7280));
   cursor: pointer;
   opacity: 0.85;
 }
@@ -1310,17 +1317,17 @@
   box-sizing: border-box;
   padding: 10px 12px;
   border-radius: 10px;
-  border: 1px solid color-mix(in srgb, var(--ink-dim, #6b7280) 30%, transparent);
+  border: 1px solid color-mix(in srgb, var(--ink-dim, var(--npr-sub, #6b7280)) 30%, transparent);
   background: color-mix(in srgb, var(--bg, #ffffff) 92%, #000 8%);
   box-shadow: 0 10px 26px rgba(0, 0, 0, 0.18);
-  color: var(--ink, #111827);
+  color: var(--ink, var(--ink, #111827));
   font-size: 12px;
   line-height: 1.45;
 }
 .np-dlt-t { font-weight: 600; font-size: 12.5px; }
 .np-dlt-n {
   margin-top: 2px;
-  color: var(--ink-dim, #6b7280);
+  color: var(--ink-dim, var(--npr-sub, #6b7280));
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1330,7 +1337,7 @@
   margin-top: 8px;
   height: 5px;
   border-radius: 3px;
-  background: color-mix(in srgb, var(--ink-dim, #6b7280) 22%, transparent);
+  background: color-mix(in srgb, var(--ink-dim, var(--npr-sub, #6b7280)) 22%, transparent);
   overflow: hidden;
 }
 .np-dlt-fill {
@@ -1342,7 +1349,7 @@
 }
 .np-dlt-m {
   margin-top: 6px;
-  color: var(--ink-dim, #6b7280);
+  color: var(--ink-dim, var(--npr-sub, #6b7280));
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1359,7 +1366,7 @@
   cursor: pointer;
   padding: 2px 4px;
 }
-.np-dlt-x:hover { color: var(--ink, #111827); }
+.np-dlt-x:hover { color: var(--ink, var(--ink, #111827)); }
 .np-dlt-done .np-dlt-t { color: #16a34a; }
 .np-dlt-done .np-dlt-fill { background: #16a34a; }
 .np-dlt-bad .np-dlt-t { color: #dc2626; }
@@ -1368,7 +1375,7 @@
 .np-sr-low { opacity: 0.5; }
 .np-sr-low:hover { opacity: 0.85; }
 .np-sr-hint { padding: 4px 6px 2px; font-size: 10.5px; color: var(--ink-dim, #9ca3af); }
-.np-sr-empty { padding: 14px 8px; text-align: center; font-size: 12px; color: var(--ink-dim, #6b7280); }
+.np-sr-empty { padding: 14px 8px; text-align: center; font-size: 12px; color: var(--ink-dim, var(--npr-sub, #6b7280)); }
 .np-sr-more {
   margin-top: 4px;
   width: 100%;
@@ -1377,16 +1384,16 @@
   line-height: 1;
   padding: 6px 0;
   border-radius: 7px;
-  border: 1px dashed var(--line, #e5e7eb);
+  border: 1px dashed var(--line, var(--p-line, #e5e7eb));
   background: transparent;
-  color: var(--ink-dim, #6b7280);
+  color: var(--ink-dim, var(--npr-sub, #6b7280));
   cursor: pointer;
 }
 .np-sr-more:hover { border-color: var(--accent, #f97316); color: var(--accent, #f97316); }
 .np-sr-more[hidden] { display: none; }
 .np-sr-skel { height: 52px; border-radius: 7px; background: rgba(107, 114, 128, 0.08); animation: np-sr-pulse 1.2s ease-in-out infinite; }
 @keyframes np-sr-pulse { 0%, 100% { opacity: 0.55; } 50% { opacity: 1; } }
-.np-sr-note { font-size: 11.5px; color: var(--ink-dim, #6b7280); }
+.np-sr-note { font-size: 11.5px; color: var(--ink-dim, var(--npr-sub, #6b7280)); }
 .np-sr-note:empty { display: none; }
 
 /* 面板窄的时候三栏挤成一列，别把歌名压成三个点。 */
@@ -1399,8 +1406,8 @@
   line-height: 1;
   padding: 2px 4px;
   border-radius: 4px;
-  border: 1px solid var(--line, #e5e7eb);
-  color: var(--ink-dim, #6b7280);
+  border: 1px solid var(--line, var(--p-line, #e5e7eb));
+  color: var(--ink-dim, var(--npr-sub, #6b7280));
 }
 .np-sr-tip { margin: 0; font-size: 11.5px; line-height: 1.5; color: var(--ink-dim, #9ca3af); }
 
@@ -1410,17 +1417,24 @@
   --npr-kg: #2ca2f0;
   --npr-qq: #31c27c;
   --npr-qs: #f0334a;
-  --npr-side: #f7f8fa;
-  --npr-line: #f1f2f4;
-  --npr-zebra: #fafbfc;
-  --npr-ink: #1f2329;
-  --npr-sub: #9aa0a8;
+  --npr-side: var(--p-fill-weak, #f7f8fa);
+  --npr-line: var(--p-line, #f1f2f4);
+  --npr-zebra: var(--p-fill-weak, #fafbfc);
+  --npr-ink: var(--ink, #1f2329);
+  --npr-sub: color-mix(in srgb, var(--ink, #1f2329) 65%, var(--sheet, #fff));
+  /* 浅灰底 / 边框：浅色下等于原来的 var(--p-fill-weak, #f5f6f8)、#e8ebef、#e4e8ee，深色下自动换成比表层高一档，不再出现白块 */
+  --p-fill-weak: color-mix(in srgb, var(--ink, #1f2329) 6%, var(--sheet, #fff));
+  --p-fill: color-mix(in srgb, var(--ink, #1f2329) 10%, var(--sheet, #fff));
+  --p-line: var(--line, #e4e8ee);
+  /* 带色提示底：绿=可用/在放，红=危险/删除。深色下按比例混进表层，不会变成一块白 */
+  --p-tint-green: color-mix(in srgb, var(--accent, #31c27c) 12%, var(--sheet, #fff));
+  --p-tint-red: color-mix(in srgb, #d9584d 12%, var(--sheet, #fff));
   display: flex;
   align-items: stretch;
   height: 100%;
   min-height: 0;
   box-sizing: border-box;
-  background: #fff;
+  background: var(--sheet, #fff);
   color: var(--npr-ink);
   font-size: 13px;
   font-family: inherit;
@@ -1448,7 +1462,7 @@
   margin: 0 2px 14px;
 }
 .npr-stat {
-  background: #fff;
+  background: var(--sheet, #fff);
   border-radius: 8px;
   padding: 8px 9px 7px;
   display: flex;
@@ -1471,8 +1485,8 @@
   text-align: left;
   transition: background .15s, color .15s;
 }
-.npr-nav:hover { background: #eef0f3; }
-.npr-nav.on { background: #e8ebef; color: var(--npr-ink); font-weight: 600; }
+.npr-nav:hover { background: var(--p-fill, #eef0f3); }
+.npr-nav.on { background: var(--p-fill, #e8ebef); color: var(--npr-ink); font-weight: 600; }
 .npr-nav svg { flex: 0 0 auto; opacity: .8; }
 .npr-navt { flex: 1 1 auto; font-size: 12.5px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .npr-nave { font-style: normal; font-size: 11px; color: var(--npr-sub); font-variant-numeric: tabular-nums; }
@@ -1486,7 +1500,7 @@
 .npr-srcs { display: flex; flex-direction: column; gap: 2px; }
 .npr-sbots { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; overflow: hidden; margin-top: 4px; }
 .npr-side.split .npr-cat { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding-bottom: 2px; }
-.npr-side.split .npr-foot { flex: 0 0 auto; margin-top: 0; padding: 8px 9px 0; border-top: 1px solid #eceef1; }
+.npr-side.split .npr-foot { flex: 0 0 auto; margin-top: 0; padding: 8px 9px 0; border-top: 1px solid var(--p-line, #eceef1); }
 
 /* 搜索页左栏的榜名行：小封面 + 榜名 + 更新周期/曲目数（照 go-music-dl 的卡面信息来） */
 .npr-brow { height: 46px; gap: 9px; }
@@ -1496,7 +1510,7 @@
   height: 30px;
   border-radius: 6px;
   overflow: hidden;
-  background: #eceef1;
+  background: var(--p-line, #eceef1);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1518,14 +1532,14 @@
   padding: 0 12px;
   border: 1px solid rgba(0, 0, 0, .16);
   border-radius: 13px;
-  background: #fff;
+  background: var(--sheet, #fff);
   color: #333;
   font-size: 12px;
   line-height: 1;
   cursor: pointer;
   transition: background .15s ease, border-color .15s ease;
 }
-.npr .npr-pabtn:hover { background: #f5f6f8; border-color: rgba(0, 0, 0, .3); }
+.npr .npr-pabtn:hover { background: var(--p-fill-weak, var(--p-fill-weak, #f5f6f8)); border-color: rgba(0, 0, 0, .3); }
 .npr .npr-pabtn:disabled { opacity: .45; cursor: default; }
 .npr-vtitle { margin: 0; font-size: 16px; font-weight: 600; }
 .npr-vcnt { font-size: 11.5px; color: var(--npr-sub); font-variant-numeric: tabular-nums; }
@@ -1548,8 +1562,8 @@
   align-items: center;
   gap: 5px;
 }
-.npr .npr-tab:hover { background: #f0f2f5; }
-.npr .npr-tab.on { background: #e8ebef; color: var(--npr-ink); font-weight: 600; }
+.npr .npr-tab:hover { background: var(--p-fill-weak, #f0f2f5); }
+.npr .npr-tab.on { background: var(--p-fill, #e8ebef); color: var(--npr-ink); font-weight: 600; }
 .npr .npr-tabn {
   font-style: normal;
   font-size: 10.5px;
@@ -1572,14 +1586,14 @@
   padding: 0 11px;
   border: 0;
   border-radius: 12px;
-  background: #f2f4f7;
+  background: var(--p-fill-weak, var(--p-fill-weak, #f2f4f7));
   color: var(--npr-sub);
   font-size: 12px;
   line-height: 1;
   cursor: pointer;
 }
-.npr .npr-wtab:hover { background: #eceff3; }
-.npr .npr-wtab.on { background: #e8ebef; color: var(--npr-ink); font-weight: 600; }
+.npr .npr-wtab:hover { background: var(--p-fill, #eceff3); }
+.npr .npr-wtab.on { background: var(--p-fill, #e8ebef); color: var(--npr-ink); font-weight: 600; }
 /* 跨平台行里的涨跌：上红下绿，跟榜单行同一套色 */
 .npr .npr-crmeta-d { font-weight: 600; padding: 0 1px; }
 .npr .npr-crmeta-d.up { color: #d2402f; }
@@ -1594,10 +1608,10 @@
   padding: 0 7px 0 3px;
   border: 0;
   border-radius: 10px;
-  background: #f3f5f8;
+  background: var(--p-fill-weak, #f3f5f8);
   cursor: pointer;
 }
-.npr .npr-schip:hover { background: #e9edf3; }
+.npr .npr-schip:hover { background: var(--p-fill, #e9edf3); }
 .npr .npr-sic {
   display: inline-flex;
   align-items: center;
@@ -1621,9 +1635,9 @@
 .npr .npr-cmboard {
   max-width: 50%;
   padding: 2px 7px;
-  border: 1px solid var(--npr-line, #e5e7eb);
+  border: 1px solid var(--npr-line, var(--p-line, #e5e7eb));
   border-radius: 999px;
-  background: #f7f8fa;
+  background: var(--p-fill-weak, #f7f8fa);
   color: var(--npr-sub);
   white-space: nowrap;
   overflow: hidden;
@@ -1660,7 +1674,7 @@
   text-align: left;
   cursor: pointer;
 }
-.npr .npr-crow:hover { background: #f2f4f7; }
+.npr .npr-crow:hover { background: var(--p-fill-weak, var(--p-fill-weak, #f2f4f7)); }
 .npr-crmain { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 1px; overflow: hidden; }
 .npr-crt { font-size: 13px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .npr-cra { font-size: 11px; color: var(--npr-sub); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -1682,13 +1696,13 @@
   height: 28px;
   padding: 0 8px 0 2px;
   border-radius: 14px;
-  background: #f4f5f7;
+  background: var(--p-fill-weak, #f4f5f7);
   color: var(--npr-sub);
 }
-.npr-search:focus-within { background: #eef0f3; }
-.npr-seg { display: inline-flex; background: #e9ebef; border-radius: 10px; padding: 2px; }
+.npr-search:focus-within { background: var(--p-fill, #eef0f3); }
+.npr-seg { display: inline-flex; background: var(--p-fill, #e9ebef); border-radius: 10px; padding: 2px; }
 .npr-segb, .npr-seg button { height: 18px; padding: 0 7px; border-radius: 8px; font-size: 10.5px; line-height: 18px; color: #5d6268; }
-.npr-segb.on { background: #fff; color: var(--npr-ink); font-weight: 600; box-shadow: 0 1px 2px rgba(0, 0, 0, .06); }
+.npr-segb.on { background: var(--sheet, #fff); color: var(--npr-ink); font-weight: 600; box-shadow: 0 1px 2px rgba(0, 0, 0, .06); }
 .npr-kw {
   width: 132px;
   border: 0;
@@ -1708,7 +1722,7 @@
   padding: 0;
   border: 0;
   border-radius: 50%;
-  background: #d5d9de;
+  background: var(--p-fill, #d5d9de);
   color: #fff;
   align-items: center;
   justify-content: center;
@@ -1725,7 +1739,7 @@
   height: 30px;
   padding: 0 12px;
   margin-top: 2px;
-  background: #fafbfc;
+  background: var(--p-fill-weak, #fafbfc);
   border-bottom: 1px solid #eef1f3;
 }
 .npr-ngp-n { font-size: 12px; font-weight: 600; color: var(--npr-ink); }
@@ -1745,7 +1759,7 @@
   display: flex;
   flex-direction: column;
   min-height: 0;
-  background: #fff;
+  background: var(--sheet, #fff);
   border: 1px solid #eef1f3;
   border-radius: 8px;
   overflow: hidden;
@@ -1757,7 +1771,7 @@
   flex: 0 0 auto;
   height: 32px;
   padding: 0 10px;
-  background: #fafbfc;
+  background: var(--p-fill-weak, #fafbfc);
   border-radius: 8px 8px 0 0;
   border-bottom: 1px solid #eef1f3;
   position: sticky;
@@ -1809,8 +1823,8 @@
   cursor: pointer;
   transition: background .12s;
 }
-.npr-nrow2:hover { background: #f3f6f8; }
-.npr-nrow2.tap { background: #e3f4ea; }
+.npr-nrow2:hover { background: var(--p-fill-weak, #f3f6f8); }
+.npr-nrow2.tap { background: var(--p-tint-green, #e3f4ea); }
 .npr-ncv {
   flex: 0 0 28px;
   width: 28px;
@@ -1862,9 +1876,9 @@
 .npr-hchip {
   height: 21px;
   padding: 0 9px;
-  border: 1px solid #e6e9ed;
+  border: 1px solid var(--p-fill, #e6e9ed);
   border-radius: 11px;
-  background: #fff;
+  background: var(--sheet, #fff);
   color: #5d6268;
   font-size: 11px;
   line-height: 19px;
@@ -1875,8 +1889,8 @@
   text-overflow: ellipsis;
   transition: background .13s, border-color .13s, color .13s;
 }
-.npr-hchip:hover { background: #f2f5f7; border-color: #d9dee4; color: var(--npr-ink); }
-.npr-hchip:active { background: #e8f4ec; border-color: #cfe7d8; }
+.npr-hchip:hover { background: var(--p-fill-weak, #f2f5f7); border-color: #d9dee4; color: var(--npr-ink); }
+.npr-hchip:active { background: var(--p-tint-green, #e8f4ec); border-color: #cfe7d8; }
 /* 音量：喇叭按钮 + 点开的竖条（放在「下载」前面） */
 .npr-pright { position: relative; }
 .npr-volpop {
@@ -1889,7 +1903,7 @@
   gap: 4px;
   padding: 8px 6px 6px;
   border-radius: 10px;
-  background: #fff;
+  background: var(--sheet, #fff);
   box-shadow: 0 6px 20px rgba(20, 26, 33, .16);
   z-index: 30;
 }
@@ -1906,7 +1920,7 @@
   background: transparent;
   cursor: pointer;
 }
-.npr-volr::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: #e6e9ed; }
+.npr-volr::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: var(--p-fill, #e6e9ed); }
 .npr-volr::-webkit-slider-thumb {
   -webkit-appearance: none;
   appearance: none;
@@ -1928,8 +1942,8 @@
   color: #5d6268;
   transition: background .15s, color .15s;
 }
-.npr-icobtn:hover { background: #f1f3f5; color: var(--npr-ink); }
-.npr-icobtn.on { background: #e8ebef; color: var(--npr-ink); }
+.npr-icobtn:hover { background: var(--p-fill, #f1f3f5); color: var(--npr-ink); }
+.npr-icobtn.on { background: var(--p-fill, #e8ebef); color: var(--npr-ink); }
 
 /* 表头与列表 */
 .npr-thead {
@@ -1969,8 +1983,8 @@
   transition: background .15s;
 }
 .npr-row:nth-child(odd) { background: var(--npr-zebra); }
-.npr-row:hover { background: #f2f5f7; }
-.npr-row.playing { background: #eff8f2; }
+.npr-row:hover { background: var(--p-fill-weak, #f2f5f7); }
+.npr-row.playing { background: var(--p-tint-green, #eff8f2); }
 .npr-row .npr-rk { flex: 0 0 58px; padding-left: 12px; font-size: 12px; color: var(--npr-sub); font-variant-numeric: tabular-nums; }
 /* 名次 + 涨跌：上升红（国内看盘口径）、下降绿；持平和缺基线都不画 */
 .npr-row .npr-rk { display: flex; align-items: center; gap: 3px; }
@@ -2027,7 +2041,7 @@
 .npr-cmp3 { display: inline-flex; justify-content: flex-end; gap: 4px; flex: 0 0 auto; padding: 0 4px; }
 .npr-cmph, .npr-cmpv { flex: 0 0 46px; text-align: right; font-variant-numeric: tabular-nums; }
 .npr-cmph { font-size: 11px; color: var(--npr-sub); }
-.npr-cmpv { font-size: 11.5px; color: #4a5058; padding-top: 1px; display: inline-flex; justify-content: flex-end; align-items: center; gap: 2px; }
+.npr-cmpv { font-size: 11.5px; color: var(--ink-soft, #4a5058); padding-top: 1px; display: inline-flex; justify-content: flex-end; align-items: center; gap: 2px; }
 .npr-cmpv .npr-dlt { font-size: 11px; font-weight: 600; }
 .npr-cmpv.off { color: var(--npr-sub); opacity: .45; }
 
@@ -2048,8 +2062,8 @@
   font-weight: 400;
   white-space: nowrap;
 }
-.npr.dur3 .npr-thd.on { color: #1f2329; font-weight: 600; }
-.npr.dur3 .npr-thd:hover { color: #4a5058; }
+.npr.dur3 .npr-thd.on { color: var(--ink, #1f2329); font-weight: 600; }
+.npr.dur3 .npr-thd:hover { color: var(--ink-soft, #4a5058); }
 .npr.dur3 .npr-duk {
   display: block;
   flex: 0 0 54px;
@@ -2059,8 +2073,8 @@
   cursor: pointer;
   color: #aab0b8;
 }
-.npr.dur3 .npr-duk:hover { background: #f1f3f5; color: #4a5058; }
-.npr.dur3 .npr-duk.on { color: #1f2329; font-weight: 600; }
+.npr.dur3 .npr-duk:hover { background: var(--p-fill, #f1f3f5); color: var(--ink-soft, #4a5058); }
+.npr.dur3 .npr-duk.on { color: var(--ink, #1f2329); font-weight: 600; }
 
 /* 4.0.36（用户口径）：陪听记忆表在「听歌」前面加一列「音源」。
    表头和行用同一组宽度，否则整张表会错位。 */
@@ -2086,6 +2100,7 @@
 .npr-row.with-src .npr-src.local { color: #8a9099; }
 .npr-row.with-src .npr-n { flex: 0 0 58px; }
 .npr-row.with-src .npr-dt { flex: 0 0 86px; }   /* 和表头同宽 */
+/* 4.0.41（用户口径 2026-12-25）：两端都只显示最后播放的那一家，音源格回到定宽 */
 .npr-mini {
   height: 20px;
   padding: 0 8px;
@@ -2093,7 +2108,7 @@
   border: 1px solid #dfe2e6;
   font-size: 11px;
   color: #4a4f57;
-  background: #fff;
+  background: var(--sheet, #fff);
 }
 .npr-mini:hover { border-color: #31c27c; color: #1a9c5b; }
 .npr-empty { padding: 34px 8px; text-align: center; font-size: 12px; color: #b6bbc2; }
@@ -2114,8 +2129,8 @@
   border-radius: 7px;
   cursor: default;
 }
-.npr-acard:hover { background: #f4f6f8; }
-.npr-acard.on { background: #eef1f4; }
+.npr-acard:hover { background: var(--p-fill-weak, #f4f6f8); }
+.npr-acard.on { background: var(--p-fill, #eef1f4); }
 .npr-acv {
   flex: 0 0 30px;
   width: 30px;
@@ -2144,13 +2159,13 @@
   cursor: default;
 }
 .npr-arow:nth-child(odd) { background: var(--npr-zebra); }
-.npr-arow:hover { background: #f2f5f7; }
-.npr-arow.on { background: #eff8f2; }
+.npr-arow:hover { background: var(--p-fill-weak, #f2f5f7); }
+.npr-arow.on { background: var(--p-tint-green, #eff8f2); }
 .npr-ai { flex: 0 0 22px; font-size: 11.5px; color: var(--npr-sub); font-variant-numeric: tabular-nums; }
 .npr-an2 { flex: 1 1 auto; min-width: 0; font-size: 12.5px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .npr-al { flex: 0 0 auto; font-size: 11px; color: #7d838c; font-variant-numeric: tabular-nums; }
 /* 4.0.37（用户口径 2026-12-21）：歌手详情每首补「最近播放的源」和「最近播放时间」两列 */
-.npr-asrc { flex: 0 0 48px; text-align: center; font-size: 10.5px; color: #8a9099; }   /* 4.0.37：源名长短不一，居中摆才整齐（用户口径） */
+.npr-asrc { flex: 0 0 58px; text-align: center; font-size: 10.5px; color: #8a9099; }   /* 4.0.41：两端一致，音源格固定 58 */
 .npr-asrc.netease { color: #c62f2f; }
 .npr-asrc.kugou { color: #2ca2f0; }
 .npr-asrc.qq { color: #31a76a; }
@@ -2183,7 +2198,7 @@
   margin: 0 -16px;
   padding: 0 16px;
   border-top: 1px solid var(--npr-line);
-  background: #fff;
+  background: var(--sheet, #fff);
 }
 .npr-pleft { flex: 0 0 316px; display: flex; align-items: center; gap: 12px; min-width: 0; }
 .npr-pcv {
@@ -2191,7 +2206,7 @@
   width: 54px;
   height: 54px;
   border-radius: 4px;
-  background: #eef1f4;
+  background: var(--p-fill, #eef1f4);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -2216,8 +2231,8 @@
   line-height: 18px;
   padding: 0 7px;
   border-radius: 3px;
-  background: #f1f3f5;
-  color: #6b7280;
+  background: var(--p-fill, #f1f3f5);
+  color: var(--npr-sub, #6b7280);
   white-space: nowrap;
 }
 .npr-psrc.ne { background: rgba(198, 47, 47, .1); color: #a83a34; }
@@ -2236,23 +2251,23 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  background: #f0f2f4;
+  background: var(--p-fill-weak, #f0f2f4);
   color: #2f343a;
   transition: background .15s;
 }
-.npr-pplay:hover { background: #e5e8ec; }
+.npr-pplay:hover { background: var(--p-fill, #e5e8ec); }
 .npr-pplay.on { background: #31c27c; color: #fff; }
 .npr-prog { width: 100%; display: flex; align-items: center; gap: 12px; }
-.npr-pt { font-size: 12.5px; color: #9aa0a8; font-variant-numeric: tabular-nums; flex: 0 0 auto; }
+.npr-pt { font-size: 12.5px; color: var(--npr-sub, #6b7280); font-variant-numeric: tabular-nums; flex: 0 0 auto; }
 .npr-pbar {
   position: relative;
   flex: 1 1 auto;
   height: 9px;
   border-radius: 5px;
-  background: #eceef1;
+  background: var(--p-line, #eceef1);
   cursor: pointer;
 }
-.npr-pbar:hover { background: #dfe3e7; }
+.npr-pbar:hover { background: var(--p-fill, #dfe3e7); }
 .npr-pbar i {
   position: absolute;
   left: 0;
@@ -2270,7 +2285,7 @@
   height: 16px;
   margin: -8px 0 0 -8px;
   border-radius: 50%;
-  background: #fff;
+  background: var(--sheet, #fff);
   border: 3px solid #31c27c;
   opacity: 0;
   transition: opacity .15s;
@@ -2299,7 +2314,7 @@
   max-width: calc(100% - 16px);
   display: flex;
   flex-direction: column;
-  background: #fff;
+  background: var(--sheet, #fff);
   border-radius: 10px;
   box-shadow: 0 14px 40px rgba(23, 26, 31, .18), 0 2px 8px rgba(23, 26, 31, .06);
   opacity: 0;
@@ -2337,12 +2352,12 @@
   min-height: 56px;
   padding: 8px 10px;
   border-radius: 8px;
-  background: #fff;
+  background: var(--sheet, #fff);
   cursor: default;
   transition: background .15s;
 }
-.npr-qrow:hover { background: #fbfcfd; }
-.npr-qrow.on { background: #f1f9f4; }
+.npr-qrow:hover { background: var(--p-fill-weak, #fbfcfd); }
+.npr-qrow.on { background: var(--p-tint-green, #f1f9f4); }
 .npr-qcv {
   flex: 0 0 40px;
   width: 40px;
@@ -2372,7 +2387,7 @@
   height: 20px;
   border-radius: 10px;
   border: 1px solid #e2e5e9;
-  background: #fff;
+  background: var(--sheet, #fff);
   color: #6b7078;
   transition: border-color .15s, color .15s;
 }
@@ -2381,9 +2396,9 @@
 
 /* 点击反馈：能点的行给手型，按下有颜色，hover 把序号换成播放三角 */
 .npr-row, .npr-arow, .npr-qrow, .npr-acard { cursor: pointer; }
-.npr-row:active, .npr-arow:active, .npr-qrow:active, .npr-acard:active { background: #e6ebef; }
-.npr-row.tap { background: #e3f4ea !important; }
-.npr-arow.tap, .npr-qrow.tap { background: #e3f4ea !important; }
+.npr-row:active, .npr-arow:active, .npr-qrow:active, .npr-acard:active { background: var(--p-fill, #e6ebef); }
+.npr-row.tap { background: var(--p-tint-green, #e3f4ea) !important; }
+.npr-arow.tap, .npr-qrow.tap { background: var(--p-tint-green, #e3f4ea) !important; }
 .npr-row .npr-rk { position: relative; }
 .npr-row:hover .npr-rk { color: transparent; }
 .npr-row:hover .npr-rk::after {
@@ -2412,7 +2427,7 @@
   transition: color .15s, background .15s, opacity .15s;
 }
 .npr-qrow:hover .npr-qdel { opacity: 1; }
-.npr-qdel:hover { background: #fdeceb; color: #d9584d; }
+.npr-qdel:hover { background: var(--p-tint-red, #fdeceb); color: #d9584d; }
 
 
 
@@ -2423,10 +2438,17 @@
 /* ===== 4.0.0 此刻页的播放列表：照「陪听记忆」那张队列抽屉（白卡 + 封面 + 音源小标），
    位置改成浮在右下角的弹窗，点面板别处自动收起 ===== */
 .np-qp {
-  --npr-side: #f7f8fa;
-  --npr-line: #f1f2f4;
-  --npr-ink: #1f2329;
-  --npr-sub: #9aa0a8;
+  --npr-side: var(--p-fill-weak, #f7f8fa);
+  --npr-line: var(--p-line, #f1f2f4);
+  --npr-ink: var(--ink, #1f2329);
+  --npr-sub: color-mix(in srgb, var(--ink, #1f2329) 65%, var(--sheet, #fff));
+  /* 浅灰底 / 边框：浅色下等于原来的 var(--p-fill-weak, #f5f6f8)、#e8ebef、#e4e8ee，深色下自动换成比表层高一档，不再出现白块 */
+  --p-fill-weak: color-mix(in srgb, var(--ink, #1f2329) 6%, var(--sheet, #fff));
+  --p-fill: color-mix(in srgb, var(--ink, #1f2329) 10%, var(--sheet, #fff));
+  --p-line: var(--line, #e4e8ee);
+  /* 带色提示底：绿=可用/在放，红=危险/删除。深色下按比例混进表层，不会变成一块白 */
+  --p-tint-green: color-mix(in srgb, var(--accent, #31c27c) 12%, var(--sheet, #fff));
+  --p-tint-red: color-mix(in srgb, #d9584d 12%, var(--sheet, #fff));
   position: fixed;
   right: 16px;
   bottom: 16px;
@@ -2435,7 +2457,7 @@
   max-height: min(520px, 72vh);
   display: flex;
   flex-direction: column;
-  background: #fff;
+  background: var(--sheet, #fff);
   border-radius: 10px;
   box-shadow: 0 14px 40px rgba(23, 26, 31, .18), 0 2px 8px rgba(23, 26, 31, .06);
   z-index: 60;
@@ -2448,7 +2470,7 @@
 .np-qp * { box-sizing: border-box; }
 .np-qp button { font: inherit; color: inherit; cursor: pointer; border: 0; background: none; padding: 0; }
 .np-qp .npr-qplist { background: var(--npr-side); }
-.np-qp .npr-qcv { position: relative; overflow: hidden; background: #eef0f3; }
+.np-qp .npr-qcv { position: relative; overflow: hidden; background: var(--p-fill, #eef0f3); }
 .np-qp .npr-qcv img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 @keyframes npQpIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
 
@@ -2492,7 +2514,7 @@
 .np-side-hero .np-title { font-size: 16.5px; line-height: 1.3; }
 .np-side-hero .np-sub { font-size: 12px; }
 .np-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 4px 0 10px; display: flex; flex-direction: column; gap: 10px; }
-.np-dock { flex: 0 0 auto; margin: 0 -16px; padding: 10px 16px 12px; border-top: 1px solid var(--npr-line); background: #fff; }
+.np-dock { flex: 0 0 auto; margin: 0 -16px; padding: 10px 16px 12px; border-top: 1px solid var(--npr-line); background: var(--sheet, #fff); }
 .np-dock .np-ctl { margin: 0; }
 .np-now3 .np-cols { flex-wrap: wrap; }
 .np-now3 .np-card { border-radius: 10px; }
@@ -2510,7 +2532,7 @@
   padding: 10px 12px;
   border: 1px solid var(--accent, #d92d7a);
   border-radius: 12px;
-  background: #fff;
+  background: var(--sheet, #fff);
 }
 .np-dock-cv {
   flex: 0 0 76px;
@@ -2522,9 +2544,9 @@
   gap: 2px;
   border-radius: 7px;
   overflow: hidden;
-  background: #eef1f6;
+  background: var(--p-fill, #eef1f6);
 }
-.np-dock-cell { position: relative; overflow: hidden; background: #eef1f6; }
+.np-dock-cell { position: relative; overflow: hidden; background: var(--p-fill, #eef1f6); }
 .np-dock-ci { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity 160ms ease; }
 .np-dock-ci.on { opacity: 1; }
 /* 同一张封面切四个象限：左上 / 右上 / 左下 / 右下 */
@@ -2645,14 +2667,14 @@
 .np-now2 .np-rc-again {
   border-radius: 7px;
   padding: 2px 10px;
-  border: 1px solid var(--ink-soft, #5c5c62);
-  background: color-mix(in srgb, var(--ink-soft, #5c5c62) 7%, #fff);
-  color: var(--ink-soft, #5c5c62);
+  border: 1px solid var(--ink-soft, var(--ink-soft, #5c5c62));
+  background: color-mix(in srgb, var(--ink-soft, var(--ink-soft, #5c5c62)) 7%, #fff);
+  color: var(--ink-soft, var(--ink-soft, #5c5c62));
 }
 .np-now2 .np-rc-again:hover {
-  border-color: var(--ink-soft, #5c5c62);
-  background: color-mix(in srgb, var(--ink-soft, #5c5c62) 14%, #fff);
-  color: var(--ink-soft, #5c5c62);
+  border-color: var(--ink-soft, var(--ink-soft, #5c5c62));
+  background: color-mix(in srgb, var(--ink-soft, var(--ink-soft, #5c5c62)) 14%, #fff);
+  color: var(--ink-soft, var(--ink-soft, #5c5c62));
 }
 /* 4.0.33（用户口径）：此刻页几张卡的标题（今天听点什么 / 她听这首歌时 / 她听完什么感觉 / 别人怎么说）
    字号统一到左栏「菱此刻在陪听」那一行（15px / 600），一行行看着齐。
@@ -2707,7 +2729,7 @@
   min-width: 0;
   height: 100%;
   min-height: 0;
-  background: #fff;
+  background: var(--sheet, #fff);
   overflow: hidden;
 }
 .pl-left {
@@ -2716,58 +2738,59 @@
   min-width: 0;
   min-height: 0;
   overflow: hidden;
-  background: var(--npr-side, #f7f8fa);
-  border-right: 1px solid var(--npr-line, #f1f2f4);
+  background: var(--npr-side, var(--p-fill-weak, #f7f8fa));
+  border-right: 1px solid var(--npr-line, var(--p-line, #f1f2f4));
 }
 .pl-top { padding: 14px 14px 8px; display: flex; flex-direction: column; gap: 10px; }
 .pl-h { display: flex; flex-direction: column; gap: 1px; }
-.pl-title { margin: 0; font-size: 17px; font-weight: 650; line-height: 1.3; color: var(--npr-ink, #1f2329); }
-.pl-sub { margin: 0; font-size: 11.5px; line-height: 1.4; color: var(--npr-sub, #9aa0a8); }
+.pl-title { margin: 0; font-size: 17px; font-weight: 650; line-height: 1.3; color: var(--npr-ink, var(--ink, #1f2329)); }
+.pl-sub { margin: 0; font-size: 11.5px; line-height: 1.4; color: var(--npr-sub, var(--npr-sub, #6b7280)); }
 .pl-search { display: flex; align-items: center; gap: 6px; position: relative; }
 .pl-input {
   flex: 1 1 0; width: 0; min-width: 0; height: 32px; padding: 0 10px;
-  border: 1px solid #e4e8ee; border-radius: 8px; background: #fff;
-  color: var(--npr-ink, #1f2329); font: inherit; font-size: 12.5px; outline: none;
+  border: 1px solid var(--p-line, #e4e8ee); border-radius: 8px; background: var(--sheet, #fff);
+  color: var(--npr-ink, var(--ink, #1f2329)); font: inherit; font-size: 12.5px; outline: none;
 }
 .pl-input:focus { border-color: var(--accent, #31c27c); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent, #31c27c) 14%, transparent); }
 .npr .pl-btn {
   flex: 0 0 auto; height: 32px; padding: 0 14px; border-radius: 8px;
-  background: var(--accent, #31c27c); color: #fff; font-size: 12.5px; font-weight: 600;
+  /* 2026-12-24：accent 是橙时白字只有 2.62:1，改跟随宿主给的 on-accent（橙底上 7.10:1） */
+  background: var(--accent, #31c27c); color: var(--on-accent, #fff); font-size: 12.5px; font-weight: 600;
 }
 .npr .pl-btn:hover { filter: brightness(1.06); }
 .pl-history {
   position: absolute; top: 38px; left: 0; right: 58px; z-index: 40;
-  padding: 6px; border: 1px solid #e4e8ee; border-radius: 9px;
-  background: #fff; box-shadow: 0 10px 24px rgba(31, 35, 41, .12);
+  padding: 6px; border: 1px solid var(--p-line, #e4e8ee); border-radius: 9px;
+  background: var(--sheet, #fff); box-shadow: 0 10px 24px rgba(31, 35, 41, .12);
 }
 .pl-history[hidden] { display: none; }
-.pl-history-h { padding: 3px 8px 6px; font-size: 10.5px; color: #9aa0a8; }
-.pl-history-empty { padding: 5px 8px 7px; font-size: 11.5px; color: #b4bac2; }
+.pl-history-h { padding: 3px 8px 6px; font-size: 10.5px; color: var(--npr-sub, #6b7280); }
+.pl-history-empty { padding: 5px 8px 7px; font-size: 11.5px; color: var(--npr-sub, #6b7280); }
 .npr .pl-history-row {
   width: 100%; display: flex; align-items: center; gap: 6px; padding: 7px 8px;
   border-radius: 6px; background: transparent; text-align: left;
   font-size: 11.5px; color: #3f4650;
 }
-.npr .pl-history-row:hover { background: #f3fbf7; color: #167a48; }
+.npr .pl-history-row:hover { background: var(--p-tint-green, #f3fbf7); color: #167a48; }
 .pl-history-k { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pl-srcs { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
 .npr .pl-chip {
-  padding: 5px 10px; border-radius: 999px; border: 1px solid #e4e8ee;
-  background: #fff; color: #5a626d; font-size: 11.5px; line-height: 1;
+  padding: 5px 10px; border-radius: 999px; border: 1px solid var(--p-line, #e4e8ee);
+  background: var(--sheet, #fff); color: #5a626d; font-size: 11.5px; line-height: 1;
 }
 .npr .pl-chip:hover { border-color: var(--accent, #31c27c); color: #1a9c5b; }
 .npr .pl-chip.on { border-color: var(--accent, #31c27c); background: var(--accent, #31c27c); color: #fff; font-weight: 600; }
 .pl-cards { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 0 10px 10px; }
-.pl-foot { margin: 0; padding: 7px 14px 10px; font-size: 10.5px; line-height: 1.3; color: var(--npr-sub, #9aa0a8); }
+.pl-foot { margin: 0; padding: 7px 14px 10px; font-size: 10.5px; line-height: 1.3; color: var(--npr-sub, var(--npr-sub, #6b7280)); }
 .pl-group { margin: 4px 0 12px; }
 .pl-group-h { display: flex; align-items: center; gap: 7px; padding: 3px 4px 6px; }
-.pl-group-n { font-size: 10.5px; color: var(--npr-sub, #9aa0a8); }
+.pl-group-n { font-size: 10.5px; color: var(--npr-sub, var(--npr-sub, #6b7280)); }
 .npr .pl-card {
   width: 100%; display: flex; align-items: flex-start; gap: 9px; text-align: left;
   padding: 8px; border-radius: 10px; border: 1px solid transparent; background: transparent;
 }
-.npr .pl-card:hover { background: #fff; border-color: #eceef1; }
-.npr .pl-card.on { background: #fff; border-color: color-mix(in srgb, var(--accent, #31c27c) 45%, #eceef1); box-shadow: 0 1px 5px rgba(23,26,31,.05); }
+.npr .pl-card:hover { background: var(--sheet, #fff); border-color: var(--p-line, #eceef1); }
+.npr .pl-card.on { background: var(--sheet, #fff); border-color: color-mix(in srgb, var(--accent, #31c27c) 45%, var(--p-line, #eceef1)); box-shadow: 0 1px 5px rgba(23,26,31,.05); }
 .pl-cover {
   position: relative; flex: 0 0 auto; width: 56px; height: 56px; border-radius: 8px; overflow: hidden;
   display: flex; align-items: center; justify-content: center;
@@ -2778,16 +2801,16 @@
 .pl-card-body { min-width: 0; flex: 1 1 auto; display: flex; flex-direction: column; gap: 3px; padding-top: 1px; }
 .pl-card-line { display: flex; align-items: flex-start; gap: 5px; min-width: 0; }
 .pl-card-title {
-  flex: 1 1 auto; min-width: 0; font-size: 12.5px; font-weight: 600; line-height: 1.45; color: var(--npr-ink, #1f2329);
+  flex: 1 1 auto; min-width: 0; font-size: 12.5px; font-weight: 600; line-height: 1.45; color: var(--npr-ink, var(--ink, #1f2329));
   display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; word-break: break-word;
 }
-.pl-card-meta { font-size: 10.5px; line-height: 1.4; color: var(--npr-sub, #9aa0a8); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pl-card-meta { font-size: 10.5px; line-height: 1.4; color: var(--npr-sub, var(--npr-sub, #6b7280)); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pl-card-desc {
   font-size: 10.5px; line-height: 1.4; color: #b0b6be; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .pl-src-tag {
   flex: 0 0 auto; display: inline-flex; align-items: center; height: 15px; padding: 0 4px;
-  border-radius: 3px; border: 1px solid #dfe3e8; color: #8a929b;
+  border-radius: 3px; border: 1px solid var(--p-line, #dfe3e8); color: #8a929b;
   font-size: 9px; line-height: 1; font-weight: 500;
 }
 .pl-src-tag.ne { color: #c62f2f; border-color: #efcaca; }
@@ -2796,20 +2819,20 @@
 .pl-src-tag.qs { color: #f0334a; border-color: #f7ccd2; }
 .pl-err { margin: 4px; font-size: 10.5px; color: #c05045; }
 
-.pl-right { display: flex; flex-direction: column; min-height: 0; min-width: 0; background: #fff; }
+.pl-right { display: flex; flex-direction: column; min-height: 0; min-width: 0; background: var(--sheet, #fff); }
 .pl-rhead {
   flex: 0 0 auto; display: flex; align-items: center; gap: 12px;
-  padding: 14px 18px 13px; border-bottom: 1px solid var(--npr-line, #f1f2f4);
+  padding: 14px 18px 13px; border-bottom: 1px solid var(--npr-line, var(--p-line, #f1f2f4));
 }
 .pl-rcover { flex: 0 0 auto; }
 .pl-rcover-box { width: 58px; height: 58px; border-radius: 9px; font-size: 20px; }
 .pl-rmeta { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
 .pl-rtitle {
-  margin: 0; font-size: 15px; font-weight: 650; line-height: 1.4; color: var(--npr-ink, #1f2329);
+  margin: 0; font-size: 15px; font-weight: 650; line-height: 1.4; color: var(--npr-ink, var(--ink, #1f2329));
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .pl-rsub {
-  margin: 0; font-size: 11px; line-height: 1.4; color: var(--npr-sub, #9aa0a8);
+  margin: 0; font-size: 11px; line-height: 1.4; color: var(--npr-sub, var(--npr-sub, #6b7280));
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .npr .pl-playall {
@@ -2823,45 +2846,45 @@
 .pl-empty.bad { color: #c05045; }
 .pl-trackbar {
   position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 10px;
-  padding: 9px 18px 7px; background: rgba(255,255,255,.96); border-bottom: 1px solid var(--npr-line, #f1f2f4);
+  padding: 9px 18px 7px; background: color-mix(in srgb, var(--sheet, #fff) 96%, transparent); border-bottom: 1px solid var(--npr-line, var(--p-line, #f1f2f4));
 }
-.pl-trackn { font-size: 11.5px; font-weight: 600; color: var(--npr-ink, #1f2329); }
-.pl-tracktip { font-size: 10.5px; color: var(--npr-sub, #9aa0a8); }
+.pl-trackn { font-size: 11.5px; font-weight: 600; color: var(--npr-ink, var(--ink, #1f2329)); }
+.pl-tracktip { font-size: 10.5px; color: var(--npr-sub, var(--npr-sub, #6b7280)); }
 .pl-rows { display: flex; flex-direction: column; }
 .npr .pl-row {
   width: 100%; display: grid; grid-template-columns: 28px minmax(0,1fr) 54px 28px;
   align-items: center; gap: 8px; text-align: left; padding: 8px 18px;
-  border-bottom: 1px solid #f7f8fa;
+  border-bottom: 1px solid var(--p-fill-weak, #f7f8fa);
 }
-.npr .pl-row:hover { background: #f8fbf9; }
-.pl-idx { font-size: 11px; color: #b4bac2; text-align: right; font-variant-numeric: tabular-nums; }
+.npr .pl-row:hover { background: var(--p-tint-green, #f8fbf9); }
+.pl-idx { font-size: 11px; color: var(--npr-sub, #6b7280); text-align: right; font-variant-numeric: tabular-nums; }
 .pl-main { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .pl-name-line { display: flex; align-items: center; gap: 6px; min-width: 0; }
-.pl-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; font-weight: 550; color: var(--npr-ink, #1f2329); }
+.pl-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; font-weight: 550; color: var(--npr-ink, var(--ink, #1f2329)); }
 .pl-vip {
   flex: 0 0 auto; font-size: 8.5px; line-height: 1; padding: 2px 4px; border-radius: 3px;
   color: #c9862f; border: 1px solid #eed9b8;
 }
-.pl-artist { font-size: 10.5px; line-height: 1.35; color: var(--npr-sub, #9aa0a8); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pl-dur { font-size: 10.5px; color: #b4bac2; text-align: right; font-variant-numeric: tabular-nums; }
+.pl-artist { font-size: 10.5px; line-height: 1.35; color: var(--npr-sub, var(--npr-sub, #6b7280)); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pl-dur { font-size: 10.5px; color: var(--npr-sub, #6b7280); text-align: right; font-variant-numeric: tabular-nums; }
 .npr .pl-go {
   display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px;
-  border-radius: 999px; border: 1px solid #e4e8ee; color: #9aa0a8; font-size: 10px;
+  border-radius: 999px; border: 1px solid var(--p-line, #e4e8ee); color: var(--npr-sub, #6b7280); font-size: 10px;
 }
 .npr .pl-row:hover .pl-go { border-color: var(--accent, #31c27c); background: var(--accent, #31c27c); color: #fff; }
-.npr .pl-row.on { background: #f3fbf7; }
+.npr .pl-row.on { background: var(--p-tint-green, #f3fbf7); }
 .npr .pl-row.on .pl-idx { color: var(--accent, #31c27c); font-weight: 700; }
 .npr .pl-row.on .pl-name { color: #167a48; }
 
 /* 4.0.34：第三栏「正在播放 / 本单概览」 */
 .pl-side {
   display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: auto;
-  padding: 14px 14px 18px; background: #fbfbfc; border-left: 1px solid var(--npr-line, #f1f2f4);
+  padding: 14px 14px 18px; background: var(--p-fill-weak, #fbfbfc); border-left: 1px solid var(--npr-line, var(--p-line, #f1f2f4));
 }
 .pl-side-h { display: flex; align-items: center; gap: 6px; margin: 0 0 10px; font-size: 11px; font-weight: 600; letter-spacing: .06em; color: #8d949d; }
 .pl-now-card {
   display: flex; flex-direction: column; gap: 9px; padding: 12px;
-  border: 1px solid #eceef1; border-radius: 12px; background: #fff;
+  border: 1px solid var(--p-line, #eceef1); border-radius: 12px; background: var(--sheet, #fff);
 }
 .pl-now-top { display: flex; align-items: flex-start; gap: 9px; min-width: 0; }
 .pl-now-cover { flex: 0 0 auto; width: 48px; height: 48px; }
@@ -2869,26 +2892,26 @@
   flex: 0 0 auto; width: 48px; height: 48px; border-radius: 8px; font-size: 16px;
 }
 .pl-now-meta { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
-.pl-now-title { margin: 0; font-size: 13px; font-weight: 650; line-height: 1.35; color: var(--npr-ink, #1f2329); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pl-now-artist { margin: 0; font-size: 10.5px; line-height: 1.4; color: var(--npr-sub, #9aa0a8); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pl-now-title { margin: 0; font-size: 13px; font-weight: 650; line-height: 1.35; color: var(--npr-ink, var(--ink, #1f2329)); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pl-now-artist { margin: 0; font-size: 10.5px; line-height: 1.4; color: var(--npr-sub, var(--npr-sub, #6b7280)); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pl-now-state { font-size: 10.5px; line-height: 1.4; color: #8d949d; }
 .pl-now-state.ok { color: #167a48; }
 .pl-now-state.bad { color: #c05045; }
-.pl-side-sep { height: 1px; background: var(--npr-line, #f1f2f4); margin: 16px 0 12px; }
+.pl-side-sep { height: 1px; background: var(--npr-line, var(--p-line, #f1f2f4)); margin: 16px 0 12px; }
 .pl-stats { display: flex; flex-direction: column; gap: 7px; }
 .pl-stat { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; font-size: 11.5px; line-height: 1.4; }
-.pl-stat-k { color: #9aa0a8; }
-.pl-stat-v { color: var(--npr-ink, #1f2329); font-weight: 600; font-variant-numeric: tabular-nums; text-align: right; }
+.pl-stat-k { color: var(--npr-sub, #6b7280); }
+.pl-stat-v { color: var(--npr-ink, var(--ink, #1f2329)); font-weight: 600; font-variant-numeric: tabular-nums; text-align: right; }
 .pl-up-h { margin: 16px 0 6px; font-size: 11px; font-weight: 600; letter-spacing: .06em; color: #8d949d; }
 .pl-ups { display: flex; flex-direction: column; }
 .npr .pl-up {
   width: 100%; display: flex; align-items: center; gap: 7px; text-align: left;
   padding: 6px 4px; border-radius: 7px; border: 0; background: transparent;
 }
-.npr .pl-up:hover { background: #fff; }
+.npr .pl-up:hover { background: var(--sheet, #fff); }
 .pl-up-i { flex: 0 0 16px; font-size: 10px; color: #b6bcc4; text-align: right; font-variant-numeric: tabular-nums; }
 .pl-up-t { min-width: 0; flex: 1 1 auto; display: flex; flex-direction: column; gap: 1px; }
-.pl-up-n { font-size: 11.5px; color: var(--npr-ink, #1f2329); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pl-up-n { font-size: 11.5px; color: var(--npr-ink, var(--ink, #1f2329)); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pl-up-a { font-size: 9.5px; color: #a8aeb6; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pl-side-tip { margin-top: auto; padding-top: 16px; font-size: 10px; line-height: 1.6; color: #b0b6be; }
 
@@ -2902,7 +2925,7 @@
 
 @media (max-width: 760px) {
   .pl-wrap { grid-template-columns: 1fr; grid-template-rows: minmax(0, 42%) minmax(0, 58%); }
-  .pl-left { border-right: 0; border-bottom: 1px solid var(--npr-line, #f1f2f4); }
+  .pl-left { border-right: 0; border-bottom: 1px solid var(--npr-line, var(--p-line, #f1f2f4)); }
   .pl-foot { display: none; }
   .pl-rhead { padding: 10px 12px; gap: 9px; }
   .npr .pl-playall { padding: 0 10px; }
@@ -2913,11 +2936,11 @@
 /* ===== 4.0.34 四宫格歌单页：主区四格 + 右栏 ===== */
 .pl-wrap { grid-template-columns: minmax(0, 1fr) 300px; }
 .pl-stage {
-  display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; background: #fff;
+  display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; background: var(--sheet, #fff);
 }
 .pl-toolbar {
   flex: 0 0 auto; display: flex; align-items: flex-end; gap: 16px;
-  padding: 12px 18px 11px; border-bottom: 1px solid var(--npr-line, #f1f2f4); background: #fff;
+  padding: 12px 18px 11px; border-bottom: 1px solid var(--npr-line, var(--p-line, #f1f2f4)); background: var(--sheet, #fff);
 }
 .pl-toolbar .pl-h { flex: 0 0 auto; }
 .pl-toolbar .pl-search { flex: 0 1 420px; margin-left: auto; }
@@ -2925,29 +2948,29 @@
   flex: 1 1 auto; min-height: 0; display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   grid-template-rows: repeat(2, minmax(0, 1fr));
-  gap: 1px; background: #eef1f4;
+  gap: 1px; background: var(--p-fill, #eef1f4);
 }
 .pl-cell {
   display: flex; flex-direction: column; min-width: 0; min-height: 0;
-  overflow: hidden; background: #fff;
+  overflow: hidden; background: var(--sheet, #fff);
 }
 .pl-cell.act { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent, #31c27c) 52%, transparent); }
 .pl-cell-head {
   flex: 0 0 auto; height: 38px; display: flex; align-items: center; gap: 7px;
-  padding: 0 12px; border-bottom: 1px solid var(--npr-line, #f1f2f4);
-  background: #fafbfc; min-width: 0;
+  padding: 0 12px; border-bottom: 1px solid var(--npr-line, var(--p-line, #f1f2f4));
+  background: var(--p-fill-weak, #fafbfc); min-width: 0;
 }
-.pl-cell-name { font-size: 11.5px; font-weight: 600; color: #4a5058; white-space: nowrap; }
-.pl-cell-n { margin-left: auto; font-size: 10.5px; color: var(--npr-sub, #9aa0a8); white-space: nowrap; }
+.pl-cell-name { font-size: 11.5px; font-weight: 600; color: var(--ink-soft, #4a5058); white-space: nowrap; }
+.pl-cell-n { margin-left: auto; font-size: 10.5px; color: var(--npr-sub, var(--npr-sub, #6b7280)); white-space: nowrap; }
 .pl-cell-head-open { gap: 6px; padding: 0 10px; }
 .pl-cell-title {
   flex: 1 1 auto; min-width: 0; margin: 0; font-size: 12px; font-weight: 650;
-  line-height: 1.3; color: var(--npr-ink, #1f2329);
+  line-height: 1.3; color: var(--npr-ink, var(--ink, #1f2329));
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .pl-cell-sub {
-  flex: 0 0 auto; padding: 5px 12px; border-bottom: 1px solid #f5f6f8;
-  font-size: 10px; line-height: 1.4; color: var(--npr-sub, #9aa0a8);
+  flex: 0 0 auto; padding: 5px 12px; border-bottom: 1px solid var(--p-fill-weak, var(--p-fill-weak, #f5f6f8));
+  font-size: 10px; line-height: 1.4; color: var(--npr-sub, var(--npr-sub, #6b7280));
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .pl-cell-body { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 2px 8px 8px; }
@@ -2958,7 +2981,7 @@
 .npr .pl-cell .pl-card-meta, .pl-cell .pl-card-desc { font-size: 10px; }
 .npr .pl-back {
   flex: 0 0 auto; width: 22px; height: 22px; display: inline-flex; align-items: center; justify-content: center;
-  border: 1px solid #e4e8ee; border-radius: 999px; background: #fff; color: #5a626d;
+  border: 1px solid var(--p-line, #e4e8ee); border-radius: 999px; background: var(--sheet, #fff); color: #5a626d;
   font-size: 12px; line-height: 1;
 }
 .npr .pl-back:hover { border-color: var(--accent, #31c27c); color: #1a9c5b; }
@@ -2999,21 +3022,21 @@
 .pl-toolbar .pl-search { flex: 0 1 420px; margin-left: 0; margin-right: auto; }
 .pl-toolbar-hint {
   flex: 0 1 auto; min-width: 0; font-size: 10.5px; line-height: 1.4;
-  color: var(--npr-sub, #9aa0a8); text-align: right;
+  color: var(--npr-sub, var(--npr-sub, #6b7280)); text-align: right;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .pl-stage-body { flex: 1 1 auto; min-height: 0; overflow: hidden; position: relative; }
 .pl-grid { height: 100%; }
 .pl-grid[hidden], .pl-view[hidden] { display: none; }
-.pl-view { height: 100%; min-height: 0; display: flex; flex-direction: column; background: #fff; }
+.pl-view { height: 100%; min-height: 0; display: flex; flex-direction: column; background: var(--sheet, #fff); }
 .pl-view-inner { height: 100%; min-height: 0; display: flex; flex-direction: column; }
 .pl-view-head {
   flex: 0 0 auto; display: flex; align-items: center; gap: 9px;
-  padding: 11px 16px 9px; border-bottom: 1px solid var(--npr-line, #f1f2f4);
+  padding: 11px 16px 9px; border-bottom: 1px solid var(--npr-line, var(--p-line, #f1f2f4));
 }
 .pl-view-title {
   flex: 1 1 auto; min-width: 0; margin: 0; font-size: 15px; font-weight: 650;
-  line-height: 1.35; color: var(--npr-ink, #1f2329);
+  line-height: 1.35; color: var(--npr-ink, var(--ink, #1f2329));
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .npr .pl-view-all {
@@ -3024,29 +3047,29 @@
 .npr .pl-view-all:disabled { opacity: .55; }
 .pl-view-sub {
   flex: 0 0 auto; padding: 0 16px 9px; font-size: 10.5px; line-height: 1.4;
-  color: var(--npr-sub, #9aa0a8); border-bottom: 1px solid #f5f6f8;
+  color: var(--npr-sub, var(--npr-sub, #6b7280)); border-bottom: 1px solid var(--p-fill-weak, var(--p-fill-weak, #f5f6f8));
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .pl-view-tracks { flex: 1 1 auto; min-height: 0; overflow: auto; padding-bottom: 10px; }
 .npr .pl-vrow {
   width: 100%; display: grid; grid-template-columns: 38px minmax(0,1.6fr) minmax(0,1fr) 54px 26px;
   align-items: center; gap: 10px; text-align: left; padding: 9px 16px;
-  border-bottom: 1px solid #f7f8fa;
+  border-bottom: 1px solid var(--p-fill-weak, #f7f8fa);
 }
-.npr .pl-vrow:hover { background: #f8fbf9; }
-.npr .pl-vrow.on { background: #f3fbf7; }
+.npr .pl-vrow:hover { background: var(--p-tint-green, #f8fbf9); }
+.npr .pl-vrow.on { background: var(--p-tint-green, #f3fbf7); }
 .npr .pl-vrow.on .pl-vidx { color: var(--accent, #31c27c); font-weight: 700; }
 .npr .pl-vrow.on .pl-vname { color: #167a48; }
-.pl-vidx { font-size: 11px; color: #b4bac2; text-align: right; font-variant-numeric: tabular-nums; }
+.pl-vidx { font-size: 11px; color: var(--npr-sub, #6b7280); text-align: right; font-variant-numeric: tabular-nums; }
 .pl-vmain { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .pl-vname-line { display: flex; align-items: center; gap: 6px; min-width: 0; }
-.pl-vname { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; font-weight: 550; color: var(--npr-ink, #1f2329); }
-.pl-vartist { font-size: 10.5px; line-height: 1.35; color: var(--npr-sub, #9aa0a8); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pl-vname { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; font-weight: 550; color: var(--npr-ink, var(--ink, #1f2329)); }
+.pl-vartist { font-size: 10.5px; line-height: 1.35; color: var(--npr-sub, var(--npr-sub, #6b7280)); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pl-valbum { min-width: 0; font-size: 10.5px; color: #a8aeb6; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pl-vdur { font-size: 10.5px; color: #b4bac2; text-align: right; font-variant-numeric: tabular-nums; }
+.pl-vdur { font-size: 10.5px; color: var(--npr-sub, #6b7280); text-align: right; font-variant-numeric: tabular-nums; }
 .npr .pl-vgo {
   display: inline-flex; align-items: center; justify-content: center; width: 23px; height: 23px;
-  border-radius: 999px; border: 1px solid #e4e8ee; color: #9aa0a8; font-size: 9.5px;
+  border-radius: 999px; border: 1px solid var(--p-line, #e4e8ee); color: var(--npr-sub, #6b7280); font-size: 9.5px;
 }
 .npr .pl-vrow:hover .pl-vgo { border-color: var(--accent, #31c27c); background: var(--accent, #31c27c); color: #fff; }
 
@@ -3067,8 +3090,8 @@
   grid-template-columns: 400px minmax(0, 1fr) 300px;
   grid-template-rows: minmax(0, 1fr);
 }
-.pl-left { background: #fff; }
-.pl-toolbar { padding: 12px 12px 10px; border-bottom: 1px solid var(--npr-line, #f1f2f4); }
+.pl-left { background: var(--sheet, #fff); }
+.pl-toolbar { padding: 12px 12px 10px; border-bottom: 1px solid var(--npr-line, var(--p-line, #f1f2f4)); }
 .pl-toolbar .pl-search { width: 100%; flex: 1 1 auto; margin: 0; }
 .pl-left-body { flex: 1 1 auto; min-width: 0; min-height: 0; overflow: hidden; }
 .pl-lv { height: 100%; min-height: 0; display: flex; flex-direction: column; }
@@ -3079,7 +3102,7 @@
 .pl-lv-empty-i {
   width: 44px; height: 44px; margin-bottom: 4px; border-radius: 50%;
   display: flex; align-items: center; justify-content: center;
-  background: #f3f5f7; color: #aeb5bd; font-size: 18px;
+  background: var(--p-fill-weak, #f3f5f7); color: #aeb5bd; font-size: 18px;
 }
 .pl-lv-empty-t { margin: 0; font-size: 12px; font-weight: 600; color: #6f7680; }
 .pl-lv-empty-s { margin: 0; font-size: 10.5px; color: #a8aeb6; }
@@ -3090,20 +3113,20 @@
 }
 .pl-lv-title {
   flex: 1 1 auto; min-width: 0; margin: 0; font-size: 12.5px; font-weight: 650;
-  line-height: 1.35; color: var(--npr-ink, #1f2329);
+  line-height: 1.35; color: var(--npr-ink, var(--ink, #1f2329));
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .npr .pl-lv-close {
   flex: 0 0 auto; width: 20px; height: 20px; border-radius: 999px;
-  color: #9aa0a8; font-size: 14px; line-height: 1;
+  color: var(--npr-sub, #6b7280); font-size: 14px; line-height: 1;
 }
-.npr .pl-lv-close:hover { background: #f1f3f5; color: #5a626d; }
+.npr .pl-lv-close:hover { background: var(--p-fill, #f1f3f5); color: #5a626d; }
 .pl-lv-sub {
   flex: 0 0 auto; display: flex; align-items: center; gap: 6px;
-  padding: 0 10px 7px; border-bottom: 1px solid #f5f6f8;
+  padding: 0 10px 7px; border-bottom: 1px solid var(--p-fill-weak, var(--p-fill-weak, #f5f6f8));
 }
 .pl-lv-sub-t {
-  flex: 1 1 auto; min-width: 0; font-size: 10px; line-height: 1.4; color: var(--npr-sub, #9aa0a8);
+  flex: 1 1 auto; min-width: 0; font-size: 10px; line-height: 1.4; color: var(--npr-sub, var(--npr-sub, #6b7280));
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .npr .pl-lv-all {
@@ -3116,25 +3139,25 @@
 .npr .pl-lvrow {
   width: 100%; display: grid; grid-template-columns: 26px minmax(0,1fr) 40px 22px;
   align-items: center; gap: 6px; text-align: left; padding: 7px 10px;
-  border-bottom: 1px solid #f7f8fa;
+  border-bottom: 1px solid var(--p-fill-weak, #f7f8fa);
 }
-.npr .pl-lvrow:hover { background: #f8fbf9; }
-.npr .pl-lvrow.on { background: #f3fbf7; }
+.npr .pl-lvrow:hover { background: var(--p-tint-green, #f8fbf9); }
+.npr .pl-lvrow.on { background: var(--p-tint-green, #f3fbf7); }
 .npr .pl-lvrow.on .pl-lvidx { color: var(--accent, #31c27c); font-weight: 700; }
 .npr .pl-lvrow.on .pl-lvname { color: #167a48; }
-.pl-lvidx { font-size: 10.5px; color: #b4bac2; text-align: right; font-variant-numeric: tabular-nums; }
+.pl-lvidx { font-size: 10.5px; color: var(--npr-sub, #6b7280); text-align: right; font-variant-numeric: tabular-nums; }
 .pl-lvmain { min-width: 0; display: flex; flex-direction: column; gap: 1px; }
 .pl-lvname-line { display: flex; align-items: center; gap: 4px; min-width: 0; }
-.pl-lvname { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; font-weight: 550; color: var(--npr-ink, #1f2329); }
-.pl-lvartist { font-size: 9.5px; line-height: 1.35; color: var(--npr-sub, #9aa0a8); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pl-lvdur { font-size: 9.5px; color: #b4bac2; text-align: right; font-variant-numeric: tabular-nums; }
+.pl-lvname { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; font-weight: 550; color: var(--npr-ink, var(--ink, #1f2329)); }
+.pl-lvartist { font-size: 9.5px; line-height: 1.35; color: var(--npr-sub, var(--npr-sub, #6b7280)); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pl-lvdur { font-size: 9.5px; color: var(--npr-sub, #6b7280); text-align: right; font-variant-numeric: tabular-nums; }
 .npr .pl-lvgo {
   display: inline-flex; align-items: center; justify-content: center; width: 21px; height: 21px;
-  border-radius: 999px; border: 1px solid #e4e8ee; color: #9aa0a8; font-size: 9px;
+  border-radius: 999px; border: 1px solid var(--p-line, #e4e8ee); color: var(--npr-sub, #6b7280); font-size: 9px;
 }
 .npr .pl-lvrow:hover .pl-lvgo { border-color: var(--accent, #31c27c); background: var(--accent, #31c27c); color: #fff; }
-.npr .pl-card.on { background: #fff; border-color: color-mix(in srgb, var(--accent, #31c27c) 45%, #eceef1); box-shadow: 0 1px 5px rgba(23,26,31,.05); }
-.pl-grid { background: #eef1f4; }
+.npr .pl-card.on { background: var(--sheet, #fff); border-color: color-mix(in srgb, var(--accent, #31c27c) 45%, var(--p-line, #eceef1)); box-shadow: 0 1px 5px rgba(23,26,31,.05); }
+.pl-grid { background: var(--p-fill, #eef1f4); }
 
 @media (max-width: 1300px) {
   .pl-wrap { grid-template-columns: 360px minmax(0, 1fr) 280px; }
@@ -3145,7 +3168,7 @@
 }
 @media (max-width: 760px) {
   .pl-wrap { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 50%) minmax(0, 50%); }
-  .pl-left { border-right: 0; border-bottom: 1px solid var(--npr-line, #f1f2f4); }
+  .pl-left { border-right: 0; border-bottom: 1px solid var(--npr-line, var(--p-line, #f1f2f4)); }
   .pl-toolbar { padding: 9px 10px; }
   .pl-lv-head { padding: 8px 8px 5px; }
   .pl-lv-sub { padding: 0 8px 6px; }
@@ -3159,8 +3182,8 @@
 /* 窄屏时右栏收进左栏：搜索下面先是正在播放/本单概览，再是歌曲；队列不显示 */
 .pl-wrap .pl-side.inline {
   display: flex; flex: 0 0 auto; overflow: hidden;
-  padding: 10px 12px 11px; border-left: 0; border-bottom: 1px solid var(--npr-line, #f1f2f4);
-  background: #fbfbfc;
+  padding: 10px 12px 11px; border-left: 0; border-bottom: 1px solid var(--npr-line, var(--p-line, #f1f2f4));
+  background: var(--p-fill-weak, #fbfbfc);
 }
 .pl-side.inline .pl-side-h { margin: 0 0 6px; font-size: 10px; }
 .pl-side.inline .pl-now-card { padding: 8px 10px; gap: 6px; border-radius: 10px; }
@@ -3178,6 +3201,159 @@
 @media (max-width: 760px) {
   .pl-wrap.pl-narrow { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 50%) minmax(0, 50%); }
 }
+
+/* ===== HIG 一轮（2026-12-24）：只改「此刻」页，全部用追加覆盖，不动上面任何一条原规则 ===== */
+.npr.np-now2 {
+  /* 次级灰字：--ink-dim 的 fallback #9ca3af 对白底只有 2.54:1（要 4.5）。
+     这里收到 var(--npr-sub, #6b7280) = 4.83:1。宿主若自己注入更深的 --ink-dim，会盖在更上层，以宿主为准。 */
+  --ink-dim: var(--npr-sub, #6b7280);
+}
+/* 歌名 17px 配主题色 4.21:1，正卡在「≤17pt 要 4.5」那条线上。
+   17→18px 之后按大字号算，门槛降到 3:1，4.21 直接达标，不用去改宿主主题色。 */
+.npr.np-now2 .np-title { font-size: 18px; }
+/* 歌手 12px 灰字抬一档：字号 12→13，颜色跟卡标题同一档（--ink-soft 4.83:1） */
+.npr.np-now2 .np-sub { font-size: 13px; color: var(--ink-soft, var(--npr-sub, #6b7280)); }
+/* 表层底色改走宿主 token。原来写死 #fff，宿主切深色时这几块会留一块一块的白板。 */
+.npr.np-now2 .np-dock,
+.npr.np-now2 .np-dock-box,
+.npr.np-now2 .np-queue,
+/* :not(.np-ctl-main)：中间那颗播放键也是 .np-ctl-btn，但它的底色是主题色、
+   图标是白字，被上面这条一起刷成白底就白底白字看不见了（4.0.41 修）。 */
+.npr.np-now2 .np-ctl-btn:not(.np-ctl-main),
+.npr.np-now2 .np-dl-input,
+.npr.np-now2 .np-btn,
+.npr.np-now2 .np-input { background: var(--sheet, #fff); }
+/* 文字按钮击打区：原来 12px 字 + 4/10 内边距约 26px 高，桌面底线是 28 */
+.npr.np-now2 .np-btn,
+.npr.np-now2 .np-input { min-height: 28px; box-sizing: border-box; }
+.npr.np-now2 .np-btn { padding: 4px 12px; }
+/* 键盘焦点：整个 panel.css 里 0 条 :focus-visible，Tab 走一遍没有任何可见反馈 */
+.npr.np-now2 :focus-visible,
+.npr.np-now2 .np-queue-main:focus-visible {
+  outline: 2px solid var(--accent, #c2601f);
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+/* 间距归到 4 的倍数：头部 3→4，左栏歌名与歌手原来是 1px 贴在一起，抬到 4 */
+.npr.np-now2 .np-head { gap: 4px; }
+.npr.np-now2 .np-line { gap: 4px; }
+/* 此刻页横向不越界。左栏原来是 `overflow-y: auto`，按 CSS 规则 x 轴会跟着变成 auto，
+   内容一宽就能横向滚；滚过一点点，左边框、「音量」两个字、页名条左边缘就被切掉
+   （4.0.41 用户看到的就是这个）。锁死 x 轴，内层再宽也只能在右边界内收。 */
+.npr.np-now2 .npr-side { overflow-x: hidden; }
+.npr.np-now2 .npr-side > * { max-width: 100%; }
+.npr.np-now2 .npr-main { min-width: 0; }
+
+/* ===================================================================
+   面板视觉基线 v1（2026-12-24）
+   四个页签（此刻 / 陪听记忆 / 排行榜 / 歌单）共用这一份口径。
+   要改整个面板的视觉，改这里；某一页要破例，写在该页自己的追加段里，别改这里。
+   依据：apple-design 技能 references/hig/（accessibility / typography / color / layout / buttons）
+   每条的数字来源与验收点见 docs\面板视觉基线.md。
+   =================================================================== */
+
+.npr {
+  /* 次级灰钉死。宿主给的 --ink-dim 会随主题变，网页版还从 /api/theme 拿，
+     面板自己钉一层，四个页签才不会各灰各的。原 fallback #9ca3af 只有 2.54:1。 */
+  /* 65% 墨 + 35% 表层：浅色 #74777a（白底 4.50:1）、深色 #9c9c9f（#1e1e21 上 6.07:1），
+     一套值两种模式都过线，不用再分浅深两套。 */
+  --ink-dim: color-mix(in srgb, var(--ink, #1f2329) 65%, var(--sheet, #fff));
+  /* 表头、元信息、时长这些一直用 --npr-sub；原来是 #9aa0a8（2.64:1）*/
+  --npr-sub: color-mix(in srgb, var(--ink, #1f2329) 65%, var(--sheet, #fff));
+  /* 浅灰底 / 边框：浅色下等于原来的 var(--p-fill-weak, #f5f6f8)、#e8ebef、#e4e8ee，深色下自动换成比表层高一档，不再出现白块 */
+  --p-fill-weak: color-mix(in srgb, var(--ink, #1f2329) 6%, var(--sheet, #fff));
+  --p-fill: color-mix(in srgb, var(--ink, #1f2329) 10%, var(--sheet, #fff));
+  --p-line: var(--line, #e4e8ee);
+  /* 带色提示底：绿=可用/在放，红=危险/删除。深色下按比例混进表层，不会变成一块白 */
+  --p-tint-green: color-mix(in srgb, var(--accent, #31c27c) 12%, var(--sheet, #fff));
+  --p-tint-red: color-mix(in srgb, #d9584d 12%, var(--sheet, #fff));
+  /* 表层底与分隔线跟着宿主 token 走；宿主没注入就退回原来的浅色 */
+  --npr-side: var(--paper, var(--p-fill-weak, #f7f8fa));
+  --npr-line: var(--line, var(--p-line, #f1f2f4));
+  --npr-zebra: var(--sheet, var(--p-fill-weak, #fafbfc));
+  background: var(--sheet, #fff);
+}
+
+/* 键盘焦点：整个 panel.css 原本 0 条，Tab 走一遍没有任何可见反馈 */
+.npr :focus-visible,
+.npr button:focus-visible,
+.npr input:focus-visible,
+.npr select:focus-visible,
+.npr [tabindex]:focus-visible {
+  outline: 2px solid var(--accent, #c2601f);
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+
+/* 击打区：桌面底线 28px。顶栏「播放全部」原来 26，抬到 28；行内小圆按钮另按页面算 */
+.npr .npr-pabtn { min-height: 28px; }
+
+/* 列表行高与斑马底统一走 token，宿主切深色时不至于留一条条白带 */
+.npr .npr-row:hover { background: color-mix(in srgb, var(--ink, #1f2329) 6%, var(--sheet, #fff)); }
+
+/* 榜单页顶栏「播放全部」（2026-12-24 用户口径：照歌单页那颗按钮的口径）。
+   原来 1516 行写死 color:#333，放在深色表层上就是隐形；这里改成 accent 填充 +
+   on-accent 字，形状/字号与 .pl-btn 对齐。on-accent 由宿主按 accent 亮度给，
+   accent 是橙色时它会自动给深字，不至于白字压浅橙。 */
+.npr .npr-pabtn {
+  height: 30px;
+  padding: 0 14px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: var(--accent, #31c27c);
+  color: var(--on-accent, #fff);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.npr .npr-pabtn:hover {
+  background: var(--accent, #31c27c);
+  border-color: transparent;
+  filter: brightness(1.06);
+}
+
+/* 原生滚动条（2026-12-24）：宿主是 Chromium 壳，滚动条默认是系统浅色轨道，
+   深色主题下右边会挂一条白条，贴着「时长」列，看着就像内容被裁掉一块。
+   面板里滚动容器都挂在 .npr 下面，这里统一收：轨道透明、滑块走墨色、宽度固定 10px。 */
+.npr ::-webkit-scrollbar { width: 10px; height: 10px; }
+.npr ::-webkit-scrollbar-track { background: transparent; }
+.npr ::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--ink, #1f2329) 26%, transparent);
+  border-radius: 5px;
+}
+.npr ::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, var(--ink, #1f2329) 40%, transparent);
+}
+.npr ::-webkit-scrollbar-corner { background: transparent; }
+
+/* 榜单页顶栏的呼吸（2026-12-24 用户口径）：
+   「上面的榜单下面要空一点，下面的网易云上面要空一点」——页签行与标题行之间原来只有 8px，
+   标题像被上下两条线夹着；表头 26px 的 11px 字也离下面那条分隔线太近。
+   这里只加空隙，不动列宽与字号，表头与数据行的 nth-child 列宽照旧严格对齐。 */
+.npr .npr-tabs { padding: 2px 0 12px; }
+.npr .npr-bar { padding-top: 12px; padding-bottom: 10px; }
+.npr-thead { height: 30px; }
+
+/* 左栏分组标题：字号分层，颜色取主题主色（accent），单行不折
+   · 「音源」（榜单页左栏上）—— 13px/600
+   · 「当前音源排行榜」（榜单页左栏下）—— 11px/400（字号不动）
+   · 「官方榜」等榜目录分组 —— 13px/600
+   一律 nowrap + 省略号：宿主面板比网页窄的时候，三个字也不会被挤成两排。
+   注意 flex: 0 0 auto —— 左栏是 flex 列，加了 overflow:hidden 后它的自动最小高度变成 0，
+   不给固定基准就会在空间紧时被压扁到看不见（「当前音源排行榜」整个消失就是这么来的）。 */
+.npr .npr-sect {
+  font-size: 11px;
+  font-weight: 400;
+  letter-spacing: .4px;
+  color: var(--accent, #d97757);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex: 0 0 auto;
+}
+.npr .npr-side.split .npr-stk > .npr-sect { font-size: 13px; font-weight: 600; letter-spacing: .2px; }
+.npr .npr-sect.grp { font-size: 13px; font-weight: 600; letter-spacing: .2px; }
+.npr-side.split { padding-top: 8px; }
+.npr-side.split .npr-stk > .npr-sect { margin-top: 0; }
 </style>
 <style>
 html, body { margin: 0; height: 100%; background: #f7f8fa;
@@ -3670,8 +3846,10 @@ function createPlayerBar(ctx, opts = {}) {
   const pMeta = el('div', 'npr-pmeta');
   const pNm = el('div', 'npr-pnm', zh ? '没在放歌' : 'Nothing playing');
   const pAr = el('div', 'npr-par', '');
-  const pSrcTag = el('span', 'npr-psrc', '');
-  const pSrcTag2 = el('span', 'npr-psrc2', '');
+  /* 4.0.41（用户口径 2026-12-25）：两颗标签的样式分工要固定 ——
+     第一颗是「当前选择的源」，用白底白框那款（npr-psrc2）；第二颗是「实际播放的源」，用带底色那款（npr-psrc）。 */
+  const pSrcTag = el('span', 'npr-psrc2', '');
+  const pSrcTag2 = el('span', 'npr-psrc', '');
   const pSub = el('div', 'npr-psub');
   const pNmRow = el('div', 'npr-pnmrow');
   pNmRow.append(pNm, pAr);
@@ -3782,25 +3960,29 @@ function createPlayerBar(ctx, opts = {}) {
     pAr.textContent = artist;
     const localLabel = zh ? 'MPV · 本地' : 'MPV · Local';
     const pkSrc = String((n && (n.cfgSource || n.source)) || '');
-    const pkAlias = localNow ? '' : ({ netease: 'ne', kugou: 'kg', qq: 'qq', qishui: 'qs' }[pkSrc] || '');
+    /* 第一颗永远是「当前选择的源」—— 颜色也跟着这一档走：本地播放时它照样是网易云红。 */
+    const pkAlias = ({ netease: 'ne', kugou: 'kg', qq: 'qq', qishui: 'qs' }[pkSrc] || '');
     /* 4.0.30（用户口径）：第一颗标签写播放器卡里选的那一档；临时接管只影响第二颗。 */
     const cfgLabel = String((n && (zh ? (n.cfgLabel || '') : (n.cfgLabelEn || n.cfgLabel || ''))) || '');
     const forced = Boolean(cfgLabel) && String((n && n.cfgBackend) || '') !== String((n && n.backend) || '');
-    const pkLabel = localNow ? localLabel
-      : (forced
-        ? cfgLabel
-        : String((n && (zh ? (n.label || n.backend) : (n.labelEn || n.label || n.backend))) || ''));
+    /* 4.0.41（用户口径 2026-12-25）：第一颗永远是「当前选择的源」（cfgLabel），
+       本地播放/临时接管只影响第二颗。 */
+    const pkLabel = cfgLabel
+      || String((n && (zh ? (n.label || n.backend) : (n.labelEn || n.label || n.backend))) || '');
     pSrcTag.textContent = pkLabel;
     pSrcTag.hidden = !pkLabel;
     pSrcTag.classList.remove('ne', 'kg', 'qq', 'qs');
     if (pkAlias) pSrcTag.classList.add(pkAlias);
     const trSrc = String((n && n.trackSource) || '');
-    const trAlias = { netease: 'ne', kugou: 'kg', qq: 'qq', qishui: 'qs' }[trSrc] || '';
+    /* 第二颗是「实际播放的源」：本地 mp3 就不带任何一家的颜色，走默认灰底。 */
+    const trAlias = localNow ? '' : ({ netease: 'ne', kugou: 'kg', qq: 'qq', qishui: 'qs' }[trSrc] || '');
     const trName = zh
       ? ({ netease: '网易云', kugou: '酷狗', qq: 'QQ音乐', qishui: '汽水' }[trSrc] || '')
       : ({ netease: 'NetEase', kugou: 'Kugou', qq: 'QQ', qishui: 'Qishui' }[trSrc] || '');
     const isMpvNow = String((n && n.backend) || '').startsWith('mpv');
+    /* 第二颗：实际在放的来源（本地 mp3 → MPV · 本地）。 */
     const trLabel = localNow ? localLabel : (trName ? `${isMpvNow ? 'MPV · ' : ''}${trName}` : '');
+    void forced;
     pSrcTag2.textContent = trLabel;
     pSrcTag2.hidden = !trLabel;
     pSrcTag2.classList.remove('ne', 'kg', 'qq', 'qs');
@@ -4438,6 +4620,8 @@ globalThis.__NPR_PANELS__ = {
           const map = { netease: 'ne', kugou: 'kg', qq: 'qq', qishui: 'qs' };
           for (const c of (x && x.clients) || []) {
             const t = String(c);
+            /* 4.0.41：本地文件不是任何一家音源，别被下面的 else 归到网易云。 */
+            if (t === 'local') continue;
             if (t.includes('qishui')) out.add('qs');
             else if (t.includes('qq')) out.add('qq');
             else if (t.includes('kugou')) out.add('kg');
@@ -4451,7 +4635,7 @@ globalThis.__NPR_PANELS__ = {
              · 记忆页（宿主面板）时长列 → 只显示「当前播放器音源」那一份，缺的就留空；
              · 网页版 → 三列全摆出来，点任意一个时间 → 用当前音源直接把这首放起来。 */
         const DUR_SRC = ['netease', 'kugou', 'qq', 'qishui'];
-        const DUR_TAG = { netease: zh ? '网易云' : 'NE', kugou: zh ? '酷狗' : 'KG', qq: 'QQ', qishui: zh ? '汽水' : 'QS' };
+        const DUR_TAG = { netease: zh ? '网易云' : 'NE', kugou: zh ? '酷狗' : 'KG', qq: 'QQ', qishui: zh ? '汽水' : 'QS', local: zh ? '本地' : 'Local' };
         /* 播放条上那颗小标签的文案（`ctlState.label`，如「MPV · 酷狗」），点歌弹提示也用它 */
         let curPlayerLabel = '';
         /** 点某一首时「用什么放」的人话：跟当前播放器同源就照抄标签，否则按 MPV·源 推一个 */
@@ -4511,17 +4695,21 @@ globalThis.__NPR_PANELS__ = {
         /* 4.0.36（用户口径）：记忆表在「听歌」前面加一列音源。
            一首歌可能被多家放过，按 durByClient 里最后一次播放时间取「最近那家」；
            没有时间就用客户端集合的第一家，再不行退回记录自身的 source。 */
+        /* 4.0.41（用户口径 2026-12-25）：本地 mp3 也算「这一首实际被谁放过」的一路 ——
+           它的 durByClient.local 有 at，排行/记忆页才能说清「最后是本地放的」。 */
+        const ALL_DUR_SRC = [...DUR_SRC, 'local'];
         const playSrcOf = (x) => {
           const d = (x && x.durByClient) || {};
           let latest = '';
           let at = '';
-          for (const k of DUR_SRC) {
+          for (const k of ALL_DUR_SRC) {
             const v = d[k];
             if (!v) continue;
             const t = String(v.at || '');
             if (!latest || t > at) { latest = k; at = t; }
           }
           if (latest) return latest;
+          if (((x && x.clients) || []).map(String).includes('local')) return 'local';
           const cs = srcsOf(x);
           return ({ ne: 'netease', kg: 'kugou', qq: 'qq', qs: 'qishui' }[cs[0]] || '') || sourceOf(x);
         };
@@ -4736,10 +4924,12 @@ globalThis.__NPR_PANELS__ = {
         const pAr = el('div', 'npr-par', '');
         /* 2026-12-05（用户口径）：歌手旁边挂一颗小标签，写明现在用的是哪个播放器
            （`ctlState` 已经有 label / source，直接照抄，不再自己拼一份文案）。 */
-        const pSrcTag = el('span', 'npr-psrc', '');
+        /* 4.0.41（用户口径 2026-12-25）：样式分工固定 —— 第一颗「当前选择的源」用白底白框那款，
+           第二颗「实际播放的源」用带底色那款。以前两颗款式反了，本地一放两颗都变灰。 */
+        const pSrcTag = el('span', 'npr-psrc2', '');
         /* 2026-12-05（用户口径）：第二条 —— 这首**实际**是从哪家放的。
            前一条是播放器卡里选的档位（可能和实际不一致），这一条只认 ctlState.trackSource。 */
-        const pSrcTag2 = el('span', 'npr-psrc2', '');
+        const pSrcTag2 = el('span', 'npr-psrc', '');
         const pSub = el('div', 'npr-psub');
         /* 2026-12-06（用户口径）：「位置显示到歌曲后面，不要和播放器混一起」——
            歌手挪到歌名那一行（歌名 + 歌手），第二行只留播放器 / 实际音源两颗标签。 */
@@ -4931,15 +5121,16 @@ globalThis.__NPR_PANELS__ = {
           const localNow = n && n.localFile === true;
           const localLabel = zh ? 'MPV · 本地' : 'MPV · Local';
           const pkSrc = String((n && (n.cfgSource || n.source)) || '');
-          const pkAlias = localNow ? '' : ({ netease: 'ne', kugou: 'kg', qq: 'qq', qishui: 'qs' }[pkSrc] || '');
+          /* 4.0.41（用户口径 2026-12-25）：第一颗是「当前选择的源」，颜色跟这一档走 ——
+             本地播放时它照样是网易云红，不再被本地顶成灰。 */
+          const pkAlias = ({ netease: 'ne', kugou: 'kg', qq: 'qq', qishui: 'qs' }[pkSrc] || '');
           /* 4.0.30（用户口径）：第一颗标签写播放器卡里选的那一档；临时接管只影响第二颗。 */
           const cfgLabel = String((n && (zh ? (n.cfgLabel || '') : (n.cfgLabelEn || n.cfgLabel || ''))) || '');
           const forced = Boolean(cfgLabel) && String((n && n.cfgBackend) || '') !== String((n && n.backend) || '');
-          const pkLabel = localNow
-            ? localLabel
-            : (forced
-              ? cfgLabel
-              : String((n && (zh ? (n.label || n.backend) : (n.labelEn || n.label || n.backend))) || ''));
+          /* 4.0.41（用户口径 2026-12-25）：第一颗永远是「当前选择的源」—— 恒取播放器卡选中的那一档，
+             本地文件播放、临时接管都不能把它顶掉；「本地」只出现在第二颗。 */
+          const pkLabel = cfgLabel
+            || String((n && (zh ? (n.label || n.backend) : (n.labelEn || n.label || n.backend))) || '');
           pSrcTag.textContent = pkLabel;
           curPlayerLabel = pkLabel;
           pSrcTag.hidden = !pkLabel;
@@ -4951,7 +5142,8 @@ globalThis.__NPR_PANELS__ = {
           /* 第二条：实际音源（`ctlState.trackSource` 是这首真正从哪家取的链）。
              取不到就藏起来，绝不用档位去冒充。 */
           const trSrc = String((n && (n.trackSource || '')) || '');
-          const trAlias = { netease: 'ne', kugou: 'kg', qq: 'qq', qishui: 'qs' }[trSrc] || '';
+          /* 第二颗是「实际播放的源」：本地 mp3 就不挂任何一家的颜色，走默认灰底。 */
+          const trAlias = localNow ? '' : ({ netease: 'ne', kugou: 'kg', qq: 'qq', qishui: 'qs' }[trSrc] || '');
           const trName = zh
             ? ({ netease: '网易云', kugou: '酷狗', qq: 'QQ音乐', qishui: '汽水' }[trSrc] || '')
             : ({ netease: 'NetEase', kugou: 'Kugou', qq: 'QQ', qishui: 'Qishui' }[trSrc] || '');
@@ -5224,10 +5416,11 @@ globalThis.__NPR_PANELS__ = {
             toast(e instanceof Error ? e.message : String(e), 'bad');
           }
         };
-        /* 4.0.37（用户口径 2026-12-21）：「按音源」那一栏 = 这家放过的歌（用过的都算，含换源前）。
-           注意别按「最近一次用的那家」算 —— 汽水实际放过 27 首，按最近一次只剩 13 首，
-           数字就变成「汽水只听了 13 首」，跟流水对不上。列表里音源格统一写这一家（见 rowsOf 下面）。 */
-        const bySrc = (list) => (NAV_SRC[nav] ? list.filter((x) => srcsOf(x).includes(nav)) : list);
+        /* 4.0.41（用户口径 2026-12-25）：两端统一 —— 音源列与分栏筛选只认「最后播放的那一家」，
+           网页版不再并集显示多源。 */
+        const bySrc = (list) => (NAV_SRC[nav]
+          ? list.filter((x) => playSrcOf(x) === NAV_SRC[nav])
+          : list);
         const rowsOf = () => {
           if (nav === 'local') {
             const list = (localList && localList.list) || [];
@@ -5328,8 +5521,11 @@ globalThis.__NPR_PANELS__ = {
             if (String((cur && cur.title) || '') === String(x.title || '')) row.classList.add('on');
             row.append(el('span', 'npr-ai', String(i + 1)), el('span', 'npr-an2', x.title || ''));
             /* 4.0.37（用户口径 2026-12-21）：歌手页每首也带「最近播放的源」和「最近播放时间」；
-               点「音源」这一格 = 直接用那一家放（跟记忆页音源格同一套规则）。 */
-            const aSrcKey = playSrcOf(x) || '';
+               点「音源」这一格 = 直接用那一家放（跟记忆页音源格同一套规则）。
+               4.0.41：口径统一成「当前选择的源 + 实际播放的源」，最后那路是本地就写本地。 */
+            const aPlayK = playSrcOf(x) || '';
+            /* 歌手页音源格同一口径：只写「这首最后播放的那一家」；本地不可点，点就按当前源放。 */
+            const aSrcKey = aPlayK === 'local' ? (nowDurSrc() || 'netease') : aPlayK;
             const aSrcCell = el('span', 'npr-al npr-asrc' + (aSrcKey ? ' ' + aSrcKey : ''), playSrcLabel(x) || '—');
             if (aSrcKey) {
               aSrcCell.title = zh ? `点一下：用 ${DUR_TAG[aSrcKey]} 放这首` : `Click to play with ${DUR_TAG[aSrcKey]}`;
@@ -5560,9 +5756,8 @@ globalThis.__NPR_PANELS__ = {
           if (nav === 'listen') navBtns.listen.em.textContent = String(songs().length);
           navBtns.local.em.textContent = String((localList && localList.list && localList.list.length) || 0);
           for (const k of ['ne', 'kg', 'qq', 'qs']) {
-            /* 4.0.37：跟分栏列表同一口径 —— 这家放过的歌都算（不按「最近一次用的那家」，
-               否则汽水会从 27 首掉到 13 首，跟流水对不上） */
-            navBtns[k].em.textContent = String(songs().filter((x) => srcsOf(x).includes(k)).length);
+            /* 4.0.41（用户口径 2026-12-25）：两端一致，只算「最后播放的那一家」。 */
+            navBtns[k].em.textContent = String(songs().filter((x) => playSrcOf(x) === NAV_SRC[k]).length);
           }
 
           if (isA) { vTitle.textContent = zh ? '歌手' : 'Artists'; vCnt.textContent = `${artists().length} ${zh ? '位' : ''}`; renderArtists(); return; }
@@ -5612,6 +5807,11 @@ globalThis.__NPR_PANELS__ = {
               return;
             }
             const navSrc = NAV_SRC[nav] || '';
+            /* 4.0.41（用户口径 2026-12-25）：音源格恢复「多源显示」——
+               这首在几家放过就把几家都列出来；点下去仍按它最后放的那一家起播。 */
+            const rowPlaySrc = playSrcOf(x);
+            /* 本地没有可点的后端：点下去就按本栏源 / 当前源放。 */
+            const clickKind = rowPlaySrc === 'local' ? (navSrc || nowDurSrc() || 'netease') : rowPlaySrc;
             listBox.append(rowOf(x, i, {
               n: nav === 'count' ? (x.count || 0) : (x.listens || 0),
               d: durOf(x),
@@ -5619,15 +5819,13 @@ globalThis.__NPR_PANELS__ = {
                 ? DUR_SRC.map((k) => { const s = durSec(x, k); return s ? fmtClock(s) : ''; })
                 : null,
               at: md(x.lastListenAt || x.lastAt),
-              /* 4.0.37（用户口径 2026-12-21）：在某一家源的分栏里，音源格一律显示这一家 ——
-                 这一栏列的就是「这家放过的歌」，继续显示别家的名字等于自相矛盾。
-                 不在分栏页（点击 / 最近播放 / 播放记录）时才显示这一首最近用的那一家。 */
-              srcLabel: navSrc ? (DUR_TAG[navSrc] || '') : playSrcLabel(x),
-              srcKind: navSrc || playSrcOf(x),
+              /* 4.0.41：两端一致，只写最后播放的那一家 */
+              srcLabel: playSrcLabel(x) || '—',
+              srcKind: clickKind,
               /* 在网易云 / 酷狗 / QQ 某一栏里点歌 → 就用那一栏的源放（含 forceBackend）；
                  「点击 / 最近播放」这种不分栏的列表 → 按这首歌自己那行的音源放（4.0.37 用户口径：
                  点后面音源那一格就该按那家放，不能落回当前播放器的音源）。 */
-              onClick: () => void play(x, navSrc || playSrcOf(x)),
+              onClick: () => void play(x, clickKind),
             }));
           });
           if (rows.length > shown.length) {
@@ -6106,7 +6304,7 @@ globalThis.__NPR_PANELS__ = {
             const want = fmtClock(next);
             if ((cell.textContent || '') !== want) { cell.textContent = want; painted++; }
           }
-          /* 排错用：后端把它记进 data/log/panel-durs.log（看它是跑了没命中，还是压根没跑） */
+          /* 排错用：后端把它记进 data/log/app.log（scope=panel；看它是跑了没命中，还是压根没跑） */
           try { await ctx.invoke('durDelta', [{ since: durVer, probe: { cells: cells.length, titled, hit, painted } }]); } catch { /* 记不上不影响 */ }
         }
 
@@ -6437,9 +6635,30 @@ globalThis.__NPR_PANELS__ = {
           'mpv-kugou': 'MPV·酷狗',
           'mpv-qq': 'MPV·QQ音乐',
           'mpv-qishui': 'MPV·汽水',
+          /* 4.0.41：本地 mp3 也算一路来源，但它不属于任何在线音源。 */
+          local: zh ? '本地' : 'Local',
         };
-        const tagOf = (t) => [...new Set(t && t.clients || [])]
-          .map((c) => CLIENT_TAG[c] || c).filter(Boolean).join(' + ');
+        /* 4.0.41（用户口径 2026-12-25）：标签固定两位含义 ——
+           前面那个永远是「当前选择的音源」，后面才是「实际播放的来源」（本地 mp3 就是「本地」）。
+           所以这里不按历史顺序平铺：先把当前音源抬到最前，其余按播放过的那几路依次排。 */
+        const kindOfClient = (c) => (/netease/i.test(c) ? 'netease'
+          : /kugou/i.test(c) ? 'kugou'
+            : /qq/i.test(c) ? 'qq'
+              : /qishui/i.test(c) ? 'qishui'
+                : String(c) === 'local' ? 'local' : '');
+        const SOURCE_TAG = {
+          netease: zh ? '网易云' : 'NetEase',
+          kugou: zh ? '酷狗' : 'Kugou',
+          qq: zh ? 'QQ音乐' : 'QQ Music',
+          qishui: zh ? '汽水' : 'Qishui',
+        };
+        /* 4.0.41（用户口径 2026-12-25）：两端一致 —— 只写最后播放的那一家，
+           一家在线源都没有才写「本地」。 */
+        const tagOf = (t) => {
+          const k = playSrcOf(t);
+          if (k === 'local') return zh ? '本地' : 'Local';
+          return k ? (DUR_TAG[k] || SOURCE_TAG[k] || k) : '';
+        };
 
         /** 点歌手：在被点的那一行下面展开记录；再点同一个收起。 */
         const showArtist = async (artistName, trigger) => {
@@ -7098,6 +7317,9 @@ globalThis.__NPR_PANELS__ = {
               id: it.id || '',
               rank: it.rank,
               source: it.source || src,
+              /* 4.0.41（用户口径 2026-12-24）：整榜一次性灌队列，后端要靠各家自己的
+                 取链键（酷狗 hash / QQ songmid / 汽水 id）在切歌时现取链，所以一起带上 */
+              extra: (it.extra && typeof it.extra === 'object') ? it.extra : {},
             }));
             const r = await ctx.invoke('boardPlayAll', [{ source: src, items }]);
             if (r && r.ok !== false) toast(String((r && r.message) || (zh ? '都排上了' : 'Queued')), 'ok');
@@ -7180,7 +7402,7 @@ globalThis.__NPR_PANELS__ = {
           const one = srcs.find((x) => x.key === src);
           const groups = (one && one.groups) || [];
           for (const g of groups) {
-            catBox.append(el('div', 'npr-sect', g.label || g.key));
+            catBox.append(el('div', 'npr-sect grp', g.label || g.key));
             for (const it of (g.items || [])) {
               const b = el('button', 'npr-nav npr-brow');
               b.type = 'button';
@@ -7695,10 +7917,12 @@ globalThis.__NPR_PANELS__ = {
                 「哪个播放器在控这首」直接标在最左边的徽标上；
                 能不能拖进度、画进度条，一律看后端给的能力位（caps.progress / caps.seek）。 */
         const ctl = el('div', 'np-ctl');
-        const ctlSrc = el('span', 'np-ctl-src', '');
+        /* 4.0.41（用户口径 2026-12-25）：样式分工固定 —— 第一枚「当前选择的源」白底白框，
+           第二枚「实际播放的源」带底色。以前两枚款式反着来，本地一放两枚全灰。 */
+        const ctlSrc = el('span', 'np-ctl-src2', '');
         /* 2026-12-05（用户口径）：跟陪听记忆播放条一样挂两条 ——
            前一条是播放器卡的档位，这一条是这首实际从哪家放的（ctlState.trackSource）。 */
-        const ctlSrc2 = el('span', 'np-ctl-src2', '');
+        const ctlSrc2 = el('span', 'np-ctl-src', '');
         ctlSrc2.hidden = true;
         /* 用户口径：「这首歌是从哪个识别源识别出来的，要标识出来」——
            徽标只写播放器名，识别源单独一行小字跟在后面（MPV 管道 / SMTC / CDP 9229）。 */
@@ -7804,7 +8028,7 @@ const paintModeIco = (mode) => {
         const progVal = el('span', 'np-ctl-v', '—');
         progWrap.append(progLabel, prog, progVal);
         /* 3.0.5（用户口径）：下载按钮就放在播放进度条**后面**。
-           存本机（data/downloads），MP3/FLAC 自动写标题/歌手/专辑/封面；
+           存本机下载目录（设置里的 dlDir，默认 D:\陪听mp3），MP3/FLAC 自动写标题/歌手/专辑/封面；
            走直链下载，不吃客户端下载次数。下载跑后台 job，按钮上直接显百分比。 */
         const btnDl = el('button', 'np-ctl-btn np-ctl-dl np-ctl-ico');
         btnDl.append(ico(ICO_DL, 18));
@@ -8112,7 +8336,11 @@ ctl.append(srcRow, btnRow, altRow, volWrap, progWrap);
           const localLabel = zh ? 'MPV · 本地' : 'MPV · Local';
           const playing = pc.playing === true;
           const idle = !pc.ok || (!playing && !String(pc.title || '').trim());
-          ctlSrc.textContent = localNow ? localLabel : (forced ? cfgLabel : (label || (zh ? '播放器' : 'Player')));
+          ctlSrc.textContent = cfgLabel || label || (zh ? '播放器' : 'Player');
+          /* 4.0.41（用户口径）：第一枚是「当前选择的源」，也按这一档上色（本地播放时仍是网易云红）。 */
+          ctlSrc.classList.remove('ne', 'kg', 'qq', 'qs');
+          const pkAlias = ({ netease: 'ne', kugou: 'kg', qq: 'qq', qishui: 'qs' }[String(pc.cfgSource || pc.source || '')] || '');
+          if (pkAlias) ctlSrc.classList.add(pkAlias);
           ctlSrc.title = forced
             ? (zh ? `播放器卡选的是「${cfgLabel}」，这首临时交给「${label}」放` : `Selected: ${cfgLabel}; this track is played by ${label}`)
             : (pc.detected ? `识别：${pc.detected}` : '');
@@ -8121,7 +8349,8 @@ ctl.append(srcRow, btnRow, altRow, volWrap, progWrap);
           ctlVia.title = pc.detected ? `detected: ${pc.detected}` : '';
           /* 第二条：这首实际从哪家放的。取不到 trackSource 就藏起来，绝不用档位冒充。 */
           const trSrc = String(pc.trackSource || '');
-          const trAlias = { netease: 'ne', kugou: 'kg', qq: 'qq', qishui: 'qs' }[trSrc] || '';
+          /* 本地 mp3 不挂任何一家的颜色，走默认灰底。 */
+          const trAlias = localNow ? '' : ({ netease: 'ne', kugou: 'kg', qq: 'qq', qishui: 'qs' }[trSrc] || '');
           const trName = zh
             ? ({ netease: '网易云', kugou: '酷狗', qq: 'QQ音乐', qishui: '汽水' }[trSrc] || '')
             : ({ netease: 'NetEase', kugou: 'Kugou', qq: 'QQ', qishui: 'Qishui' }[trSrc] || '');
@@ -8637,8 +8866,11 @@ ctl.append(srcRow, btnRow, altRow, volWrap, progWrap);
             else if (state === 'no-model') note = t.noModel;
             else if (state === 'no-lyric') note = t.noLyric;
             else if (state === 'model-error' || state === 'empty') note = t.takeFail;
-            const v = el('div', 'np-verdict', note);
-            if (state === 'pending') v.className = 'np-verdict np-hearing';
+            /* HIG 一轮（用户并排看出的问题）：这张卡的「空态/未说」原来用 np-verdict
+               （17px/650，本来是给「喜欢 / 一般 / 不喜欢」三个字用的），所以跟卡②卡④的
+               12px 灰字成了两套。空态一律走 np-muted，跟另外两张卡对齐。 */
+            const v = el('p', 'np-muted', note);
+            if (state === 'pending') v.className = 'np-muted np-hearing';
             takeCard.append(v);
             if (state === 'model-error' && st.likeError) {
               takeCard.append(el('p', 'np-err', st.likeError));
@@ -9042,7 +9274,8 @@ ctl.append(srcRow, btnRow, altRow, volWrap, progWrap);
           const activeCard = histOn ? recCard : wxCard;
           for (const n of tailNodes) activeCard.append(n);
 
-          foot.textContent = `${t.refreshNote}　·　${new Date().toLocaleTimeString()}`;
+          /* HIG 一轮：原来这里挂「每 3 秒读一次」——实现细节，删掉，只留刷新时刻 */
+          foot.textContent = new Date().toLocaleTimeString();
         };
 
         async function tick(fresh = false) {
@@ -11768,7 +12001,7 @@ ctl.append(srcRow, btnRow, altRow, volWrap, progWrap);
                 next: zh ? '以为翻过这座山丘' : 'Thought I crossed the hill',
                 ai: zh ? '她说：这一句我挺喜欢的' : 'She says: I like this line',
               });
-              status.textContent = r && r.running ? (zh ? '已拉起窗口，看屏幕' : 'Window up') : (zh ? '窗口没起来，看 data\\lyricwin.log' : 'Not started');
+              status.textContent = r && r.running ? (zh ? '已拉起窗口，看屏幕' : 'Window up') : (zh ? '窗口没起来：把“歌词窗”开关关一下再打开' : 'Not started');
             } catch (e) {
               status.textContent = String((e && e.message) || e);
             }

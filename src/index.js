@@ -93,7 +93,7 @@ export default {
   create: (ctx) => new NeteasePlayWorld(ctx),
   describe: {
     tools: [
-      /* 4.0.50（用户口径 2026-12-10）：对外只留一个语义入口 + 一个备查。
+      /* 4.0.41（用户口径 2026-12-10）：对外只留一个语义入口 + 一个备查。
          原来是 10 个工具、声明 11,796 字；现在 553 字。具体干什么由 src/intent.js 判。 */
       toDescribe(DO_DECL, { zh: '听歌' }),
       toDescribe(HELP_DECL, { zh: '查' }),

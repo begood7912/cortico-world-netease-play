@@ -11,11 +11,10 @@
  */
 import { readLedger, playSongs } from './python.js';
 import { event } from './log.js';
-import { playSong, logPlay } from './play.js';
+import { playSong } from './play.js';
 import { playOnBackend } from './playerplay.js';
 import { setKugouQueue, clearKugouQueue } from './kgqueue.js';
 import { artistMatches, artistParts, UNKNOWN } from './artists.js';
-import { nameById } from './playlists.js';
 // 0.17.52（B3）：当前曲目走 track.js（CDP 优先，PowerShell 只兜底）
 import { currentTrack } from './track.js';
 /* 0.2.72：卡② 那行的人数不再走网易云 CDP 的「红心数」（已读不到），
@@ -29,14 +28,14 @@ import { hearCardOn, likedRowOn, takeBodyOn } from './cards.js';
 import { peekLike, peekLikeFail, generateLike, readPersonaNote, peekLikeFailError, rotateLike } from './like.js';
 import { peekComment, peekCommentFail, generateComment, peekCommentTotal, commentTotal, commentCountLabel } from './comment.js';
 /* #93：本地文件的评论 —— 先多源搜，有源的直接取，多家都有随机挑一家。 */
-import { peekLocalComment, peekLocalCommentFail, isLocalCommentPending, generateLocalComment, localCommentTotal } from './localcomment.js';
+import { peekLocalComment, peekLocalCommentFail, generateLocalComment, localCommentTotal } from './localcomment.js';
 import { carryIds } from './playspec.js';
 import { peekReply, peekReplyFailError, generateReply } from './her-reply.js';
 import { peekRecommend, peekRecommendStale, peekRecommendFail, generateRecommend, invalidateRecommend } from './recommend.js';
 import { hasModel, hasEmbed, refresh as refreshOllama } from './ollama.js';
 import { cloudPanelSnapshot, cloudPanelSetSource, cloudPanelSave, cloudPanelList } from './cloudpanel.js';
 // 0.1.32：酷狗页签 —— 从本机浏览器登录态里取 userid / token
-import { kugouSnapshot, kugouFetchToken, kugouOpenBrowser, kugouOpenLogin, kugouProbeToken, kugouClear, kugouMpvStatus, kugouMpvDownload, kugouMpvProbe, kugouVipInfo } from './kugoupanel.js';
+import { kugouSnapshot, kugouFetchToken, kugouOpenLogin, kugouProbeToken, kugouClear, kugouMpvStatus, kugouMpvDownload, kugouMpvProbe, kugouVipInfo } from './kugoupanel.js';
 /* 0.2.68：QQ 音乐卡 —— 登录一次拿 qm_keyst，之后 songmid 换 vkey 直链交给 mpv。 */
 import { qqSnapshot, qqSearch, qqPlay, qqControl, qqNowPlaying, qqOpenLogin, qqFetchLogin, qqProbe, qqClear, qqVkey, qqVipInfo } from './qqpanel.js';
 /* 0.2.48/0.2.49：网易云账号卡 —— 从本机客户端 Cookies 里解 MUSIC_U；明文 session + 失效自动重读。 */
@@ -79,7 +78,7 @@ import { mpvExists } from './mpvio.js';
 /* 0.1.37：此刻页头部控制条 —— 按当前播放器分发到 ncm.py / kugouctl.ps1 / mpvio。 */
 import { ctlState, ctlDo } from './playerctl.js';
 // 0.17.30：天气查询独立成模块，模型页与此刻页共用
-import { weatherNow, fetchWeather, wxProbe, peekWeather } from './qweather.js';
+import { weatherNow, fetchWeather, peekWeather } from './qweather.js';
 /* 4.0.20：歌词窗 —— powershell 宿主跑 WPF，绕开 SAC 对自编译 exe 的拦截。
    设置项在「模型」页天气卡下面那一张（用户口径：就在天气窗口下面加一条）。 */
 import { lyricSnapshot, lyricSet, lyricStart, lyricStop, lyricPreview, lyricSource, lyricText, lyricHide, lyricThemePalette } from './lyricwin.js';
@@ -93,7 +92,7 @@ export { weatherNow };
 import { isIdleAsking, peekIdle } from './idle.js';
 // #29：换播放器时采集器要「先关段再开段」，不能把旧后端的段接着算
 import { startSampler, stopSampler } from './listening.js';
-import { peekChain, syncOffer, displayOffer, markOrigin, markClosed, saveChain, pickWaitLeft, chainStateOf, sameKey } from './chain.js';
+import { peekChain, syncOffer, displayOffer, markOrigin, markClosed, saveChain, pickWaitLeft, chainStateOf } from './chain.js';
 import { lastAlive, clientProcessRunning } from './client.js';
 import { peekQuiet, setQuietForever } from './quiet.js';
 import { clearQuiet } from './quiet.js';
@@ -104,7 +103,7 @@ import { applyPick } from './recoPick.js';
 import { remember, resolveMany, cachedId } from './songid.js';
 /* 0.2.71：此刻页要认得出「MPV 里正在放的其实是 QQ 的歌」—— 来源判到实际曲目，不只看设置。
    4.0.38：整单改成「灌元数据 + 用到才取链」，多要 resetQueue / playAt 两个口。 */
-import { current as mpvCurrent, playUrl as mpvPlayUrl, resetQueue as mpvResetQueue, playAt as mpvPlayAt, currentMode as mpvCurrentMode } from './mpvio.js';
+import { current as mpvCurrent, playUrl as mpvPlayUrl, resetQueue as mpvResetQueue, playAt as mpvPlayAt, currentMode as mpvCurrentMode, insertMeta as mpvInsertMeta } from './mpvio.js';
 /* 4.0.33：判断「正在放的这条是不是本机文件」——卡④ 拿它决定评论去哪家查。 */
 import { isLocalPath } from './localplay.js';
 
@@ -255,20 +254,34 @@ async function rankArtistPlayAll(cfg, artistName) {
     if (!first || first.ok === false) {
       return { ok: false, error: (first && (first.message || first.reason)) || '第一首没放成', count: tracks.length };
     }
-    const rest = [];
-    for (const song of songs.slice(1)) {
-      const one = await playOnBackend(cfg, song, 'user', needs.id, { enqueue: true });
-      rest.push(one);
+    /* 4.0.41（用户口径 2026-12-24）：跟榜单/歌单「播放全部」一个口径 ——
+       第一首起播，其余整批只把元数据插到「当前之后」，一条链都不取，
+       切到哪首才由 mpvio 现取那一首。 */
+    let queued = 0;
+    const rest = songs.slice(1);
+    if (rest.length) {
+      try {
+        const q = mpvInsertMeta(rest.map((x) => ({
+          title: x.title || x.name || '',
+          artist: x.artist || '',
+          source: String(x.source || '').replace(/^mpv-/, ''),
+          id: x.id || x.songId || '',
+          hash: x.hash || '',
+          albumId: x.albumId || '',
+          mixSongId: x.mixSongId || '',
+        })), { offset: 1 });
+        queued = Number(q && q.count) || 0;
+      } catch { queued = 0; }
     }
-    const failed = rest.filter((x) => !x || x.ok === false).length;
+    const failed = songs.length - 1 - queued;
     return {
       ok: true,
       count: tracks.length,
-      queued: songs.length - 1,
+      queued,
       failed,
-      message: failed
-        ? `正在播放第 1 首，后面 ${songs.length - 1 - failed} 首已入队，${failed} 首没入成`
-        : `正在播放第 1 首，后面 ${songs.length - 1} 首已入队`,
+      message: failed > 0
+        ? `正在播放第 1 首，后面 ${queued} 首已入队，${failed} 首没排上`
+        : `正在播放第 1 首，后面 ${queued} 首已入队`,
     };
   }
 
@@ -311,8 +324,8 @@ async function rankArtistPlayAll(cfg, artistName) {
  *
  * · 放哪一路：按歌所属的源（网易云→MPV·网易云 / 酷狗→MPV·酷狗 / QQ→MPV·QQ），
  *   榜里的 id 都是那一家自己的 id，直接按 id 放，不再按歌名重搜一遍。
- * · 顺序：第一首立刻放（等结果）；剩下的在后台一首首 enqueue，
- *   不让 200 首把这次调用挂几十秒 —— 前端点完就能看到第一首在放。
+ * · 顺序（4.0.41 起改口径）：整榜元数据一次性灌进队列，第 1 首现取链起播，
+ *   之后切歌由 mpvio 只补「下一首」—— 不再一首一首预取链。
  */
 async function rankBoardPlayAll(cfg, a) {
   const BACKEND_OF = { netease: 'mpv-netease', kugou: 'mpv-kugou', qq: 'mpv-qq', qishui: 'mpv-qishui' };
@@ -326,6 +339,8 @@ async function rankBoardPlayAll(cfg, a) {
       id: String((it && it.id) || '').trim(),
       source: String((it && it.source) || boardSrc).toLowerCase(),
       rank: Number(it && it.rank) || i + 1,
+      /* 4.0.41：榜里各家自己的取链键（酷狗 hash / QQ songmid / 汽水 id）跟着一起进来 */
+      extra: (it && it.extra && typeof it.extra === 'object') ? it.extra : {},
     }))
     .filter((s) => s.name)
     .slice(0, 300);
@@ -348,7 +363,6 @@ async function rankBoardPlayAll(cfg, a) {
     return { ok: true, count: songs.length, queued: songs.length - 1, message: `正在播放第 1 首，后面 ${songs.length - 1} 首已加入歌单` };
   }
 
-  const backendOf = (s) => BACKEND_OF[s.source] || (needs && needs.id) || 'mpv-netease';
   /* 4.0.30（用户口径）：榜单「播放全部」和点单曲一个口径 —— 客户端档优先 MPV；
      没装 MPV 就退回客户端（别的源的歌丢掉 ID，按歌名搜）。
      客户端正在放的话先停，避免两路声音叠在一起。 */
@@ -360,52 +374,54 @@ async function rankBoardPlayAll(cfg, a) {
       if (st && st.playing === true) await ctlDo(cfg, 'pause');
     } catch { /* 停不下就照旧 */ }
   }
-  const crossArg = (s, fallbackId) => {
-    if (useMpv) return { id: fallbackId, direct: true };
-    const rowSrc = String(s.source || '').toLowerCase();
-    const clientSrc = String((needs && needs.source) || '').toLowerCase();
-    if (rowSrc && clientSrc && rowSrc !== clientSrc) return { id: '', direct: false };
-    return { id: fallbackId, direct: true };
-  };
-  const first = songs[0];
-  /* 2026-12-10（用户口径）：点「播放全部」先把现有播放列表整个清空，再从第一首开始排。
-     MPV 这路就是 playUrl 的 listMode='clear'：它会把 MPV 里的 playlist 换掉、
-     并把内存队列重置成只有这一首（失败时不会动旧队列，所以第一首放不成也不会白清）。 */
-  clearKugouQueue();
-  const clearCfg = { ...(cfg || {}), mpvListMode: 'clear' };
-  const firstBack = useMpv ? backendOf(first) : (needs && needs.id) || 'mpv-netease';
-  let r = null;
-  try {
-    r = await playOnBackend(clearCfg, { title: first.name, artist: first.artist, ...crossArg(first, first.id) }, 'user', firstBack, { enqueue: false });
-  } catch (e) {
-    r = { ok: false, message: String((e && e.message) || e) };
-  }
-  if (!r || r.ok === false) {
-    return { ok: false, error: (r && (r.message || r.reason)) || '第一首没放成', count: songs.length };
-  }
-  if (useMpv) setActiveBackend(firstBack); else clearActiveBackend();
 
-  /* 后面的一首首入队：不 await，失败了也只是少几首，第一首已经在放 */
-  let queued = 0;
-  let failed = 0;
-  void (async () => {
-    for (const s of songs.slice(1)) {
-      try {
-        const back = useMpv ? backendOf(s) : (needs && needs.id) || 'mpv-netease';
-        const one = await playOnBackend(cfg, { title: s.name, artist: s.artist, ...crossArg(s, s.id) }, 'user', back, { enqueue: true });
-        if (one && one.ok !== false) queued += 1;
-        else failed += 1;
-      } catch {
-        failed += 1;
-      }
+  /* 4.0.41（用户口径 2026-12-24）：照歌单页「播放全部」那套，不再一首一首现取链。
+     原来这里是「第 1 首 playOnBackend，剩下 199 首逐个 enqueue」——每一次 enqueue 都要先取一条直链，
+     等于点一下触发 200 次取链，既慢又容易被源站限流。
+     现在：整榜元数据一次性灌进 MPV 队列（不取链、不碰 MPV），第 1 首现取链起播，
+     之后每次切歌由 mpvio 的 ensureNext 只补「下一首」，取链全在后台静默。
+     榜里各家自己的 id（酷狗 hash / QQ songmid / 汽水 id）跟着元数据一起带进队列，
+     切歌时按 id 现取链，不用回头按歌名重搜。 */
+  const items = songs.map((s) => {
+    const ex = (s.extra && typeof s.extra === 'object') ? s.extra : {};
+    const base = { title: s.name, artist: s.artist, source: s.source, id: s.id };
+    if (s.source === 'kugou') {
+      return { ...base, mixSongId: String(ex.mid || s.id || ''), hash: String(ex.h || ''), albumId: String(ex.aid || '') };
     }
-    event('play.boardAll', { total: songs.length, queued, failed });
-  })();
+    if (s.source === 'qq') {
+      return { ...base, songmid: String(ex.sm || s.id || ''), mediaMid: String(ex.mm || ''), songid: String(ex.sid || '') };
+    }
+    if (s.source === 'qishui') return { ...base, qsId: String(s.id || '') };
+    return base;
+  });
+  clearKugouQueue();
+  const shuffled = mpvCurrentMode() === 'shuffle';
+  const filled = mpvResetQueue(items, { shuffleOrder: shuffled });
+  const total = (filled && filled.count) || items.length;
+  const firstTitle = (filled && filled.first) || (items[0] && items[0].title) || '';
+  let first = null;
+  try {
+    first = await mpvPlayAt(0);
+  } catch (e) {
+    first = { ok: false, error: String((e && e.message) || e) };
+  }
+  if (!first || first.ok === false) {
+    return {
+      ok: false,
+      error: `已排好 ${total} 首，但第 1 首没放成：${(first && (first.error || first.reason)) || '取不到直链'}`,
+      count: total,
+    };
+  }
+  if (useMpv) setActiveBackend(BACKEND_OF[boardSrc] || 'mpv-netease'); else clearActiveBackend();
+  event('play.boardAll', { total, queued: total - 1, failed: 0, bulk: true });
   return {
     ok: true,
-    count: songs.length,
+    count: total,
     cleared: true,
-    message: `原播放列表已清空 · ${r && r.message ? `${r.message} · ` : ''}后面 ${songs.length - 1} 首正在排队`,
+    shuffled: Boolean(filled && filled.shuffled),
+    message: shuffled
+      ? `原播放列表已清空 · 已按随机顺序排好 ${total} 首，正在放《${firstTitle}》，其余边播边取链`
+      : `原播放列表已清空 · 已排好 ${total} 首，正在放第 1 首《${firstTitle}》，其余边播边取链`,
   };
 }
 
@@ -2094,17 +2110,9 @@ export async function panelInvoke(cfg, panel, method, args, ctx, worldIn) {
       }
       return { v: durCellsVer, changes };
     }
-    /* 2026-12-06（用户口径）：数据库核对 —— 拿库里记的 ID 去问源头，确认是不是这首歌。
-       只读，不改库。which = queue | db | all；limit 只跑前 N 条（分批试探用）。 */
-    if (method === 'dbCheck') {
-      const { verifyAll } = await import('./dbverify.js');
-      const r = await verifyAll(c, {
-        which: String(a.which || 'queue'),
-        intervalMs: Number(a.intervalMs) || 300,
-        limit: Number(a.limit) || 0,
-      });
-      return r;
-    }
+    /* 4.0.41（用户口径 2026-12-25）：全库 ID 核对整块下线 —— 起播前的闸1（形状归源）+
+       settleSourceKey（本源核名 + 回填）已经覆盖判错，全库巡检既占资源又抓不住新问题。
+       dbverify.js 已删；这里原来那条 dbCheck 路由一并去掉。 */
     if (method === 'artistTracks') {
       /* 4.0.7：歌手详情走全量曲库，跟歌手卡上的「N 首」同口径 —— 不再受前端 300 行截断影响。 */
       return rankSnapshot({ onlyArtist: String(a.name || ''), limit: Number(a.limit) || 500 }, c);

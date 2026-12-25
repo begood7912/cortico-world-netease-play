@@ -1134,6 +1134,41 @@ export function appendMeta(items = []) {
   return { ok: true, count: add.length, total: state.queue.length };
 }
 
+/** 4.0.41（用户口径 2026-12-24）：AI「全都放 / 多首一起排」也不逐首取链了 ——
+ *  第一首由调用方取链起播，剩下这一批**只把元数据插到「当前之后」**（紧跟当前、再往后依次），
+ *  之后每次切歌由 ensureNext 现取那一首的链。
+ *  offset=1 就是「插在当前这首后面」，多首按传入顺序排成一串，和老队列里后面的歌一起往后挪。 */
+export function insertMeta(items = [], { offset = 1 } = {}) {
+  const add = (Array.isArray(items) ? items : [])
+    .filter((x) => x && (x.title || x.name))
+    .map((x) => listEntry({ ...x, title: x.title || x.name, url: '', urlAt: 0 }));
+  if (!add.length) return { ok: true, count: 0, total: state.queue.length, at: -1 };
+  let at = -1;
+  if (state.index >= 0) {
+    at = Math.min(state.queue.length, state.index + Math.max(1, Number(offset) || 1));
+  }
+  if (at < 0) {
+    state.queue = state.queue.concat(add);
+  } else {
+    state.queue.splice(at, 0, ...add);
+    /* 插进来以后：窗口里排在插入点之后的下标整体后移，随机顺序表也一起重排。 */
+    state.win = state.win.map((w) => (w.q >= at ? { ...w, q: w.q + add.length } : w));
+    if (orderCache) {
+      const shifted = orderCache.map((i) => (i >= at ? i + add.length : i));
+      orderCache = [
+        ...shifted.filter((i) => i < at),
+        ...add.map((_, k) => at + k),
+        ...shifted.filter((i) => i >= at),
+      ];
+      writeOrder(orderCache);
+    }
+  }
+  saveList();
+  /* 插完静默把「下一首」投进窗口（取不到链会自己删歌继续），别等当前这首放完才现取。 */
+  void ensureNext().catch(() => {});
+  return { ok: true, count: add.length, total: state.queue.length, at };
+}
+
 export async function toggle() {  const s = await status();
   if (!s) return { ok: false, error: 'mpv 没在跑' };
   if (s.idle) return { ok: false, error: 'mpv 没在放歌' };

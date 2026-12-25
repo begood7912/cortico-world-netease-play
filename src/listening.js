@@ -24,10 +24,8 @@ import {
   applySeg as statApplySeg, project as statProject, load as statsLoad, flushNow as statsFlush,
   isMigrating as statsMigrating, migrationState as statsMigration,
 } from './listenstats.js';
-import { appendFile, mkdir, stat, open } from 'node:fs/promises';
-import { state, ensureDir, STATE_DIR } from './store.js';
-import { join } from 'node:path';
-import { PKG_ROOT } from './python.js';
+import { stat, open } from 'node:fs/promises';
+import { state } from './store.js';
 // 0.17.52（B3）：当前曲目统一走 track.js（CDP + 详情接口），PowerShell 只做兜底
 import { currentTrack } from './track.js';
 // 0.16.66（第 94/95 节）：播报时机改成看「这一遍放到哪」，得读一次播放进度
@@ -318,7 +316,9 @@ async function emit(seconds, target = seg) {
   }
   const at = new Date(target.startAt).toISOString();
   const client = target.client || 'netease-client';
-  const sid = target.sid || target.id || '';
+  /* 4.0.41：本地文件播放不留任何一家的 ID —— 否则这一格会被当成「某源点了这首」。 */
+  const isLocalSeg = target.local === true || client === 'local';
+  const sid = isLocalSeg ? '' : (target.sid || target.id || '');
   const pkey = `${keyOf(target.title, target.artist)}#${at}#${client}#${sid}`;
   if (!pend || pend.key !== pkey) {
     await flushPending();
@@ -330,7 +330,7 @@ async function emit(seconds, target = seg) {
         a: target.artist,
         client,
         sid,
-        id: target.id || '',
+        id: isLocalSeg ? '' : (target.id || ''),
         at,
         // 0.2.28：这一遍的歌曲本身有多长（秒），不是听了多久。
         // 两个客户端的同一首时长可能不同，排名页按客户端各显示各的。
@@ -483,6 +483,13 @@ async function tick() {
             // 0.2.29：记录这个字段是不是 MPV 自己给的。后续落库/补字段时不能反盖 MPV。
             titleFromMpv: st.trackTitleFromMpv === true,
             artistFromMpv: st.trackArtistFromMpv === true,
+            /* 4.0.41（用户口径）：这个名字只是 MPV 自己报的兜底写法，不是我们搜回来的 ——
+               显示可以用，落库一律不许（否则脏名又回写进库）。 */
+            mpvOnly: st.trackMpvOnly === true,
+            /* 4.0.41：这一遍是不是在放本地文件（MPV 当前 url 是本地路径，由 ctlState 判好）。
+               MPV 队列里这条可能带着某家的元数据（点歌时灌进去的 source=netease），
+               光看 source 会把本地播放记成那一家 —— 音源列就多出个假音源。 */
+            localFile: st.localFile === true,
             queueIndex: Number.isInteger(st.queueIndex) ? Number(st.queueIndex) : null,
             pos: st.posSec, dur: st.durSec,
           };
@@ -505,16 +512,19 @@ async function tick() {
        非 MPV 后端仍保留原来的按 ID 核对逻辑。 */
     if (tr && needs && (tr.id || tr.hash || tr.songmid)) {
       const rawSource = strSource(tr.source);
-      const src = (rawSource === 'netease' || rawSource === 'kugou' || rawSource === 'qq')
+      /* 4.0.41（用户报障 2026-12-25）：白名单漏了汽水 —— MPV 队列里放汽水的歌时
+         trackSource='qishui' 不在名单里，就回退成「当前所选后端」，
+         于是汽水放的歌全被记成 mpv-netease（音源列显示网易云）。 */
+      const src = (rawSource === 'netease' || rawSource === 'kugou' || rawSource === 'qq' || rawSource === 'qishui')
         ? rawSource : strSource(needs.source);
-      if (src === 'netease' || src === 'kugou' || src === 'qq') {
+      if (src === 'netease' || src === 'kugou' || src === 'qq' || src === 'qishui') {
         if (needs.backend === 'mpv') {
           tr.source = src;
           /* 4.0.0：MPV 报上来的标题可能是「xxx（试听 60 秒）」—— 这版只有 60 秒，
              标题后缀和 60 秒时长都不能写进曲库（写进去以后补查/展示全跟着错）。 */
           const prevTitle = isPreviewTitle(tr.title);
           const libTitle = stripPreviewTitle(tr.title);
-          if (tr.titleFromMpv && tr.artistFromMpv && tr.title && tr.artist) {
+          if (tr.titleFromMpv && tr.artistFromMpv && tr.title && tr.artist && !tr.mpvOnly) {
             const known = getTrack(src, { id: tr.id, hash: tr.hash, songmid: tr.songmid });
             const sameTitle = known && String(known.title || '').trim() === String(libTitle).trim();
             const sameArtist = known && String(known.artist || '').trim() === String(tr.artist).trim();
@@ -654,7 +664,7 @@ async function tick() {
       if (!seg.artistFromMpv && fixArtist) seg.artist = fixArtist;
       // 2026-12-06：已经有 ID 就不再改写。迟到的反查只允许补空位，
       // 以前这里会把下一首的 ID 覆盖进来，造成「歌名是这首、ID 是那首」。
-      if (fixId && !seg.id) {
+      if (fixId && !seg.id && !seg.local) {
         seg.id = fixId;
         seg.sid = fixId;
       }
@@ -685,29 +695,42 @@ async function tick() {
       // 0.2.24：来源也跟当前这首歌走，不再只看所选后端。MPV 队列里混了酷狗歌时，
       // 听歌记录必须记成 mpv-kugou + 酷狗 ID，不能挂在网易云账下。
       const rawTrSource = strSource(tr && tr.source);
-      const src = (rawTrSource === 'kugou' || rawTrSource === 'netease' || rawTrSource === 'qq' || rawTrSource === 'qishui')
+      /* 4.0.41（用户报障 2026-12-25）：本地 mp3 由 MPV 放时，ctlState 给的 trackSource 是 `local`，
+         以前这个值不在白名单里 → 回退成「当前所选音源」，于是本地歌被记成 mpv-netease / mpv-kugou…
+         听歌排名上同一首本地歌就挂到好几个音源下面（《晴天》《句号》都中招）。
+         本地文件没有音源，这里单列成 `local`：客户端记「本地」，不写任何源的时长格。 */
+      const isLocal = rawTrSource === 'local' || (tr && tr.localFile === true);
+      const src = (rawTrSource === 'kugou' || rawTrSource === 'netease' || rawTrSource === 'qq'
+        || rawTrSource === 'qishui' || isLocal)
         ? rawTrSource
         : (needs ? needs.source : 'netease');
-      const client = needs
-        ? (needs.backend === 'mpv' && src === 'kugou' ? 'mpv-kugou'
-          : needs.backend === 'mpv' && src === 'netease' ? 'mpv-netease'
-            : needs.backend === 'mpv' && src === 'qq' ? 'mpv-qq'
-              : needs.backend === 'mpv' && src === 'qishui' ? 'mpv-qishui'
-              : needs.id)
-        : 'netease-client';
-      const segId = (tr && tr.id) || pid || (src === 'netease' ? cachedId(title, artist) : '');
+      const client = isLocal
+        ? 'local'
+        : (needs
+          ? (needs.backend === 'mpv' && src === 'kugou' ? 'mpv-kugou'
+            : needs.backend === 'mpv' && src === 'netease' ? 'mpv-netease'
+              : needs.backend === 'mpv' && src === 'qq' ? 'mpv-qq'
+                : needs.backend === 'mpv' && src === 'qishui' ? 'mpv-qishui'
+                : needs.id)
+          : 'netease-client');
+      /* 本地曲不带任何一家的 ID —— 它的 id 只可能从同名的网络记录里「借」过来，
+         借来就会串源（实测《晴天》酷狗那格记的正是网易云 id）。 */
+      const segId = isLocal ? '' : ((tr && tr.id) || pid || (src === 'netease' ? cachedId(title, artist) : ''));
       seg = {
         title, artist, key, startAt: t, sec: 0, t0: pt, lastT: pt, d: pd,
         // 4.0.10：这一段有没有读到过进度。读到过 → 5 分钟只切时长、不算新的一遍。
         ptSeen: pt != null,
         id: segId,
+        /* 4.0.41：本地文件这一路，任何一家的 ID / hash / mid 都不许带进来
+           （MPV 队列里那条可能还留着点歌时灌的元数据，借来就串源）。 */
+        local: isLocal,
         // 2026-12-06：曲库按「源 + ID」记，酷狗的 hash 也带上，ID 缺失时还能认。
-        hash: String((tr && (tr.hash || tr.sqHash)) || ''),
+        hash: isLocal ? '' : String((tr && (tr.hash || tr.sqHash)) || ''),
         client,
         sid: segId || '',
         // 0.2.71：QQ 的两个 mid 跟着这一段走，落流水时写进 qmid / qmmid
-        songmid: String((tr && tr.songmid) || ''),
-        mediaMid: String((tr && tr.mediaMid) || ''),
+        songmid: isLocal ? '' : String((tr && tr.songmid) || ''),
+        mediaMid: isLocal ? '' : String((tr && tr.mediaMid) || ''),
         playing: pplaying, gen: playGen,
         queueIndex,
         // 0.2.29：记下这两项是不是 MPV 给的；迟到补齐时不许反盖。
@@ -1080,6 +1103,8 @@ export const clientKindOf = (client) => {
   if (c === 'qq-client' || c === 'mpv-qq') return 'qq';
   if (c === 'qishui-client' || c === 'mpv-qishui') return 'qishui';
   if (c === 'netease-client' || c === 'mpv-netease') return 'netease';
+  /* 4.0.41：本地 mp3 也算一路「来源」，但它的时长格只用来判「最近一次是哪路放的」，不能换链。 */
+  if (c === 'local') return 'local';
   return '';
 };
 

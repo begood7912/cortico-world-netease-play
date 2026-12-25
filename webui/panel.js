@@ -448,8 +448,10 @@ function createPlayerBar(ctx, opts = {}) {
   const pMeta = el('div', 'npr-pmeta');
   const pNm = el('div', 'npr-pnm', zh ? '没在放歌' : 'Nothing playing');
   const pAr = el('div', 'npr-par', '');
-  const pSrcTag = el('span', 'npr-psrc', '');
-  const pSrcTag2 = el('span', 'npr-psrc2', '');
+  /* 4.0.41（用户口径 2026-12-25）：两颗标签的样式分工要固定 ——
+     第一颗是「当前选择的源」，用白底白框那款（npr-psrc2）；第二颗是「实际播放的源」，用带底色那款（npr-psrc）。 */
+  const pSrcTag = el('span', 'npr-psrc2', '');
+  const pSrcTag2 = el('span', 'npr-psrc', '');
   const pSub = el('div', 'npr-psub');
   const pNmRow = el('div', 'npr-pnmrow');
   pNmRow.append(pNm, pAr);
@@ -560,25 +562,29 @@ function createPlayerBar(ctx, opts = {}) {
     pAr.textContent = artist;
     const localLabel = zh ? 'MPV · 本地' : 'MPV · Local';
     const pkSrc = String((n && (n.cfgSource || n.source)) || '');
-    const pkAlias = localNow ? '' : ({ netease: 'ne', kugou: 'kg', qq: 'qq', qishui: 'qs' }[pkSrc] || '');
+    /* 第一颗永远是「当前选择的源」—— 颜色也跟着这一档走：本地播放时它照样是网易云红。 */
+    const pkAlias = ({ netease: 'ne', kugou: 'kg', qq: 'qq', qishui: 'qs' }[pkSrc] || '');
     /* 4.0.30（用户口径）：第一颗标签写播放器卡里选的那一档；临时接管只影响第二颗。 */
     const cfgLabel = String((n && (zh ? (n.cfgLabel || '') : (n.cfgLabelEn || n.cfgLabel || ''))) || '');
     const forced = Boolean(cfgLabel) && String((n && n.cfgBackend) || '') !== String((n && n.backend) || '');
-    const pkLabel = localNow ? localLabel
-      : (forced
-        ? cfgLabel
-        : String((n && (zh ? (n.label || n.backend) : (n.labelEn || n.label || n.backend))) || ''));
+    /* 4.0.41（用户口径 2026-12-25）：第一颗永远是「当前选择的源」（cfgLabel），
+       本地播放/临时接管只影响第二颗。 */
+    const pkLabel = cfgLabel
+      || String((n && (zh ? (n.label || n.backend) : (n.labelEn || n.label || n.backend))) || '');
     pSrcTag.textContent = pkLabel;
     pSrcTag.hidden = !pkLabel;
     pSrcTag.classList.remove('ne', 'kg', 'qq', 'qs');
     if (pkAlias) pSrcTag.classList.add(pkAlias);
     const trSrc = String((n && n.trackSource) || '');
-    const trAlias = { netease: 'ne', kugou: 'kg', qq: 'qq', qishui: 'qs' }[trSrc] || '';
+    /* 第二颗是「实际播放的源」：本地 mp3 就不带任何一家的颜色，走默认灰底。 */
+    const trAlias = localNow ? '' : ({ netease: 'ne', kugou: 'kg', qq: 'qq', qishui: 'qs' }[trSrc] || '');
     const trName = zh
       ? ({ netease: '网易云', kugou: '酷狗', qq: 'QQ音乐', qishui: '汽水' }[trSrc] || '')
       : ({ netease: 'NetEase', kugou: 'Kugou', qq: 'QQ', qishui: 'Qishui' }[trSrc] || '');
     const isMpvNow = String((n && n.backend) || '').startsWith('mpv');
+    /* 第二颗：实际在放的来源（本地 mp3 → MPV · 本地）。 */
     const trLabel = localNow ? localLabel : (trName ? `${isMpvNow ? 'MPV · ' : ''}${trName}` : '');
+    void forced;
     pSrcTag2.textContent = trLabel;
     pSrcTag2.hidden = !trLabel;
     pSrcTag2.classList.remove('ne', 'kg', 'qq', 'qs');
@@ -1216,6 +1222,8 @@ export default {
           const map = { netease: 'ne', kugou: 'kg', qq: 'qq', qishui: 'qs' };
           for (const c of (x && x.clients) || []) {
             const t = String(c);
+            /* 4.0.41：本地文件不是任何一家音源，别被下面的 else 归到网易云。 */
+            if (t === 'local') continue;
             if (t.includes('qishui')) out.add('qs');
             else if (t.includes('qq')) out.add('qq');
             else if (t.includes('kugou')) out.add('kg');
@@ -1229,7 +1237,7 @@ export default {
              · 记忆页（宿主面板）时长列 → 只显示「当前播放器音源」那一份，缺的就留空；
              · 网页版 → 三列全摆出来，点任意一个时间 → 用当前音源直接把这首放起来。 */
         const DUR_SRC = ['netease', 'kugou', 'qq', 'qishui'];
-        const DUR_TAG = { netease: zh ? '网易云' : 'NE', kugou: zh ? '酷狗' : 'KG', qq: 'QQ', qishui: zh ? '汽水' : 'QS' };
+        const DUR_TAG = { netease: zh ? '网易云' : 'NE', kugou: zh ? '酷狗' : 'KG', qq: 'QQ', qishui: zh ? '汽水' : 'QS', local: zh ? '本地' : 'Local' };
         /* 播放条上那颗小标签的文案（`ctlState.label`，如「MPV · 酷狗」），点歌弹提示也用它 */
         let curPlayerLabel = '';
         /** 点某一首时「用什么放」的人话：跟当前播放器同源就照抄标签，否则按 MPV·源 推一个 */
@@ -1289,17 +1297,21 @@ export default {
         /* 4.0.36（用户口径）：记忆表在「听歌」前面加一列音源。
            一首歌可能被多家放过，按 durByClient 里最后一次播放时间取「最近那家」；
            没有时间就用客户端集合的第一家，再不行退回记录自身的 source。 */
+        /* 4.0.41（用户口径 2026-12-25）：本地 mp3 也算「这一首实际被谁放过」的一路 ——
+           它的 durByClient.local 有 at，排行/记忆页才能说清「最后是本地放的」。 */
+        const ALL_DUR_SRC = [...DUR_SRC, 'local'];
         const playSrcOf = (x) => {
           const d = (x && x.durByClient) || {};
           let latest = '';
           let at = '';
-          for (const k of DUR_SRC) {
+          for (const k of ALL_DUR_SRC) {
             const v = d[k];
             if (!v) continue;
             const t = String(v.at || '');
             if (!latest || t > at) { latest = k; at = t; }
           }
           if (latest) return latest;
+          if (((x && x.clients) || []).map(String).includes('local')) return 'local';
           const cs = srcsOf(x);
           return ({ ne: 'netease', kg: 'kugou', qq: 'qq', qs: 'qishui' }[cs[0]] || '') || sourceOf(x);
         };
@@ -1514,10 +1526,12 @@ export default {
         const pAr = el('div', 'npr-par', '');
         /* 2026-12-05（用户口径）：歌手旁边挂一颗小标签，写明现在用的是哪个播放器
            （`ctlState` 已经有 label / source，直接照抄，不再自己拼一份文案）。 */
-        const pSrcTag = el('span', 'npr-psrc', '');
+        /* 4.0.41（用户口径 2026-12-25）：样式分工固定 —— 第一颗「当前选择的源」用白底白框那款，
+           第二颗「实际播放的源」用带底色那款。以前两颗款式反了，本地一放两颗都变灰。 */
+        const pSrcTag = el('span', 'npr-psrc2', '');
         /* 2026-12-05（用户口径）：第二条 —— 这首**实际**是从哪家放的。
            前一条是播放器卡里选的档位（可能和实际不一致），这一条只认 ctlState.trackSource。 */
-        const pSrcTag2 = el('span', 'npr-psrc2', '');
+        const pSrcTag2 = el('span', 'npr-psrc', '');
         const pSub = el('div', 'npr-psub');
         /* 2026-12-06（用户口径）：「位置显示到歌曲后面，不要和播放器混一起」——
            歌手挪到歌名那一行（歌名 + 歌手），第二行只留播放器 / 实际音源两颗标签。 */
@@ -1709,15 +1723,16 @@ export default {
           const localNow = n && n.localFile === true;
           const localLabel = zh ? 'MPV · 本地' : 'MPV · Local';
           const pkSrc = String((n && (n.cfgSource || n.source)) || '');
-          const pkAlias = localNow ? '' : ({ netease: 'ne', kugou: 'kg', qq: 'qq', qishui: 'qs' }[pkSrc] || '');
+          /* 4.0.41（用户口径 2026-12-25）：第一颗是「当前选择的源」，颜色跟这一档走 ——
+             本地播放时它照样是网易云红，不再被本地顶成灰。 */
+          const pkAlias = ({ netease: 'ne', kugou: 'kg', qq: 'qq', qishui: 'qs' }[pkSrc] || '');
           /* 4.0.30（用户口径）：第一颗标签写播放器卡里选的那一档；临时接管只影响第二颗。 */
           const cfgLabel = String((n && (zh ? (n.cfgLabel || '') : (n.cfgLabelEn || n.cfgLabel || ''))) || '');
           const forced = Boolean(cfgLabel) && String((n && n.cfgBackend) || '') !== String((n && n.backend) || '');
-          const pkLabel = localNow
-            ? localLabel
-            : (forced
-              ? cfgLabel
-              : String((n && (zh ? (n.label || n.backend) : (n.labelEn || n.label || n.backend))) || ''));
+          /* 4.0.41（用户口径 2026-12-25）：第一颗永远是「当前选择的源」—— 恒取播放器卡选中的那一档，
+             本地文件播放、临时接管都不能把它顶掉；「本地」只出现在第二颗。 */
+          const pkLabel = cfgLabel
+            || String((n && (zh ? (n.label || n.backend) : (n.labelEn || n.label || n.backend))) || '');
           pSrcTag.textContent = pkLabel;
           curPlayerLabel = pkLabel;
           pSrcTag.hidden = !pkLabel;
@@ -1729,7 +1744,8 @@ export default {
           /* 第二条：实际音源（`ctlState.trackSource` 是这首真正从哪家取的链）。
              取不到就藏起来，绝不用档位去冒充。 */
           const trSrc = String((n && (n.trackSource || '')) || '');
-          const trAlias = { netease: 'ne', kugou: 'kg', qq: 'qq', qishui: 'qs' }[trSrc] || '';
+          /* 第二颗是「实际播放的源」：本地 mp3 就不挂任何一家的颜色，走默认灰底。 */
+          const trAlias = localNow ? '' : ({ netease: 'ne', kugou: 'kg', qq: 'qq', qishui: 'qs' }[trSrc] || '');
           const trName = zh
             ? ({ netease: '网易云', kugou: '酷狗', qq: 'QQ音乐', qishui: '汽水' }[trSrc] || '')
             : ({ netease: 'NetEase', kugou: 'Kugou', qq: 'QQ', qishui: 'Qishui' }[trSrc] || '');
@@ -2002,10 +2018,11 @@ export default {
             toast(e instanceof Error ? e.message : String(e), 'bad');
           }
         };
-        /* 4.0.37（用户口径 2026-12-21）：「按音源」那一栏 = 这家放过的歌（用过的都算，含换源前）。
-           注意别按「最近一次用的那家」算 —— 汽水实际放过 27 首，按最近一次只剩 13 首，
-           数字就变成「汽水只听了 13 首」，跟流水对不上。列表里音源格统一写这一家（见 rowsOf 下面）。 */
-        const bySrc = (list) => (NAV_SRC[nav] ? list.filter((x) => srcsOf(x).includes(nav)) : list);
+        /* 4.0.41（用户口径 2026-12-25）：两端统一 —— 音源列与分栏筛选只认「最后播放的那一家」，
+           网页版不再并集显示多源。 */
+        const bySrc = (list) => (NAV_SRC[nav]
+          ? list.filter((x) => playSrcOf(x) === NAV_SRC[nav])
+          : list);
         const rowsOf = () => {
           if (nav === 'local') {
             const list = (localList && localList.list) || [];
@@ -2106,8 +2123,11 @@ export default {
             if (String((cur && cur.title) || '') === String(x.title || '')) row.classList.add('on');
             row.append(el('span', 'npr-ai', String(i + 1)), el('span', 'npr-an2', x.title || ''));
             /* 4.0.37（用户口径 2026-12-21）：歌手页每首也带「最近播放的源」和「最近播放时间」；
-               点「音源」这一格 = 直接用那一家放（跟记忆页音源格同一套规则）。 */
-            const aSrcKey = playSrcOf(x) || '';
+               点「音源」这一格 = 直接用那一家放（跟记忆页音源格同一套规则）。
+               4.0.41：口径统一成「当前选择的源 + 实际播放的源」，最后那路是本地就写本地。 */
+            const aPlayK = playSrcOf(x) || '';
+            /* 歌手页音源格同一口径：只写「这首最后播放的那一家」；本地不可点，点就按当前源放。 */
+            const aSrcKey = aPlayK === 'local' ? (nowDurSrc() || 'netease') : aPlayK;
             const aSrcCell = el('span', 'npr-al npr-asrc' + (aSrcKey ? ' ' + aSrcKey : ''), playSrcLabel(x) || '—');
             if (aSrcKey) {
               aSrcCell.title = zh ? `点一下：用 ${DUR_TAG[aSrcKey]} 放这首` : `Click to play with ${DUR_TAG[aSrcKey]}`;
@@ -2338,9 +2358,8 @@ export default {
           if (nav === 'listen') navBtns.listen.em.textContent = String(songs().length);
           navBtns.local.em.textContent = String((localList && localList.list && localList.list.length) || 0);
           for (const k of ['ne', 'kg', 'qq', 'qs']) {
-            /* 4.0.37：跟分栏列表同一口径 —— 这家放过的歌都算（不按「最近一次用的那家」，
-               否则汽水会从 27 首掉到 13 首，跟流水对不上） */
-            navBtns[k].em.textContent = String(songs().filter((x) => srcsOf(x).includes(k)).length);
+            /* 4.0.41（用户口径 2026-12-25）：两端一致，只算「最后播放的那一家」。 */
+            navBtns[k].em.textContent = String(songs().filter((x) => playSrcOf(x) === NAV_SRC[k]).length);
           }
 
           if (isA) { vTitle.textContent = zh ? '歌手' : 'Artists'; vCnt.textContent = `${artists().length} ${zh ? '位' : ''}`; renderArtists(); return; }
@@ -2390,6 +2409,11 @@ export default {
               return;
             }
             const navSrc = NAV_SRC[nav] || '';
+            /* 4.0.41（用户口径 2026-12-25）：音源格恢复「多源显示」——
+               这首在几家放过就把几家都列出来；点下去仍按它最后放的那一家起播。 */
+            const rowPlaySrc = playSrcOf(x);
+            /* 本地没有可点的后端：点下去就按本栏源 / 当前源放。 */
+            const clickKind = rowPlaySrc === 'local' ? (navSrc || nowDurSrc() || 'netease') : rowPlaySrc;
             listBox.append(rowOf(x, i, {
               n: nav === 'count' ? (x.count || 0) : (x.listens || 0),
               d: durOf(x),
@@ -2397,15 +2421,13 @@ export default {
                 ? DUR_SRC.map((k) => { const s = durSec(x, k); return s ? fmtClock(s) : ''; })
                 : null,
               at: md(x.lastListenAt || x.lastAt),
-              /* 4.0.37（用户口径 2026-12-21）：在某一家源的分栏里，音源格一律显示这一家 ——
-                 这一栏列的就是「这家放过的歌」，继续显示别家的名字等于自相矛盾。
-                 不在分栏页（点击 / 最近播放 / 播放记录）时才显示这一首最近用的那一家。 */
-              srcLabel: navSrc ? (DUR_TAG[navSrc] || '') : playSrcLabel(x),
-              srcKind: navSrc || playSrcOf(x),
+              /* 4.0.41：两端一致，只写最后播放的那一家 */
+              srcLabel: playSrcLabel(x) || '—',
+              srcKind: clickKind,
               /* 在网易云 / 酷狗 / QQ 某一栏里点歌 → 就用那一栏的源放（含 forceBackend）；
                  「点击 / 最近播放」这种不分栏的列表 → 按这首歌自己那行的音源放（4.0.37 用户口径：
                  点后面音源那一格就该按那家放，不能落回当前播放器的音源）。 */
-              onClick: () => void play(x, navSrc || playSrcOf(x)),
+              onClick: () => void play(x, clickKind),
             }));
           });
           if (rows.length > shown.length) {
@@ -3215,9 +3237,30 @@ export default {
           'mpv-kugou': 'MPV·酷狗',
           'mpv-qq': 'MPV·QQ音乐',
           'mpv-qishui': 'MPV·汽水',
+          /* 4.0.41：本地 mp3 也算一路来源，但它不属于任何在线音源。 */
+          local: zh ? '本地' : 'Local',
         };
-        const tagOf = (t) => [...new Set(t && t.clients || [])]
-          .map((c) => CLIENT_TAG[c] || c).filter(Boolean).join(' + ');
+        /* 4.0.41（用户口径 2026-12-25）：标签固定两位含义 ——
+           前面那个永远是「当前选择的音源」，后面才是「实际播放的来源」（本地 mp3 就是「本地」）。
+           所以这里不按历史顺序平铺：先把当前音源抬到最前，其余按播放过的那几路依次排。 */
+        const kindOfClient = (c) => (/netease/i.test(c) ? 'netease'
+          : /kugou/i.test(c) ? 'kugou'
+            : /qq/i.test(c) ? 'qq'
+              : /qishui/i.test(c) ? 'qishui'
+                : String(c) === 'local' ? 'local' : '');
+        const SOURCE_TAG = {
+          netease: zh ? '网易云' : 'NetEase',
+          kugou: zh ? '酷狗' : 'Kugou',
+          qq: zh ? 'QQ音乐' : 'QQ Music',
+          qishui: zh ? '汽水' : 'Qishui',
+        };
+        /* 4.0.41（用户口径 2026-12-25）：两端一致 —— 只写最后播放的那一家，
+           一家在线源都没有才写「本地」。 */
+        const tagOf = (t) => {
+          const k = playSrcOf(t);
+          if (k === 'local') return zh ? '本地' : 'Local';
+          return k ? (DUR_TAG[k] || SOURCE_TAG[k] || k) : '';
+        };
 
         /** 点歌手：在被点的那一行下面展开记录；再点同一个收起。 */
         const showArtist = async (artistName, trigger) => {
@@ -3876,6 +3919,9 @@ export default {
               id: it.id || '',
               rank: it.rank,
               source: it.source || src,
+              /* 4.0.41（用户口径 2026-12-24）：整榜一次性灌队列，后端要靠各家自己的
+                 取链键（酷狗 hash / QQ songmid / 汽水 id）在切歌时现取链，所以一起带上 */
+              extra: (it.extra && typeof it.extra === 'object') ? it.extra : {},
             }));
             const r = await ctx.invoke('boardPlayAll', [{ source: src, items }]);
             if (r && r.ok !== false) toast(String((r && r.message) || (zh ? '都排上了' : 'Queued')), 'ok');
@@ -3958,7 +4004,7 @@ export default {
           const one = srcs.find((x) => x.key === src);
           const groups = (one && one.groups) || [];
           for (const g of groups) {
-            catBox.append(el('div', 'npr-sect', g.label || g.key));
+            catBox.append(el('div', 'npr-sect grp', g.label || g.key));
             for (const it of (g.items || [])) {
               const b = el('button', 'npr-nav npr-brow');
               b.type = 'button';
@@ -4473,10 +4519,12 @@ export default {
                 「哪个播放器在控这首」直接标在最左边的徽标上；
                 能不能拖进度、画进度条，一律看后端给的能力位（caps.progress / caps.seek）。 */
         const ctl = el('div', 'np-ctl');
-        const ctlSrc = el('span', 'np-ctl-src', '');
+        /* 4.0.41（用户口径 2026-12-25）：样式分工固定 —— 第一枚「当前选择的源」白底白框，
+           第二枚「实际播放的源」带底色。以前两枚款式反着来，本地一放两枚全灰。 */
+        const ctlSrc = el('span', 'np-ctl-src2', '');
         /* 2026-12-05（用户口径）：跟陪听记忆播放条一样挂两条 ——
            前一条是播放器卡的档位，这一条是这首实际从哪家放的（ctlState.trackSource）。 */
-        const ctlSrc2 = el('span', 'np-ctl-src2', '');
+        const ctlSrc2 = el('span', 'np-ctl-src', '');
         ctlSrc2.hidden = true;
         /* 用户口径：「这首歌是从哪个识别源识别出来的，要标识出来」——
            徽标只写播放器名，识别源单独一行小字跟在后面（MPV 管道 / SMTC / CDP 9229）。 */
@@ -4890,7 +4938,11 @@ ctl.append(srcRow, btnRow, altRow, volWrap, progWrap);
           const localLabel = zh ? 'MPV · 本地' : 'MPV · Local';
           const playing = pc.playing === true;
           const idle = !pc.ok || (!playing && !String(pc.title || '').trim());
-          ctlSrc.textContent = localNow ? localLabel : (forced ? cfgLabel : (label || (zh ? '播放器' : 'Player')));
+          ctlSrc.textContent = cfgLabel || label || (zh ? '播放器' : 'Player');
+          /* 4.0.41（用户口径）：第一枚是「当前选择的源」，也按这一档上色（本地播放时仍是网易云红）。 */
+          ctlSrc.classList.remove('ne', 'kg', 'qq', 'qs');
+          const pkAlias = ({ netease: 'ne', kugou: 'kg', qq: 'qq', qishui: 'qs' }[String(pc.cfgSource || pc.source || '')] || '');
+          if (pkAlias) ctlSrc.classList.add(pkAlias);
           ctlSrc.title = forced
             ? (zh ? `播放器卡选的是「${cfgLabel}」，这首临时交给「${label}」放` : `Selected: ${cfgLabel}; this track is played by ${label}`)
             : (pc.detected ? `识别：${pc.detected}` : '');
@@ -4899,7 +4951,8 @@ ctl.append(srcRow, btnRow, altRow, volWrap, progWrap);
           ctlVia.title = pc.detected ? `detected: ${pc.detected}` : '';
           /* 第二条：这首实际从哪家放的。取不到 trackSource 就藏起来，绝不用档位冒充。 */
           const trSrc = String(pc.trackSource || '');
-          const trAlias = { netease: 'ne', kugou: 'kg', qq: 'qq', qishui: 'qs' }[trSrc] || '';
+          /* 本地 mp3 不挂任何一家的颜色，走默认灰底。 */
+          const trAlias = localNow ? '' : ({ netease: 'ne', kugou: 'kg', qq: 'qq', qishui: 'qs' }[trSrc] || '');
           const trName = zh
             ? ({ netease: '网易云', kugou: '酷狗', qq: 'QQ音乐', qishui: '汽水' }[trSrc] || '')
             : ({ netease: 'NetEase', kugou: 'Kugou', qq: 'QQ', qishui: 'Qishui' }[trSrc] || '');
@@ -5415,8 +5468,11 @@ ctl.append(srcRow, btnRow, altRow, volWrap, progWrap);
             else if (state === 'no-model') note = t.noModel;
             else if (state === 'no-lyric') note = t.noLyric;
             else if (state === 'model-error' || state === 'empty') note = t.takeFail;
-            const v = el('div', 'np-verdict', note);
-            if (state === 'pending') v.className = 'np-verdict np-hearing';
+            /* HIG 一轮（用户并排看出的问题）：这张卡的「空态/未说」原来用 np-verdict
+               （17px/650，本来是给「喜欢 / 一般 / 不喜欢」三个字用的），所以跟卡②卡④的
+               12px 灰字成了两套。空态一律走 np-muted，跟另外两张卡对齐。 */
+            const v = el('p', 'np-muted', note);
+            if (state === 'pending') v.className = 'np-muted np-hearing';
             takeCard.append(v);
             if (state === 'model-error' && st.likeError) {
               takeCard.append(el('p', 'np-err', st.likeError));
@@ -5820,7 +5876,8 @@ ctl.append(srcRow, btnRow, altRow, volWrap, progWrap);
           const activeCard = histOn ? recCard : wxCard;
           for (const n of tailNodes) activeCard.append(n);
 
-          foot.textContent = `${t.refreshNote}　·　${new Date().toLocaleTimeString()}`;
+          /* HIG 一轮：原来这里挂「每 3 秒读一次」——实现细节，删掉，只留刷新时刻 */
+          foot.textContent = new Date().toLocaleTimeString();
         };
 
         async function tick(fresh = false) {

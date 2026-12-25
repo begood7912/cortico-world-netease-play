@@ -1,5 +1,129 @@
 # Changelog
 
+## 4.0.41 — 2026-12-25 · 四源归源纠正 + 记忆页单源口径 + 酷狗/QQ missing（合并 12-24 两批未发布改动）
+
+> 说明：npm 上仍停在 **4.0.40**，本机原先写过的 4.0.41（多首入队只灌 ID）与 4.0.42（读榜别名）都没发布过，按号不占位，本轮合并成一次 **4.0.41** 发布。
+
+### 2026-12-25 · 归源 / 记忆页 / missing
+
+**① 汽水播放被记成网易云（`src\listening.js`）**
+- 源白名单只写了 `netease / kugou / qq`，`trackSource='qishui'` 被当成不认识而回退成 `needs.source`（=netease），于是汽水歌一律记成 `mpv-netease`。采样与换曲两处白名单都补上 `qishui`，`client` 正常落 `mpv-qishui`。
+- 实测：汽水在放（`trackSource=qishui`）时新行 `byClient={"mpv-qishui":…}`、音源列显示「汽水」；改前是 `{"mpv-netease":…}`。
+
+**② 账本历史纠错（一次性，`data\listen-stats.json`）**
+- 判据用 ID 形状：汽水 ID 是 19 位纯数字，网易云 ID ≤10 位。凡 `durByClient.netease.id` 为 19 位的行，判定「这次是汽水放的、被错记到网易云」，把该格搬回 `qishui`，`byClient` 秒数与 `clients` 里的 `mpv-netease` 同步改成 `mpv-qishui`。
+- 结果：命中 **46 行 / 12082 秒（约 3.36 小时）**；记忆页计数 网易云 541→504、汽水 16→54，四栏相加仍等于总行数。改前快照 `G:\coopanion-data-bak\qishui-fix-20261225\listen-stats.before.json`。
+- 边界：同一行里既有真·网易云播放又有汽水播放的，`byClient` 秒数混在一起无法拆开（原始流水 `listening.jsonl` 早已不存在），按「这格是汽水 ID」整段记到汽水。
+
+**③ 本地播放不再记成在线源（`src\listening.js`）**
+- `tr.localFile` / `isLocal` → `client = 'local'`，`seg.local = true`，`segId / id / sid / hash / songmid / mediaMid` 全清，迟到补齐不覆盖本地段。实测本地《晴天》：`durByClient.local` 的 `id/sid` 从 `186016` 变空，`mpv-netease` 停止增长。
+
+**④ 无版权按 C 方案（`src\playlink.js` / `src\songcheck.js` / `src\playerplay.js`）**
+- 网易云详情改走 `api/v3/song/detail` 读 `privileges[0].st`，`st=-200` → `noCopy` → `settleSourceKey.blocked='copyright'` → 起播直接回「网易云没有这首歌的版权」，**ID 保留、不回填、不可播也不换成别的源**。
+- 边界：`pl=0` 不能当判据（未登录/非会员时 VIP 可播歌也是 `pl=0`），只有 `st=-200` 算无版权。
+
+**⑤ 起播前「核名 + 回填」四家统一一套（`src\songcheck.js`）**
+- ID 在就先问本源「你是哪首歌」：名字对上直接取链；名字不对 / 本源查无 → 先查本地曲库，没命中再同源网搜一次并顺手补库（`via = db | web`）。
+- 核名预算 2 秒，超时按原 ID 先播；取消播后复查与三秒重判（MPV 除 QQ 都不回 ID3，播后核对等于自己证自己）。
+
+**⑥ 酷狗 / QQ 补 missing 语义（`src\playlink.js` / `src\qqpanel.js` / `src\songcheck.js`）**
+- 实测两家「查无此 ID」的真实返回：酷狗 `songinfo` 回 `err_code=30000`、QQ 详情回 `code=400` 且无 `track_info`；真 ID 分别是 `err_code=0` / `code=0`。
+- 据此只把这两种判成 `missing` → 清 ID → 走⑤的回填。登录失效、限流、超时、网络错一律不算查无，保留原 ID 先播；酷狗真 hash 缺 `albumId` 时详情回空歌名也只是「核不了」，不进 missing。
+- 实测：假 hash + 歌名《大小孩》→ 曲库找回 `81FF74B9…`（`via=db`）；假 songmid + 《失忆》→ 找回 `001cPmPe0sva8s`；真 ID 仍直接过、不误清。
+
+**⑦ 此刻页 / 底部播放条两枚音源标签固定顺序（`webui\panel.js`、`webui\panel.css`）**
+- 第一枚白框＝**当前选择的源**，第二枚带底色＝**实际播放的源**；两枚各自按所代表的源上色（网易云红 / 酷狗蓝 / QQ 绿 / 汽水玫红 / 本地灰）。
+- 修掉两处旧毛病：一是两枚穿的款式正好反了，二是 `pkAlias` 里带 `localNow ? ''`，本地播放时第一枚的着色被抹掉（出现「两颗全灰」）。
+
+**⑧ 记忆页音源列与「按音源」筛选/计数（`webui\panel.js`、`webui\panel.css`）**
+- 两端统一：按 `durByClient` 里 `at` 最新的那一家**单源**显示（排行榜源标签同口径），网页版不再并集「网易云+酷狗+QQ」；音源格回定宽 58px。
+- 实测两侧一致：网易云 504 / 酷狗 344 / QQ 478 / 汽水 54，四栏合计＝播放记录 1380 行，每首歌只落唯一一家。
+
+**⑨ 闸1 播前 ID 归源 + 取消全库核对（`src\sourceid.js`；删 `src\dbverify.js` 与面板 `dbCheck`）**
+- 四源 ID 形状固定下来，起播前先按形状定归属，冲突区与无效区不猜、改走身份查询或搜索。起播闸落地后不再需要全库巡检，`dbverify` 与会写库的 `panel.dbCheck` 一并删除。
+
+**⑩ 面板跟随宿主深色模式（`webui\panel.js`、`webui\panel.css`）**
+- 不自建深色配色：`panel.js` 起页/切主题时 `fetch('/api/theme')`（读宿主 `theme.json`，跟歌词窗同一口径），`t.dark` 为真就给根节点加 `theme-dark`；其余颜色一律取宿主注入的 token（全库 665 处 `var(--…, 兜底值)`），不再写死浅色。
+- 换 token 时两条硬规则：一是排除「主题色填充的强调控件」（播放键、accent 按钮），二是 hover / 选中 / 按下三态一起换 —— 否则深色下会出现白底白字。
+- 不做字号缩放与 rem 化，仍用 px（用户口径）。
+
+**⑪ 四个页签共用一份视觉基线（`docs\面板视觉基线.md` 新增）**
+- 此刻 / 陪听记忆 / 排行榜 / 歌单同一套变量与规则，各页不再各写一套覆盖；文档含「变量怎么来的、五条硬规则、每页验收看哪里、已知没做完、主按钮、回滚」六节。
+- 同批顺带：分区标题按层级给字号、统一取主题主色、单行不折行并给定 flex 基准；表头与标题加上下内边距，不再贴着分隔线。
+
+### 2026-12-24 · 读榜单 = 一张榜、整榜一次入队（全部走别名归一）
+
+**① 新增 `src\chartalias.js`：榜名别名表，替掉语法特例**
+- 表结构 `{ source, id, aliases[] }`，先把酷狗的 `TOP500`（8888）登记成「热歌榜」，再加名品堂榜（84235）、星光榜（90379）。别名字符串一律走 `normBoardName`（去空格、大小写、全半角）。
+- `aliasHit(kw, name, aliases)` 给三档分：整串相等 1000、前/后缀 500、中间包含 100，**天然做到最长优先** —— 说「热歌榜」不会抢走酷狗那堆「DJ热歌榜 / 网络热歌榜」。
+- 目的就一条：路由层只需要认一种语法「X 榜」，不用再为「TOP500 不含『榜』字」写 `TOP\s*500` 特例。UI 上仍显示 TOP500，不改显示名。
+
+**② `src\tools.js` 的 `boardScore` 先吃别名、再退回模糊匹配**
+- `flat` 里每条榜带上 `aliases`；`boardScore(kw, name, aliases)` 先算 `aliasHit`（相等 14 / 前后缀 12 / 包含 10），没命中才走原来的 strip+lcs+lev 模糊分（strip 相等也提到 14）。
+- 同分交给 tie：当前音源优先 → 名字含「热歌」优先。所以「听热歌榜」在酷狗下会落到 TOP500，在网易云下落到网易云热歌榜，**只落一张**。
+
+**③ 读榜路由分三层（语义层多一个出口，不多写语法）**
+- L0 先分单首 / 多首；L1 多首再分「读榜（`chart.top`）」还是「读歌单（`playlist.hot`）」：带「榜」字或别名命中 → 读榜；只有品类词（热歌/老歌/怀旧歌）→ 读歌单；两者都有 → 读榜优先。
+- `chart.top` 的语义描述收窄成「读榜」，`playlist.hot` 收窄成「热歌/老歌/怀旧歌单」，否则「我想听老歌」永远只落歌单。
+- L2 由 `tools.js` 的 `whole` / `take` / `random` 决定整榜全排还是取前 N。
+
+**④ `src\tools.js` 的 chart handler：一次入队、多榜均分**
+- 新参数 `charts`（array of `{source, board}`）、`scope`（`one` / `all`）、`take`、`whole`、`perChart`、`random`。
+- `scope: all`（只有明说「全部榜单 / 所有榜」才走）取全量 156 个榜；`take` 是**合计**、按榜均分，`perChart: true` 才是每榜各 N 首。均分改成 `quota = base + 余数`，`take` 小于榜数时后面的榜直接不取（不会 156 个榜各硬塞 1 首）。
+- `whole` 整榜全量取（网易云/QQ 约 200 首、酷狗 TOP500 500 首），全部只灌元数据、切到哪首才现取链；`playBatch` 上限 20 → 600，回执超过 8 首只报前 3 + 「等 N 首」。
+- 展示条数：多榜默认按榜均分（不再「每家只 3 条」）。
+
+**⑤ `src\intent.js` 硬规则 0a 重写：一个说法 = 一张榜**
+- 「听热歌榜 / 播放热歌榜」不带数量 → `{board, play, whole}`，整榜一次入队；
+- 「热歌榜前十首」→ `take: 10`；「热歌榜随机 50 首」→ `take: 50, random: true`（以前被 `play.random_n` 抢走、还压到 10 首）；
+- 「放热歌榜第 8 首」不当整榜（`rankPick` 排除），交给按名次放那条；
+- 「全部榜单都放 / 所有榜都放」→ `scope: all` + 合计 `take: 30`（`boardClean` 会把「全部」当形容词删成「单」，所以 all 判定改用原句）；
+- 数量上限 30 → 500；早退规则（原来是 `/(酷狗|QQ音乐|播放器|音源|源放|换到/ && !/榜/) → return null`）改成 `/榜/ || /TOP\s*500/i` 也放行。
+- 语义层 `buildArgs('chart.top')` 同步：同一套榜名清洗 + `scope/take/whole/random`，纯查询（看榜、念榜）只报不排。
+
+**⑥ 整榜真能整榜：`world.playAskAll` 的 20 首上限解开，酷狗 hash 一路带进队列**
+- 核实到 `world.playAskAll` 里写死 `slice(0, 20)` —— 整榜 500 首到这儿就被砍成 20 首。现在签名加 `opts.max`（夹在 20–600），`playBatch` 传 `{max: 600}`，其他调用方不传仍是老的 20。
+- 入队条目把快照里的 `extra.h`（酷狗 32 位 hash）、`extra.aid`（专辑 id）、`durMs` 一起带上：切到那一首直接取链，不用再按歌名搜一遍；hash 空时仍按 MixSongID 兜底。
+
+**⑦ 5 条回归（改动前后对照，`hardRoute` + `buildArgs` 直跑）**
+- `听热歌榜` → `chart.top {board:热歌, play, whole}`（新，以前落歌单）
+- `热歌榜随机50首` → `{take:50, random}`（以前 `play.random_n` 只给 10 首）
+- `听酷狗热歌榜` / `听酷狗TOP500` → `board:热歌 / TOP500, source:kugou`（别名归一生效）
+- `全部榜单都放` → `{scope:all, take:30}`（以后 156 榜各 1 首）
+- `放热歌榜第8首` → 仍是 `index:8` 单首；`我想听老歌` 仍是 `playlist.hot`；`放晴天` 仍是 `play.song`
+
+**⑧ 干跑 handler（假 `playAskAll` 只收不发）**
+- 网易云·热歌榜整榜：收到 **197 首**、`max 600`；酷狗·热歌榜整榜：落到 **TOP500**、收到 **487 首**、487 条全带 32 位 hash；`前 10 首` 收到 10 首；`随机 50 首` 收到 50 首。队列条数、去重、回执话术都对得上。
+
+**⑨ AI 侧用法说明补齐 + 缺字段自动兜底（2026-12-24 追问后补）**
+- `CHART_DECL` 描述里写清：新歌榜 / 飙升榜 / 欧美榜 / 日语榜 / 粤语榜 / 韩语榜与热歌榜同一种说法，一家没有就自动落到有的那家；并明确「只给 `board` + `play:true` 也够，不用你补 `whole`」。
+- `view: "new"` 单独使用时等价成 `board: "新歌"` —— 以前它不参与选榜，只给 new 会掉回「四家热歌榜」。
+- `play: true` 但既没给 `index` / `keyword`、也没给 `take` / `whole` 时，handler 自动按**整榜排上**（不再退化成只报不排）。实测：`{board:"新歌", play:true}` 落 100 首、`{view:"new", play:true}` 落 100 首、`{view:"new"}` 仍只报 10 条、`{board:"热歌", play:true, index:3}` 仍 1 首、`{take:20}` 仍 20 首。
+
+### 2026-12-24 · 多首入队统一成「只灌 ID，切到哪首才取链」
+
+**① 新增 `mpvio.insertMeta()`：按偏移插元数据，一条链都不取**
+- `appendMeta` 只能追加到队尾；「全都放」的语义是**插在当前这首之后**，所以另开一个入口：`insertMeta(items, {offset})` 把这一批元数据插进队列指定位置，同时把窗口 `state.win` 里排在插入点之后的下标整体后移、随机顺序表 `order` 一起重排，落盘后静默 `ensureNext()` 预投下一首。
+- 队列侧的取链全部交给既有的 `urlFor → resolveQueueUrl`：网易云按 `id`、酷狗按 `hash/MixSongId`、QQ 按 `songmid/mediaMid`、汽水按 `id`，切到那一首才现取。
+
+**② `world.playAskAll`（气泡「全都放」/ 语音「全都放」/ 「播放热歌榜前 20」）不再逐首取链**
+- 以前是 for 循环里逐首 `playOnBackend({enqueue:true, insertOffset:i})`，20 首就同步等 20 次 `enqueueUrl`（取链+验活），期间面板卡着、还容易中途失败一条就少一首。
+- 现在只有第一首真起播（取链），其余整批一次 `mpvInsertMeta(rest, {offset:1})`：第二首紧跟当前、第三首紧跟第二首，顺序与原来一致，但耗时从「20 次取链」降到「1 次取链 + 1 次落盘」。
+- 酷狗客户端那条链路排不了 MPV 队列，仍按原样逐首塞进它自己的小队列；网易云客户端仍只放第一首。
+
+**③ 陪听记忆页「歌手 · 播放全部」同样改成整批灌元数据**
+- `src\panel.js` 的 `rankArtistPlayAll`（MPV 档）原来也是「首首 play、其余逐个 enqueue」，现在首首起播 + 其余一次 `insertMeta`，回执仍是「正在播放第 1 首，后面 N 首已入队」。
+
+**④ 回执话术跟着改**
+- 「全都放」的回执不再出现「另有 N 首没取到播放地址」——这个阶段已经一条链都不取，只有客户端排不了队这一种漏排；末尾统一说「后面 N 首都排进队列了，一首接一首往下走」。
+
+**没动的部分（说清楚，别以为是漏）**
+- 按**歌名**批量点歌（`netease_play` 多首）仍逐首走 `playOnBackend`：那条路子必须先「搜歌 → 定准是哪一版」才能拿到 ID，这一步和取链在 `playOnce` 里是同一条流程，拆开要另做一套「只搜不放」的选版逻辑，等下一版单独做。
+
+**⑤ 队列条目 `source` 为空时按字段形状兜底（实测踩到）**
+- 实机测「记忆页歌手·播放全部」时发现：听歌记录里有一批老条目 `source` 是空的（id 是 12 位 QQ songmid、hash 空），整批灌进队列后 `resolveQueueUrl` 按 `source` 分派，空的一律返回空串 → `ensureNext` 把它当「取不到链」删掉，连删几首就到 3 首上限断播（203 首的队列一次切歌就掉了 2 首）。
+- 现在 `resolveQueueUrl` 在 `source` 为空时先猜一次：32 位 hex → 酷狗、纯数字 → 网易云、10 位以上混排 → QQ。有 `source` 的条目完全不受影响，历史遗留队列也能跟着救回来。
+
 ## 4.0.40 — 2026-12-24 · 「她说的那句话」不再截断
 
 **① AI 行去掉 120 字上限，长评论也能整段吐完**
@@ -4069,3 +4193,12 @@ MPV 播放的同名歌不再被 SMTC 串走歌手。
 
 
 
+
+**⑥ 读榜意图：TOP500 这类不带「榜」字的榜名，以及平台词被剥掉后 source 丢失（用户实测「AI 说 QQ/酷狗热歌榜读不到」的真凶）**
+- 现场：说「用 QQ 音乐播放 QQ 音乐热歌榜前十首」实际放的是网易云热歌榜；说「酷狗 TOP500 前十首都放」直接落回语义层，几个榜都是网易云那份。榜单目录和快照本身四源齐全（netease/kugou/qq/qishui 都在，QQ 热歌榜 id=26、酷狗 TOP500 id=8888 都有 300/500 首）。
+- 三处原因全在 `src/intent.js`：
+  1. 硬规则 0a 抽榜名只认「…榜」结尾，「酷狗 TOP500」里没有「榜」字，board 直接丢了 → 补一条 `TOP\s*500` 兜底；
+  2. 榜名清洗只剥一轮，平台词和动词叠在一起时剥不干净（「用QQ音乐播放QQ音乐热歌榜」剩成「音乐热歌」），且没把平台词映射成 source → 改成循环剥 + `platSrcOf`（酷狗/QQ/汽水/网易云 → 对应源），并把 `chart.top` 加入 `PLAY_SRC_CAPS`，让外层「用某家放」的源判定也能落到 args.source；
+  3. 「换到酷狗放 X」那条「这是换源不是点歌」的早退规则只看 `/榜/`，没有「榜」字的榜名被整句放弃 → 放行条件改成 `/榜/ || /TOP\s*500/i`。
+- 两家连说（「QQ音乐热歌榜和酷狗TOP500一起放」）现在只解析第一家：榜名遇到「和/跟/与/、」就截断，剩下那个榜单独再说一遍即可（工具一次只吃一个 board）。
+- 回归（`routeText` 直接跑）：上面五句 + 「换到酷狗放晴天」（仍正确判成 source=kugou 的点歌，没被误判成读榜）全部符合预期。

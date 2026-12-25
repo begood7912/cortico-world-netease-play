@@ -11,7 +11,7 @@
  *   · MPV 全都是我们自己的，进度、拖动、队列都有。
  */
 import { join } from 'node:path';
-import { runProc, parseLastJson, PY_DIR, POWERSHELL } from './proc.js';
+import { runProc, parseLastJson, PY_DIR } from './proc.js';
 import { playerNeeds, playerMeta, playerCaps } from './playerpanel.js';
 import { qishuiState, qishuiControl } from './qishui.js';
 import * as mpvio from './mpvio.js';
@@ -20,8 +20,7 @@ import { playOnBackend } from './playerplay.js';
 import { takeKugouQueue } from './kgqueue.js';
 import { qqState, qqControl, qqSeek, qqVolume, qqMute } from './qqclient.js';
 import { neteaseResolve, kugouResolve } from './playlink.js';
-import { getTrack, ensureTrack, putTrack, markTrackInvalid, markVerifyOk, retargetTrack } from './trackdb.js';
-import { rememberTrackDur } from './trackdur.js';
+import { getTrack, ensureTrack, retargetTrack } from './trackdb.js';
 import { event } from './log.js';
 import { cachedCover, coverOnDisk } from './covers.js';
 import { effectiveCfg } from './activebackend.js';
@@ -189,6 +188,42 @@ function fixDbName(source, keys = {}, title = '', artist = '') {
   }
 }
 
+/**
+ * 4.0.41（用户口径 2026-12-25）：歌名/歌手只认「本机搜索与实际取回来的那一份」。
+ * 四个源走同一套：判源（source 在起播时已由闸1 定好）→ 本地曲库 → 库里没有的新歌，
+ * 按 ID 找一次官方（只有网易云/酷狗有这种查法）→ 查到就回填进库。MPV 自己报的标签
+ * （文件内嵌的 ID3）一律不可信，只在完全拿不到名字时才兜底。
+ * 命中返回 { title, artist, id, hash }；没命中返回 null，交给下面老的分支兜底。
+ */
+async function canonicalFor(cfg, source, cur, hint = {}) {
+  const src = str(source);
+  const qId = str(cur && cur.id);
+  const qHash = str(cur && cur.hash);
+  const qTitle = str(cur && cur.title);
+  const qArtist = str(cur && cur.artist);
+  const usable = (v) => mpvio.cleanMpvTitle(v);
+  if (!src || (!qId && !qHash)) return null;
+
+  let rec = getTrack(src, { id: qId, hash: qHash });
+  if ((!rec || !usable(rec.title)) && (src === 'netease' || src === 'kugou')) {
+    /* 库里没有（新歌）→ 按 ID 查一次官方，查到就落库。
+       ensureTrack 内部有 30 秒负缓存，ctlState 3 秒刷一次不会把网打穿。 */
+    rec = await ensureTrack(cfg, {
+      source: src, id: qId, hash: qHash, albumId: str(cur && cur.albumId),
+      title: qTitle || str(hint.title), artist: qArtist || str(hint.artist), timeoutMs: 3000,
+    });
+  }
+  if (!rec) return null;
+  const title = usable(rec.title);
+  if (!title) return null;
+  return {
+    title,
+    artist: str(rec.artist) || qArtist || '',
+    id: str(rec.id) || qId || qHash,
+    hash: str(rec.hash) || qHash,
+  };
+}
+
 /** 0.2.29：MPV metadata 先定「歌名/歌手」，ID 只做账本和补齐，不能反盖 MPV 的标题。
  *  - 标签同时有歌名+歌手：两样都绝对信 MPV；ID 用队列/曲库/反查核对，但不改标题和歌手。
  *  - 只有歌名：先按 MPV 歌名显示；用队列 hash/ID 查曲库（没有才查官方）补歌手；
@@ -198,7 +233,7 @@ function fixDbName(source, keys = {}, title = '', artist = '') {
  *  - 标签全缺：整条用队列，ID 也来自同一条。
  *  - 返回 titleFromMpv / artistFromMpv，采集器据此决定哪些字段能落库、哪些不能反盖。
  */
-export async function mpvIdentity(md, cur, fallbackSource, cfg, mpvDurSec = 0) {
+export async function mpvIdentity(md, cur, fallbackSource, cfg, mpvDurSec = 0, mpvHint = {}) {
   const mdTitle = mpvio.cleanMpvTitle(md && md.title);
   const mdArtist = str(md && md.artist);
   const qTitle = str(cur && cur.title);
@@ -208,6 +243,25 @@ export async function mpvIdentity(md, cur, fallbackSource, cfg, mpvDurSec = 0) {
   const qAlbumId = str(cur && cur.albumId);
   const source = str(cur && cur.source) || str(fallbackSource);
   const sameTitle = (a, b) => !!a && !!b && looseName(a) === looseName(b);
+  /* MPV 播放器标题也算它自己报的名字（ctlState 会把它一起传进来）。 */
+  const shownMpvTitle = mdTitle || mpvio.cleanMpvTitle(str(mpvHint.title));
+  /* 队列这一行是不是当前这首 —— 切歌那一瞬队列还指着上一首时，它的名字、ID、库记录
+     一个都不能用（4.0.37 用户报过「歌名换了歌手没换」就是这里漏的）。 */
+  const queueSameAll = !qTitle || !shownMpvTitle || songLike(shownMpvTitle, qTitle);
+
+  /* 4.0.41（本轮统一点）：库里的正名优先 —— 它就是上次「判源 → 查库 → 没有就上网取」
+     拿回来的结果。命中就直接用它显示，MPV 那份标签不参与。 */
+  if (queueSameAll) {
+    const canon = await canonicalFor(cfg, source, cur, { title: qTitle || shownMpvTitle, artist: qArtist || mdArtist });
+    if (canon) {
+      return {
+        title: canon.title,
+        artist: canon.artist || qArtist || mdArtist,
+        id: canon.id, hash: canon.hash, source,
+        titleFromMpv: false, artistFromMpv: false, fromDb: true,
+      };
+    }
+  }
 
   /* 分支一：MPV 同时有歌名 + 歌手 —— 标题、歌手都以 MPV 为准。
      ID/hash 只用于对账/落库：按队列 hash/ID 查曲库（没有才查官方）补齐；
@@ -311,7 +365,12 @@ export async function mpvIdentity(md, cur, fallbackSource, cfg, mpvDurSec = 0) {
         hash = str(hit.hash);
       }
     }
-    return { title: shownTitle, artist: mdArtist, id, hash, source, titleFromMpv, artistFromMpv: true };
+    return {
+      title: shownTitle, artist: mdArtist, id, hash, source,
+      titleFromMpv, artistFromMpv: true,
+      /* 4.0.41：title 仍是 MPV 报的那串（库里/官方都拿不到名字）→ 只许显示、不许落库。 */
+      mpvOnly: titleFromMpv,
+    };
   }
 
   /* 分支二：MPV 只有歌名 —— 标题先按 MPV 显示；先查曲库/官方补歌手，
@@ -374,9 +433,13 @@ export async function mpvIdentity(md, cur, fallbackSource, cfg, mpvDurSec = 0) {
         mismatch: [artistBad ? 'artist' : '', durBad ? 'duration' : ''].filter(Boolean),
       });
     }
-    /* 2026-12-06（用户口径）：MPV 显示什么，库里这条就该是什么 —— 名字或歌手不一致就地改。 */
-    fixDbName(source, { id, hash }, mdTitle, artist);
-    return { title: mdTitle, artist, id, hash, source, titleFromMpv: true, artistFromMpv: false };
+    /* 4.0.41（用户口径）：MPV 名不再可信 —— 不再拿它去改曲库名，库里那条保持原样。
+       （旧注释：2026-12-06 是「MPV 显示什么库里就该是什么」，已被本轮口径推翻。） */
+    return {
+      title: mdTitle, artist, id, hash, source,
+      titleFromMpv: true, artistFromMpv: false,
+      mpvOnly: true,
+    };
   }
 
   /* 分支三：MPV 只有歌手 —— 歌手信 MPV，歌名按队列 ID 从曲库/官方更正。 */
@@ -556,7 +619,7 @@ export async function ctlState(cfg, nowIn) {
     localFile: false,
     /* 0.2.71：QQ 专用 —— 歌名+歌手对不上时，歌单/流水靠 songmid 认歌（直链 22 小时就废）。 */
     trackSongmid: '', trackMediaMid: '',
-    trackTitleFromMpv: false, trackArtistFromMpv: false,
+    trackTitleFromMpv: false, trackArtistFromMpv: false, trackMpvOnly: false,
     posSec: null, durSec: null,
     volume: null, muted: false,
     mode: 'off', queue: [], queueIndex: -1,
@@ -597,29 +660,30 @@ export async function ctlState(cfg, nowIn) {
        要标成「MPV · 本地」，不能还写着这个档位对应的音源。 */
     const localNow = s.idle ? false : isLocalPath(str(cur && cur.url));
     const md = (s.metadata && typeof s.metadata === 'object') ? s.metadata : {};
-    /* 0.2.29：MPV 的标签先定歌名/歌手。
-       MPV 有歌名 → 标题绝对以 MPV 为准；有歌手 → 歌手也以 MPV 为准。
-       队列/曲库/官方只补 ID 和缺的那一项，不能反盖 MPV 已经给出的字段。 */
-    const ident = await mpvIdentity(md, cur, needs.source, cfg, s.duration);
+    /* 4.0.41（用户口径）：MPV 报的标签不再可信 —— 名字只认库里的正名（上次搜索/取回的结果）。
+       mpvIdentity 内部已经做了「判源 → 库 → 库里没有就按 ID 找官方」的统一前置。 */
+    const mpvTitleNow = mpvio.cleanMpvTitle(s.title) || mpvio.cleanMpvTitle(md.title);
+    const ident = await mpvIdentity(md, cur, needs.source, cfg, s.duration, { title: mpvTitleNow, artist: str(md.artist) });
     /* 2026-12-06（用户报障）：显示也吃「切换即回填」定下的正名 —— 同一首（id/hash 对得上）
-       就用它，MPV 那份标签只在没有正名时兜底。 */
+       就用它，MPV 那份标签只在没有正名时兜底。
+       4.0.41：ident 已经来自库里正名时（fromDb）不再让别的来源覆盖它。 */
     /* 4.0.37（用户 2026-12-21）：回填定的「正名」按 id/hash 认歌 —— 切歌那一瞬
        id 还指着上一首，就会把上一首的名字贴到新曲上（歌名变了、歌手没变）。
        正名跟 MPV 这次报的歌名不是同一首就不采用，宁可这一拍还显示 MPV 的写法。 */
     const rfName = refillNameFor(ident.source, ident.id, ident.hash);
-    const mpvTitleNow = mpvio.cleanMpvTitle(s.title) || mpvio.cleanMpvTitle(md.title);
     const rfSame = !!(rfName && rfName.title && (!mpvTitleNow || songLike(rfName.title, mpvTitleNow)));
-    if (rfName && rfName.title && rfSame) {
+    if (!ident.fromDb && rfName && rfName.title && rfSame) {
       ident.title = rfName.title;
       ident.artist = rfName.artist || ident.artist;
       ident.titleFromMpv = false;
     }
     // 播放列表里当前这一行也按同一条身份结果显示；其它行没有 MPV 标签，保留队列原值。
     /* 4.0.37：歌名、歌手必须整对来自同一首歌。ident 与 MPV 报的不是同一首时，
-       说明这一拍拿到的是旧曲身份，整对退回 MPV 那一对（MPV 给的 title/artist 是同一次标签）。 */
+       说明这一拍拿到的是旧曲身份，整对退回 MPV 那一对（MPV 给的 title/artist 是同一次标签）。
+       4.0.41：ident 来自库里正名时不退回 —— 库名才是可信值。 */
     let shownTitle = ident.title || mpvTitleNow || '';
     let shownArtist = ident.artist;
-    if (ident.title && mpvTitleNow && !songLike(ident.title, mpvTitleNow)) {
+    if (!ident.fromDb && ident.title && mpvTitleNow && !songLike(ident.title, mpvTitleNow)) {
       shownTitle = mpvTitleNow;
       shownArtist = str(md.artist) || '';
     }
@@ -645,6 +709,8 @@ export async function ctlState(cfg, nowIn) {
       trackMediaMid: str(cur && cur.mediaMid),
       trackTitleFromMpv: ident.titleFromMpv === true,
       trackArtistFromMpv: ident.artistFromMpv === true,
+      /* 4.0.41：true = 这个歌名只是 MPV 自己报的兜底写法，显示可以、落库不行。 */
+      trackMpvOnly: ident.mpvOnly === true,
       posSec: caps.progress ? s.timePos : null,
       durSec: caps.progress ? s.duration : null,
       volume: Math.round(s.volume || 0),
@@ -1058,54 +1124,11 @@ export function ctlLabel(cfg) {
    ID 都对不上（放出来的是另一条）→ 只记现场，曲库和账本都不碰。
    --------------------------------------------------------------------------- */
 
-/* 4.0.0（2026-12-05 检查后修）：原来只等 1.8 秒看一次就下结论，实测会误报 ——
-   点歌返 ok 只代表命令被收下，那时 MPV 往往还在放上一首（预加载/排队/被接力顶掉），
-   1.8 秒看到的还是旧歌，于是「点《巷口》→ 看到《珊瑚海》」被记成 id-mismatch，
-   防污染的功能自己往 play.identity 里写了 4 条假记录。现在改成轮询：
-   先等 1.5 秒，再每 0.6 秒看一次，最多等到 9 秒；
-   · 看到目标 ID（后端没有 ID 时按歌名）→ 那一刻才做核对；
-   · 一直没看到 → 只写一条 play.verify（not-reached），**不记 play.identity、不动曲库账本**。 */
-const VERIFY_DELAY_MS = 1500;
-const VERIFY_POLL_MS = 600;
-const VERIFY_MAX_MS = 9000;
-/* 只核对「最后一次点歌」：连点两首时，前一次的核对直接作废，免得把后点的那首记成放错了。 */
-let verifyToken = 0;
 
-/** 点歌成功后挂一次延迟核对（不 await、不阻塞播放；定时器 unref，不拖住进程退出）。 */
-export function schedulePlayVerify(cfg, backendId, want = {}, delayMs = VERIFY_DELAY_MS) {
-  const w = {
-    title: str(want && want.title),
-    artist: str(want && want.artist),
-    id: str(want && want.id),
-    hash: str(want && want.hash).toUpperCase(),
-    songmid: str(want && want.songmid),
-    mixSongId: str(want && want.mixSongId),
-    source: str(want && want.source),
-    client: str(want && want.client) || str(backendId),
-    preview: !!(want && want.preview),
-    /* 4.0.4（用户口径）：这条记录**自己声明的**时长与歌手，才是核对时的期望值 ——
-       不能拿「按 ID 查回来的官方信息」当期望（那等于拿错 ID 查到的那首歌自证清白）。 */
-    wantSec: Number(want && want.wantSec) || 0,
-  };
-  if (!w.title) return;
-  const my = (verifyToken += 1);
-  const t = setTimeout(() => { verifyAfterPlay(cfg, w, my).catch(() => { /* 核对失败不影响播放 */ }); },
-    Math.max(400, Number(delayMs) || VERIFY_DELAY_MS));
-  if (t && typeof t.unref === 'function') t.unref();
-}
-
-const idEq = (a, b) => {
-  const A = str(a).toUpperCase();
-  const B = str(b).toUpperCase();
-  return !!A && !!B && A === B;
-};
-/** 歌名松比对：去大小写/空白/分隔符后相等或互相包含（「蜉蝣志」vs「蜉蝣志 (Live)」算同一首）。 */
-function titleHit(a, b) {
-  const A = looseName(a);
-  const B = looseName(b);
-  if (!A || !B) return false;
-  return A === B || A.includes(B) || B.includes(A);
-}
+/* 4.0.41（用户口径 2026-12-25）：播后核对这条链路整套删掉 —— schedulePlayVerify / verifyAfterPlay /
+   reachedTarget / verifyPlayed / healIdMismatch / VERIFY_* / verifyToken / idEq / titleHit / sleep。
+   原因：MPV 除 QQ 都不给 ID3 标签，播后读到的歌名歌手本来就是我们自己回填进去的，比不出对错；
+   判错改到起播前的 settleSourceKey（songcheck.js，四家统一核名 + 回填）。currentRaw 留给别的读取用。 */
 
 /** 取「现在真正在放什么」——MPV 走原始标签（不能用 ctlState：那条标题会被曲库错名反盖，
    一盖就看不出库错了）；其它后端走 ctlState（SMTC 给的就是标签原文）。 */
@@ -1134,215 +1157,3 @@ async function currentRaw(cfg) {
   };
 }
 
-/** 现在放的这条是不是这次点的那首（有 ID 就比 ID；都拿不到 ID 才按歌名认）。 */
-function reachedTarget(now, w) {
-  const actualIds = [now.id, now.hash, now.songmid].filter(Boolean);
-  const wantIds = [w.id, w.hash, w.mixSongId, w.songmid].filter(Boolean);
-  if (actualIds.length && wantIds.length) return actualIds.some((a) => wantIds.some((b) => idEq(a, b)));
-  return titleHit(now.title, w.title);
-}
-
-const sleep = (ms) => new Promise((r) => { const t = setTimeout(r, ms); if (t.unref) t.unref(); });
-
-/** 轮询到目标真起来为止，再核对。到不了就只记一条日志，绝不写 play.identity。 */
-async function verifyAfterPlay(cfg, w, token) {
-  const t0 = Date.now();
-  await sleep(Math.max(400, VERIFY_DELAY_MS));
-  let last = null;
-  for (;;) {
-    if (token != null && token !== verifyToken) return { ok: false, why: 'superseded' };
-    try { last = await currentRaw(cfg); } catch { last = null; }
-    if (last && str(last.title) && reachedTarget(last, w)) {
-      return verifyPlayed(cfg, w, token);
-    }
-    if (Date.now() - t0 >= VERIFY_MAX_MS) {
-      event('play.verify', {
-        ok: false, reason: 'not-reached', client: w.client, source: w.source,
-        want: w.title, wantId: w.id || w.mixSongId || w.songmid,
-        saw: last ? str(last.title) : '', sawId: last ? (last.id || last.songmid || last.hash) : '',
-        waitedMs: Date.now() - t0,
-      });
-      return { ok: false, why: 'not-reached', saw: last ? str(last.title) : '' };
-    }
-    await sleep(VERIFY_POLL_MS);
-  }
-}
-
-/**
- * 4.0.4（用户口径 2026-12-06）：串号自修复。
- *
- * 触发场景：库里有这条记录（有 ID、有时长、有时间格子），点它播放，放出来的却是另一首歌。
- * 用户定的四步，顺序不能变：
- *   ① 立即停 —— 不能让错的歌继续放；
- *   ② 同源按「记录里的歌名 + 歌手」硬准入找回（底名一致 + 歌手对得上才算）；
- *   ③ 播起来 —— 先让他听到对的那首；
- *   ④ 改库 —— 旧 ID 抹掉、新 ID 写回**同一条**记录、时长换成新版本的（retargetTrack），
- *      时间格子按新 ID + 新时长覆盖写一格。
- * 找不到正确版本：停在原地，只记一条现场，不放任何别的版本顶替。
- */
-async function healIdMismatch(cfg, w, now, src) {
-  const backendId = str(w.client) || '';
-  const wantTitle = str(w.title);
-  const wantArtist = str(w.artist);
-  const wrong = {
-    id: str(w.id), hash: str(w.hash), mixSongId: str(w.mixSongId), songmid: str(w.songmid),
-    sawTitle: str(now && now.title), sawArtist: str(now && now.artist),
-    sawId: str(now && (now.id || now.songmid || now.hash)),
-    sawSec: Number(now && now.durSec) || 0,
-    wantSec: Number(w.wantSec) || 0,
-  };
-
-  /* ① 立即停 */
-  try { await ctlDo(cfg, 'stop'); } catch { try { await mpvio.stop(); } catch { /* 停不了也往下走 */ } }
-
-  /* ② 同源按名字找正确版本（硬准入：底名一致 + 歌手对得上） */
-  let found = null;
-  try {
-    if (src === 'netease') {
-      const r = await neteaseResolve({ name: wantTitle, artist: wantArtist });
-      if (r && r.ok && /^\d{4,}$/.test(str(r.id))) {
-        found = {
-          source: 'netease', id: str(r.id), title: str(r.name) || wantTitle, artist: str(r.artist) || wantArtist,
-          durationSec: Number(r.duration) || 0,
-        };
-      }
-    } else if (src === 'kugou') {
-      const r = await kugouResolve(wantTitle, wantArtist);
-      if (r && r.ok && (str(r.mixSongId) || str(r.hash))) {
-        found = {
-          source: 'kugou', id: str(r.mixSongId), hash: str(r.hash),
-          title: str(r.name) || wantTitle, artist: str(r.artist) || wantArtist,
-          durationSec: Number(r.duration) || 0,
-        };
-      }
-    } else if (src === 'qq') {
-      const { qqSearch } = await import('./qqpanel.js');
-      const r = await qqSearch(`${wantTitle} ${wantArtist}`.trim(), { pagesize: 20 });
-      const hit = ((r && r.list) || []).find((x) => titleHit(str(x.name), wantTitle)
-        && sameArtist(str(x.singer || x.artist), wantArtist));
-      if (hit && str(hit.songmid)) {
-        found = {
-          source: 'qq', songmid: str(hit.songmid), id: str(hit.songid || ''),
-          title: str(hit.name) || wantTitle, artist: str(hit.singer || hit.artist) || wantArtist,
-          durationSec: Number(hit.duration) || 0,
-        };
-      }
-    }
-  } catch (e) {
-    return { ok: false, why: 'search-error', error: String((e && e.message) || e), wrong };
-  }
-  if (!found) {
-    event('heal.id-mismatch', { ok: false, reason: 'not-found', source: src, backend: backendId, ...wrong });
-    return { ok: false, why: 'not-found', wrong };
-  }
-
-  /* ③ 播起来（先让用户听上，库的事放后面） */
-  let out = null;
-  try {
-    out = await playOnBackend(cfg, {
-      ...found,
-      title: found.title,
-      artist: found.artist,
-      source: found.source,
-      id: str(found.id),
-      hash: str(found.hash),
-      songmid: str(found.songmid),
-      mixSongId: found.source === 'kugou' ? str(found.id) : '',
-      direct: true,
-    }, 'heal', backendId, {});
-  } catch (e) {
-    out = { ok: false, error: String((e && e.message) || e) };
-  }
-
-  /* ④ 改库：旧 ID 抹掉、新 ID 写回同一条、时长换成新版本的；时间格子按新 ID 覆盖写一格。 */
-  let fixed = null;
-  try {
-    const sec = Number(found.durationSec) > 0
-      ? Number(found.durationSec)
-      : (Number(now && now.durSec) > 0 ? Number(now.durSec) : 0);
-    fixed = retargetTrack(src, {
-      id: wrong.id, hash: wrong.hash, songmid: wrong.songmid, mixSongId: wrong.mixSongId,
-    }, {
-      id: str(found.id), hash: str(found.hash), songmid: str(found.songmid),
-      title: found.title, artist: found.artist,
-      durationMs: sec > 0 ? Math.round(sec * 1000) : 0,
-    });
-    if (sec > 0) {
-      rememberTrackDur(src, wantTitle, wantArtist, sec, { id: str(found.id || found.songmid) });
-    }
-  } catch { /* 改库/改格子失败不影响已经播起来的正确版本 */ }
-
-  event('heal.id-mismatch', {
-    ok: !!(out && out.ok), source: src, backend: backendId,
-    ...wrong, newId: str(found.id || found.songmid || found.hash), newTitle: found.title,
-    newSec: Number(found.durationSec) || 0,
-    oldKey: fixed && fixed.oldKey, newKey: fixed && fixed.newKey,
-  });
-  return { ok: !!(out && out.ok), why: (out && out.ok) ? 'healed' : 'play-failed', found, wrong, fixed };
-}
-
-export async function verifyPlayed(cfg, w, token = null) {
-  if (token != null && token !== verifyToken) return { ok: false, why: 'superseded' };
-  const now = await currentRaw(cfg);
-  if (!now) return { ok: false, why: 'not-playing' };
-  const aTitle = str(now.title);
-  const aArtist = str(now.artist);
-  if (!aTitle) return { ok: false, why: 'no-title' };
-
-  const src = str(now.source) || w.source;
-  const actualIds = [now.id, now.hash, now.songmid].filter(Boolean);
-  const wantIds = [w.id, w.hash, w.mixSongId, w.songmid].filter(Boolean);
-  const idKnown = actualIds.length > 0 && wantIds.length > 0;
-  const idHit = idKnown && actualIds.some((a) => wantIds.some((b) => idEq(a, b)));
-  const sameSongName = titleHit(aTitle, w.title);
-
-  /* ① 放出来的是另一条 ID：点了 A 放成 B，同样是 ID 指错 → 走同一条修复。
-     （连点两首的误报已由 verifyToken 挡掉，这里看到的一定是最后那次点歌的结果。） */
-  if (idKnown && !idHit) {
-    logIdentityError({
-      phase: 'verify', source: src,
-      id: now.id, hash: now.hash, songmid: now.songmid,
-      wantId: w.id, wantHash: w.hash, wantMixSongId: w.mixSongId,
-      mpvTitle: aTitle, mpvArtist: aArtist,
-      queueTitle: w.title, queueArtist: w.artist,
-      officialTitle: '', officialArtist: '',
-      mpvDurationSec: now.durSec, officialDurationSec: 0,
-      mismatch: ['id'],
-    });
-    return healIdMismatch(cfg, w, now, src);
-  }
-  /* 拿不到 ID 的后端只能按歌名认；不是同一首就不归这次核对管。 */
-  if (!idKnown && !sameSongName) return { ok: false, why: 'other-track' };
-
-  /* ② 期望值只用「这条记录自己声明的」：歌名 w.title、歌手 w.artist、时长 w.wantSec。
-     4.0.4 改这一点：以前拿「按 ID 查回来的官方」当期望 —— ID 一旦指错，
-     官方就是错的那首歌，两边一比对反而判成完全正确（实测放《平凡之路》被判 match）。 */
-  const nowSec = Number(now.durSec) > 0 ? Math.round(Number(now.durSec)) : 0;
-  const wantSec = Number(w.wantSec) || 0;
-  /* MPV 读出来的 ID3 歌手可能是乱码（实测 `ზულ÷`），那不是判据，只当「读不到歌手」。 */
-  const artistReadable = (v) => /[\u4e00-\u9fa5A-Za-z]/.test(str(v));
-  const titleBadQ = !!(aTitle && !titleHit(aTitle, w.title));
-  const artistBadQ = !!(w.artist && artistReadable(aArtist) && !sameArtist(w.artist, aArtist));
-  const durBadQ = !!(wantSec > 0 && nowSec > 0 && !w.preview && Math.abs(wantSec - nowSec) > 1);
-
-  if (!titleBadQ && !artistBadQ && !durBadQ) {
-    /* 核过 → 记时间，一周内不再核（用户口径）。 */
-    try { markVerifyOk(src, { id: now.id || w.id, hash: now.hash || w.hash, songmid: now.songmid || w.songmid }); } catch { /* 记不上不影响播放 */ }
-    /* 一项都判不了（没时长、ID3 也读不到）就不算核过，下次播放再试 —— 不写标记。 */
-    if (!wantSec) return { ok: false, why: 'no-baseline' };
-    return { ok: true, why: 'match' };
-  }
-
-  /* ③ 对不上 = 这条记录指的 ID 不是这首歌：立即停、同源找回、播对、改库。 */
-  logIdentityError({
-    phase: 'verify', source: src,
-    id: now.id, hash: now.hash, songmid: now.songmid,
-    wantId: w.id, wantHash: w.hash, wantMixSongId: w.mixSongId,
-    mpvTitle: aTitle, mpvArtist: aArtist,
-    queueTitle: w.title, queueArtist: w.artist,
-    officialTitle: '', officialArtist: '',
-    mpvDurationSec: nowSec, officialDurationSec: wantSec,
-    mismatch: [titleBadQ ? 'title' : '', artistBadQ ? 'artist' : '', durBadQ ? 'duration' : ''].filter(Boolean),
-  });
-  return healIdMismatch(cfg, w, now, src);
-}
