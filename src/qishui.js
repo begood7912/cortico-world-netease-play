@@ -1001,8 +1001,11 @@ export async function audioUrlFor(trackId, { prefer = '' } = {}) {
     /* 只留最近 6 首，别的把缓存放掉（云盘不占，只是省内存） */
     while (proxies.size > 6) proxies.delete(proxies.keys().next().value);
   }
-  /* 末尾带上歌名：MPV 的 media-title 直接取 URL 末段，不带就是一段哈希（用户看到「标题乱码」）。 */
-  const tail = d.name ? `/${encodeURIComponent(d.name)}.m4a` : '';
+  /* 末尾带上歌名：MPV 的 media-title 直接取 URL 末段，不带就是一段哈希（用户看到「标题乱码」）。
+     4.0.43（用户报障 2026-12-26）：歌名里的「 / 」（《当年情 - Live in Hong Kong / 1989-1990》）
+     会让 mpv 解码后按 / 切，只报最后一段「1989-1990.m4a」。路径里不放斜杠。 */
+  const safeName = str(d.name).replace(/[\\/]/g, '-');
+  const tail = safeName ? `/${encodeURIComponent(safeName)}.m4a` : '';
   return `http://127.0.0.1:${port}/p/${key}${tail}`;
 }
 

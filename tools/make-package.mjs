@@ -23,7 +23,8 @@ const STAGE = join(os.tmpdir(), 'coopanion-pack-' + stamp);
 /* ---------- 1. 照 package.json 的 files 白名单铺一份 ---------- */
 const pkg = JSON.parse(readFileSync(join(REPO, 'package.json'), 'utf8'));
 const DIRS = ['src', 'py', 'webui', 'bin'];
-const DOCS = ['describe.json', 'CHANGELOG.md', 'ENV_PROMPT.md', 'README.md', 'INSTALL.md', 'PUBLISH.md', 'docs/日志规则.md'];
+/* 4.0.42：PUBLISH.md 是内部发版手册，不进发布包（用户口径「发版工作不公布出去」） */
+const DOCS = ['describe.json', 'CHANGELOG.md', 'ENV_PROMPT.md', 'README.md', 'INSTALL.md', 'docs/日志规则.md'];
 const SKIP = [/^py[\\/]_probe_/];
 
 rmSync(STAGE, { recursive: true, force: true });

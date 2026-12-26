@@ -3702,6 +3702,11 @@ function explainFail(msg, srcWant, zh) {
   const s = String(msg == null ? '' : msg).trim();
   if (!srcWant || !FAIL_SRC_NAME[srcWant]) return friendlyErr(s, zh);
   const nm = FAIL_SRC_NAME[srcWant];
+  /* 4.0.42：整行按当前源去搜、但没搜到完全一致的版本 —— 也要说成「这一家没有」，
+     别把后端留给 AI 的那句「请按候选定准歌名」念给用户。 */
+  if (/请按候选定准歌名|没有完全对得上的版本|搜不到完全一致/i.test(s)) {
+    return zh ? `${nm}没搜到完全一致的版本，请选其他源播放` : `${nm} has no exact match — pick another source`;
+  }
   if (/VIP|会员|版权|试听|付费|不能播|无法播放/i.test(s)) {
     return zh ? `${nm}这个源要 VIP / 版权受限，请选其他源播放` : `${nm} needs VIP / is restricted — pick another source`;
   }
@@ -4607,6 +4612,9 @@ globalThis.__NPR_PANELS__ = {
         let curArtist = '';
         let busyPlay = false;
         let cur = null;       // ctl 状态
+        /* 4.0.43c（用户口径 2026-12-26）：上一次看到的流水版本号（后端 ctlState 带回来的 playVer）。
+           变了 = 流水里多了一条记录 → 重取快照。不再靠「是不是切歌」去猜动作。 */
+        let playVerSeen = '';
         let seen = '';        // 当前曲 key，用来判断列表高亮
 
         const SRC_TAG = { ne: zh ? '网易云' : 'NE', kg: zh ? '酷狗' : 'KG', qq: 'QQ', qs: zh ? '汽水' : 'QS' };
@@ -4714,8 +4722,36 @@ globalThis.__NPR_PANELS__ = {
           return ({ ne: 'netease', kg: 'kugou', qq: 'qq', qs: 'qishui' }[cs[0]] || '') || sourceOf(x);
         };
         const playSrcLabel = (x) => (DUR_TAG[playSrcOf(x)] || '');
+        /* 4.0.42（用户口径 2026-12-25）：记忆页「按音源」分栏读的是**这一源自己的记录** ——
+           只要在这家正确播放过就有一条；别家也播过，就在别家那一栏另有一条。
+           行里的 ID / 时长 / 最近时间都换成这一源那份；「听歌」次数仍用这首歌的总次数（用户口径）。
+           没有这一源的记录（durByClient 没留、累计秒为 0、clients 里也没这家）就返回 null。 */
+        const srcRecOf = (x, src) => {
+          const d = ((x && x.durByClient) || {})[src];
+          const acc = Number(((x && x.byClient) || {})[src]) || 0;
+          const sec = Number((d && d.sec) || 0);
+          const cs = ((x && x.clients) || []).map(String)
+            .map((c) => c.replace(/^mpv-/, '').replace(/-client$/, ''));
+          if (!(sec > 0 || acc > 0 || cs.includes(src))) return null;
+          const id = String((d && d.id) || '');
+          const sid = String((d && d.sid) || '');
+          return {
+            ...x,
+            id,
+            songId: id,
+            hash: /^[0-9a-f]{32}$/i.test(sid) ? sid : '',
+            songmid: src === 'qq' ? String((d && d.qmid) || id) : '',
+            qmid: src === 'qq' ? String((d && d.qmid) || id) : '',
+            source: src,
+            durByClient: d ? { [src]: d } : {},
+            byClient: acc > 0 ? { [src]: acc } : {},
+            lastListenAt: String((d && d.at) || x.lastListenAt || x.lastAt || ''),
+          };
+        };
+        /* 这一栏的所有记录（顺序沿用 songs() 的听歌次数排序）。 */
+        const srcRows = (src) => songs().map((x) => srcRecOf(x, src)).filter(Boolean);
         /* 这一栏的源手上有没有能直放的 ID（规则照抄后端 playerplay 的判定）：
-           网易云认数字 songId；酷狗只认 32 位 hash；QQ 认 songmid。
+           网易云认数字 songId；酷狗只认 32 位 hash；QQ 认 songmid；汽水认 17~20 位数字 track_id。
            没有就别标 direct —— 让后端按歌名去那一家搜一版，总比回「缺 ID」强。 */
         const idReadyFor = (item, src) => {
           const a = item || {};
@@ -4723,11 +4759,20 @@ globalThis.__NPR_PANELS__ = {
           if (src === 'netease') return /^\d{4,}$/.test(sid);
           if (src === 'kugou') return /^[0-9a-f]{32}$/i.test(sid) || /^[0-9a-f]{32}$/i.test(String(a.hash || ''));
           if (src === 'qq') return /^[0-9A-Za-z]{10,}$/.test(String(a.songmid || a.qmid || ''));
+          /* 4.0.43（用户报障 2026-12-26）：以前这里没有汽水，汽水栏/流水行点下去一律不标 direct，
+             后端拿歌名去汽水搜一版 —— 记录名是下载文件名（`当年情….m4a`）时就只剩「没搜到完全一致的版本」。
+             汽水 track_id 是 17~20 位纯数字（见 src\sourceid.js 的形状规范），有这个就直接按 ID 放。 */
+          if (src === 'qishui') return /^\d{17,20}$/.test(sid) || /^\d{17,20}$/.test(String(a.qsId || a.sid || ''));
           return false;
         };
         const songs = () => (snap && snap.tracksByListen) || [];
         const reqs = () => (snap && snap.tracks) || [];
         const artists = () => (snap && snap.artistsByListen) || [];
+        /* 4.0.43（用户口径 2026-12-26）：逐次播放流水账 —— 一行一次起播，最近的在前（后端只留 500 行）。 */
+        const plays = () => (snap && snap.plays) || [];
+        /* 后端还是旧版（没这个字段）时退回老口径：按时间倒序的曲目表。
+           宿主没重启前页面不能整页空白，等重启后自动切到流水账。 */
+        const playsReady = () => Array.isArray(snap && snap.plays);
 
         /* ---------- 骨架 ---------- */
         const wrap = el('div', isWeb ? 'npr web3' : 'npr');
@@ -4779,6 +4824,10 @@ globalThis.__NPR_PANELS__ = {
             if (scope !== 'local') setScope('local');
             paintNav();
             render();
+            /* 4.0.42（用户口径 2026-12-25）：点左栏这几项就顺手重取一次快照 ——
+               以前只按缓存里的旧 snapshot 重排，新点/新听要切页签再点回来才出现。
+               只刷这一次，不做常驻轮询（整表打开后仍然不整体刷新）。 */
+            void tick();
             /* 2026-12-08（用户口径）：「每次点那个本地的时候都刷新一下本地歌曲」——
                下载目录里新下的歌、外面手动丢进去的歌，点一次左栏就重新读一遍目录，
                不用等重挂面板。（后端 rankLocalFiles 每次都真读目录，不发网络请求，很轻。） */
@@ -4796,7 +4845,7 @@ globalThis.__NPR_PANELS__ = {
           ic(['M12 3.8a8.2 8.2 0 110 16.4 8.2 8.2 0 010-16.4', 'M12 7.6V12l3 2']));
         const navCount = navItem('count', zh ? '点击' : 'Requests',
           ic(['M12 4v10', 'M8 10l4 4 4-4', 'M5 20h14']));
-        const navListen = navItem('listen', zh ? '最近播放' : 'Recent',
+        const navListen = navItem('listen', zh ? '听歌历史' : 'History',
           ic(['M12 3.8a8.2 8.2 0 110 16.4 8.2 8.2 0 010-16.4', 'M12 7.6V12l3 2']));
         const navLocal = navItem('local', zh ? '本地和下载' : 'Local',
           ic(['M12 4v10', 'M8 10.5l4 4 4-4', 'M5 19.5h14']));
@@ -5180,9 +5229,20 @@ globalThis.__NPR_PANELS__ = {
         };
 
         /* ---------- 行渲染 ---------- */
+        /** 这一行是不是「正在放的那一首」：歌名 + 歌手**精确**匹配，两边都必须对上。
+         *  2026-12-26（用户口径）：以前只比歌名 —— 搜「蜻蜓志」出来 4 个不同歌手（黄文刚 / 石岩 /
+         *  周杰伦 / 邱振哲）全都亮成「在播放」。歌名和歌手都是本插件自己记的，不会只有歌名没有歌手，
+         *  所以这里不留「缺歌手就退回只比歌名」的口子：歌手对不上就是不同一首。
+         *  只做两端都安全的归一：去首尾空白 + 大小写不敏感（库里的 key 本来就是小写）。 */
+        const curKey = (t, a) => `${String(t == null ? '' : t).trim().toLowerCase()}|${String(a == null ? '' : a).trim().toLowerCase()}`;
+        const isCurRow = (title, artist) => {
+          const t = String(title == null ? '' : title).trim();
+          if (!t || !cur || !cur.title) return false;
+          return curKey(title, artist) === curKey(cur.title, cur.artist || cur.via || '');
+        };
         const rowOf = (item, i, opts = {}) => {
           const row = el('div', 'npr-row');
-          const isCur = !!item.title && item.title === String((cur && cur.title) || '');
+          const isCur = isCurRow(item.title, item.artist);
           if (isCur) row.classList.add('playing');
           if (i < 3 && !isCur) row.classList.add('top');
           row.append(el('span', 'npr-rk', String(i + 1)));
@@ -5210,8 +5270,16 @@ globalThis.__NPR_PANELS__ = {
           /* 4.0.36：音源列（放在「听歌」次数前面）。
              4.0.37：这一格也能点 —— 格子里的源就是这首按哪家放。 */
           const srcSpan = el('span', `npr-src ${opts.srcKind || ''}`, opts.srcLabel || '—');
-          if (opts.srcKind) {
+          /* 4.0.42（用户口径 2026-12-25，恢复旧规则）：音源这一格自己就是「按点的那一家放」，
+             跟整行（当前源）分开；没有 onSrcClick 的行（本地行）仍然冒泡到整行。 */
+          if (opts.onSrcClick) {
             srcSpan.title = zh ? `点一下：用${opts.srcLabel}放这首` : `Click to play with ${opts.srcLabel}`;
+            srcSpan.addEventListener('click', (ev) => {
+              ev.stopPropagation();
+              row.classList.add('tap');
+              setTimeout(() => row.classList.remove('tap'), 320);
+              opts.onSrcClick();
+            });
           }
           row.append(srcSpan);
           const nSpan = el('span', 'npr-n', opts.n == null ? '' : String(opts.n));
@@ -5416,11 +5484,10 @@ globalThis.__NPR_PANELS__ = {
             toast(e instanceof Error ? e.message : String(e), 'bad');
           }
         };
-        /* 4.0.41（用户口径 2026-12-25）：两端统一 —— 音源列与分栏筛选只认「最后播放的那一家」，
-           网页版不再并集显示多源。 */
-        const bySrc = (list) => (NAV_SRC[nav]
-          ? list.filter((x) => playSrcOf(x) === NAV_SRC[nav])
-          : list);
+        /* 4.0.42（用户口径 2026-12-25）：分栏改成「只读这一源的记录」——
+           一首歌在这家播过就出现在这一栏，别家播过只在别家那栏另出一行；
+           不分栏的「播放记录 / 点击 / 最近播放」仍合一首一行。 */
+        const bySrc = (list) => (NAV_SRC[nav] ? srcRows(NAV_SRC[nav]) : list);
         const rowsOf = () => {
           if (nav === 'local') {
             const list = (localList && localList.list) || [];
@@ -5433,9 +5500,48 @@ globalThis.__NPR_PANELS__ = {
             }));
           }
           if (nav === 'record') {
-            /* 4.0.36（用户口径）：「播放记录」按时间倒序，跟「最近播放」按次数排区分开。 */
-            return songs().slice().sort((a, b) => String(b.lastListenAt || b.lastAt || '')
-              .localeCompare(String(a.lastListenAt || a.lastAt || '')));
+            /* 4.0.43（用户口径 2026-12-26）：「播放记录」改回流水账 ——
+               一行一次起播（同一首播两次就是两行），「最近」列是**那一次**的时间。
+               「听歌」列仍是这首歌历史上的总次数（后端按「歌名|歌手」join 聚合表带出来的 listens），
+               所以次数会大于这首歌在列表里出现的行数，这不是漏记。 */
+            /* 后端还是旧版（没有 plays 字段）：退回老的「按时间倒序」，不留白页 —— 宿主重启后自然切换 */
+            if (!playsReady()) {
+              return songs().slice().sort((a, b) => String(b.lastListenAt || b.lastAt || '')
+                .localeCompare(String(a.lastListenAt || a.lastAt || '')));
+            }
+            const keyOfSong = (t, a) => `${String(t || '').trim()}|${String(a || '').trim()}`.toLowerCase();
+            const byKey = new Map(songs().map((s) => [keyOfSong(s.title, s.artist), s]));
+            const srcOfClient = (c) => {
+              const k = String(c || '');
+              if (k.includes('qishui')) return 'qishui';
+              if (k.includes('qq')) return 'qq';
+              if (k.includes('kugou')) return 'kugou';
+              if (k === 'local') return 'local';
+              return 'netease';
+            };
+            return plays().map((p) => {
+              const at = String(p.at || '');
+              /* 4.0.43b（用户口径 2026-12-26）：「音源」列写的是**那一次**是从哪一家放的 ——
+                 以前沿用聚合表的「最后播放的那一家」，于是先 QQ 后换成网易云放的几行全变成网易云。
+                 流水行自带 client，这里就按 client 定这一行的源，不再看 durByClient。 */
+              const src = srcOfClient(p.client);
+              const hit = byKey.get(keyOfSong(p.title, p.artist));
+              if (hit) return {
+                ...hit, lastListenAt: at, playAt: at,
+                listens: Number(p.listens) || hit.listens || 0,
+                playSrc: src,
+              };
+              /* 聚合表里没有这行（只听了几秒、没听满 20 秒不计次的）：照样排上，次数写 0 */
+              return {
+                title: p.title, artist: p.artist, artists: [p.artist].filter(Boolean),
+                count: 0, listens: Number(p.listens) || 0,
+                songId: p.id, id: p.id, source: src,
+                hash: /^[0-9a-f]{32}$/i.test(String(p.sid || '')) ? String(p.sid) : '',
+                durByClient: Number(p.dur) > 0 ? { [src]: { sec: Number(p.dur), at, id: p.id } } : {},
+                lastListenAt: at, playAt: at,
+                playSrc: src,
+              };
+            });
           }
           if (nav === 'count') return bySrc(reqs());
           return bySrc(songs());
@@ -5444,7 +5550,7 @@ globalThis.__NPR_PANELS__ = {
         const TITLES = {
           record: zh ? '播放记录' : 'Play history',
           count: zh ? '点击' : 'Requests',
-          listen: zh ? '最近播放' : 'Recently played',
+          listen: zh ? '听歌历史' : 'History',
           local: zh ? '本地和下载' : 'Local & downloads',
           ne: zh ? '网易云' : 'NetEase',
           kg: zh ? '酷狗' : 'Kugou',
@@ -5518,7 +5624,7 @@ globalThis.__NPR_PANELS__ = {
           if (!list.length) { adList.append(el('div', 'npr-empty', zh ? '这个歌手还没有可列的歌' : 'No tracks')); return; }
           list.forEach((x, i) => {
             const row = el('div', 'npr-arow');
-            if (String((cur && cur.title) || '') === String(x.title || '')) row.classList.add('on');
+            if (isCurRow(x.title, x.artist)) row.classList.add('on');
             row.append(el('span', 'npr-ai', String(i + 1)), el('span', 'npr-an2', x.title || ''));
             /* 4.0.37（用户口径 2026-12-21）：歌手页每首也带「最近播放的源」和「最近播放时间」；
                点「音源」这一格 = 直接用那一家放（跟记忆页音源格同一套规则）。
@@ -5751,13 +5857,18 @@ globalThis.__NPR_PANELS__ = {
               ? `数据来自本机听歌流水 · ${new Date(snap.at || Date.now()).toLocaleDateString()}`
               : 'From local listening log';
           }
-          if (nav === 'count') navBtns.count.em.textContent = String(reqs().length);
-          if (nav === 'record') navBtns.record.em.textContent = String(songs().length);
-          if (nav === 'listen') navBtns.listen.em.textContent = String(songs().length);
+          /* 4.0.42（用户口径 2026-12-25）：这三个数常显 —— 以前只在当前页签才写，
+             没进过的那项左边一直空着（「点击」就老是空白）。 */
+          navBtns.count.em.textContent = String(reqs().length);
+          /* 4.0.43（用户口径 2026-12-26）：播放记录 = 流水账条数（一行一次起播，最多 500）；
+             听歌历史仍是聚合表的曲目数。两边数字必须不一样，一样就说明又回退到读聚合表了。 */
+          navBtns.record.em.textContent = String(playsReady() ? plays().length : songs().length);
+          navBtns.listen.em.textContent = String(songs().length);
           navBtns.local.em.textContent = String((localList && localList.list && localList.list.length) || 0);
           for (const k of ['ne', 'kg', 'qq', 'qs']) {
-            /* 4.0.41（用户口径 2026-12-25）：两端一致，只算「最后播放的那一家」。 */
-            navBtns[k].em.textContent = String(songs().filter((x) => playSrcOf(x) === NAV_SRC[k]).length);
+            /* 4.0.42（用户口径 2026-12-25）：分栏计数 = 这一源自己的记录条数
+               （在这家播过就计一条，别家播过也各计各的）。 */
+            navBtns[k].em.textContent = String(srcRows(NAV_SRC[k]).length);
           }
 
           if (isA) { vTitle.textContent = zh ? '歌手' : 'Artists'; vCnt.textContent = `${artists().length} ${zh ? '位' : ''}`; renderArtists(); return; }
@@ -5765,20 +5876,27 @@ globalThis.__NPR_PANELS__ = {
           if (scope === 'net') { renderNet(); vCnt.textContent = kwText.trim() ? `${(netRows || []).length} ${zh ? '条' : ''}` : ''; return; }
 
           vTitle.textContent = TITLES[nav] || '';
-          thN.textContent = nav === 'count' ? (zh ? '点歌' : 'Req') : (nav === 'local' ? (zh ? '大小' : 'Size') : (zh ? '听歌' : 'Plays'));
+          /* 4.0.43（用户口径 2026-12-26）：播放记录那页的数字是「这首歌历史上的总次数」，
+             不是本页行数 —— 表头写清楚，免得跟流水行数混淆。 */
+          thN.textContent = nav === 'count' ? (zh ? '点歌' : 'Req')
+            : (nav === 'record' ? (zh ? '总次数' : 'Total')
+              : (nav === 'local' ? (zh ? '大小' : 'Size') : (zh ? '听歌' : 'Plays')));
           thD.textContent = nav === 'local'
             ? (zh ? '格式' : 'Type')
             : (NAV_SRC[nav]
               ? (zh ? `时长 · ${DUR_TAG[NAV_SRC[nav]]}` : `Time · ${DUR_TAG[NAV_SRC[nav]]}`)
               : (zh ? '时长' : 'Time'));
           thT.textContent = zh ? '最近' : 'Last';
-          /* 网页版：歌曲页摆三端时长三列；「本地和下载」那页是文件大小/格式，退回单列 */
-          wrap.classList.toggle('dur3', isWeb && nav !== 'local');
+          /* 网页版：歌曲页摆三端时长三列；「本地和下载」那页是文件大小/格式，退回单列；
+             4.0.42：分栏行已经只属于这一源，三列里只会有一列有值 —— 也退回单列。 */
+          wrap.classList.toggle('dur3', isWeb && nav !== 'local' && !NAV_SRC[nav]);
 
           const all = rowsOf();
           const q = kwText.trim().toLowerCase();
           const rows = q ? all.filter((x) => `${x.title || ''} ${x.artist || ''}`.toLowerCase().includes(q)) : all;
-          vCnt.textContent = q ? `${rows.length} / ${all.length} ${zh ? '首' : ''}` : `${all.length} ${zh ? '首' : ''}`;
+          /* 4.0.43：播放记录那是流水（次数），不是曲目数 —— 单位跟着换 */
+          const unit = nav === 'record' ? (zh ? '次' : 'plays') : (zh ? '首' : 'songs');
+          vCnt.textContent = q ? `${rows.length} / ${all.length} ${unit}` : `${all.length} ${unit}`;
           /* 换了导航 / 视图 / 搜索词 → 回到第一批；否则保留当前滚动位置（切歌重绘不跳回顶部） */
           listRowsAll = rows;
           const lk = `${nav}|${view}|${q}|${rows.length}`;
@@ -5807,24 +5925,32 @@ globalThis.__NPR_PANELS__ = {
               return;
             }
             const navSrc = NAV_SRC[nav] || '';
-            /* 4.0.41（用户口径 2026-12-25）：音源格恢复「多源显示」——
-               这首在几家放过就把几家都列出来；点下去仍按它最后放的那一家起播。 */
-            const rowPlaySrc = playSrcOf(x);
-            /* 本地没有可点的后端：点下去就按本栏源 / 当前源放。 */
-            const clickKind = rowPlaySrc === 'local' ? (navSrc || nowDurSrc() || 'netease') : rowPlaySrc;
+            /* 音源格只显示「这首最后播放的那一家」（4.0.41 单源口径）。
+               4.0.43b：只有「播放记录」是流水 —— 那一行写的是**那一次**的源（x.playSrc），
+               不看聚合表的最后一家，否则先 QQ 后网易云放的几行会全变成网易云。 */
+            const rowPlaySrc = (nav === 'record' && x.playSrc) ? x.playSrc : playSrcOf(x);
+            /* 4.0.42（用户口径 2026-12-25，恢复旧规则）：
+               整行点击 = **当前源**（在网易云/酷狗/QQ/汽水某一栏里就是那一栏的源，
+               在「播放记录 / 点击 / 最近播放」这种不分栏的列表里就是后台配置的源）；
+               这一版有当前源的 ID 就直放，没有就让后端按歌名去这一家搜一版 ——
+               碰上「老会员到期、新会员在别家」的歌，正好靠这一步换到新源搜出来放。
+               点音源格 / 点时间格 才是「按点的那一家放」。 */
+            const viewSrc = navSrc || nowDurSrc() || (rowPlaySrc === 'local' ? 'netease' : rowPlaySrc);
+            const clickKind = viewSrc;
             listBox.append(rowOf(x, i, {
               n: nav === 'count' ? (x.count || 0) : (x.listens || 0),
               d: durOf(x),
-              dur3: isWeb && nav !== 'local'
+              dur3: isWeb && nav !== 'local' && !NAV_SRC[nav]
                 ? DUR_SRC.map((k) => { const s = durSec(x, k); return s ? fmtClock(s) : ''; })
                 : null,
               at: md(x.lastListenAt || x.lastAt),
-              /* 4.0.41：两端一致，只写最后播放的那一家 */
-              srcLabel: playSrcLabel(x) || '—',
-              srcKind: clickKind,
-              /* 在网易云 / 酷狗 / QQ 某一栏里点歌 → 就用那一栏的源放（含 forceBackend）；
-                 「点击 / 最近播放」这种不分栏的列表 → 按这首歌自己那行的音源放（4.0.37 用户口径：
-                 点后面音源那一格就该按那家放，不能落回当前播放器的音源）。 */
+              /* 4.0.41：两端一致，只写最后播放的那一家；
+                 4.0.43b：播放记录那一行写的是那一次的源 */
+              srcLabel: ((nav === 'record' && x.playSrc) ? (DUR_TAG[x.playSrc] || '') : playSrcLabel(x)) || '—',
+              srcKind: rowPlaySrc,
+              /* 4.0.42：音源格 = 按点的那一家放（本地不可点，冒泡回整行）；
+                 整行 = 当前源。 */
+              onSrcClick: rowPlaySrc && rowPlaySrc !== 'local' ? () => void play(x, rowPlaySrc) : null,
               onClick: () => void play(x, clickKind),
             }));
           });
@@ -6263,7 +6389,23 @@ globalThis.__NPR_PANELS__ = {
           render();
         }
         async function tickCtl() {
-          try { paintCtl(await ctx.invoke('ctlState', [])); } catch { /* 读不到就保持上一帧 */ }
+          try {
+            const st = await ctx.invoke('ctlState', []);
+            paintCtl(st);
+            /* 4.0.43c（用户口径 2026-12-26）：刷新改由「流水有没有新记录」触发 ——
+               ctlState 每 3 秒带回后端的流水版本号（playVer = 条数|最后一条起播时刻），
+               它一变就说明刚多了一次播放（换歌、点歌、重复点放都算），立刻重取一次快照。
+               不再看「是不是切歌」：同一首换个源、或者重复点放，歌名歌手都没变，以前那种判法认不出来。
+               挂载时第一跳只记基准（那一刻的快照 tick() 已经取过了）。 */
+            const pv = String((st && st.playVer) || '');
+            if (pv) {
+              const first = !playVerSeen;
+              if (pv !== playVerSeen) {
+                playVerSeen = pv;
+                if (!first) void tick();
+              }
+            }
+          } catch { /* 读不到就保持上一帧 */ }
         }
         async function tickLocal() {
           try { localList = await ctx.invoke('local', [{}]); } catch (e) { localList = { ok: false, list: [], error: String(e) }; }
@@ -10681,6 +10823,11 @@ ctl.append(srcRow, btnRow, altRow, volWrap, progWrap);
               dlOk: '确认',
               dlSaved: '已保存，下一首就存到这里',
               dlBad: '要填绝对路径，例如 D:\\陪听MP3',
+              /* 4.0.43（用户口径 2026-12-26）：响度归一开关 —— 放在 MPV 那一行（重新下载）后面。
+                 只对 MPV 四档显示：客户端那两档的音频不经过 mpv，插不进去。 */
+              loudTitle: '播放时统一音量（响度均衡）',
+              loudBox: '统一音量',
+              loudNote: '自动测不同音源的响度差、平滑补增益（EBU R128，目标 −16 LUFS，真峰值 −1.5 dB 限幅），减少切歌时忽大忽小。只对 MPV 四档生效：实测原声两首差 4.8~11.2 dB，开了以后 0.03~0.9 dB。',
             }
             : {
               title: 'Player',
@@ -10726,6 +10873,9 @@ ctl.append(srcRow, btnRow, altRow, volWrap, progWrap);
               dlOk: 'Confirm',
               dlSaved: 'Saved — the next download goes here',
               dlBad: 'Use an absolute path such as D:\\陪听MP3',
+              loudTitle: 'Normalize playback volume',
+              loudBox: 'Normalize volume',
+              loudNote: 'Measures the loudness gap between sources and applies smooth gain (EBU R128, −16 LUFS target, −1.5 dBTP limiter) so switching songs no longer jumps in volume. MPV backends only: the original gap was 4.8–11.2 dB, after enabling 0.03–0.9 dB.',
             };
 
           const c = typeof ui.foldSheet === 'function'
@@ -10752,6 +10902,17 @@ ctl.append(srcRow, btnRow, altRow, volWrap, progWrap);
           barWrap.append(barFill);
           barWrap.hidden = true;
           const mpvNote = el('p', 'np-muted np-kg-note', '');
+          /* ---------- 4.0.43（用户口径 2026-12-26）：响度归一 ----------
+             位置：紧跟 MPV 那一行（三档 MPV 共用 + 重新下载）后面，只有 MPV 四档才显示。
+             开关一改就存配置，后端把 `af` 属性发进正在跑的那只 mpv，当场生效。 */
+          const loudLabel = el('div', 'np-kg-label', p.loudTitle);
+          const loudRow = el('div', 'np-list-row');
+          const loudBox = ui.checkbox(p.loudBox, { checked: false, onChange: (v) => void saveLoudNorm(v) });
+          loudRow.append(loudBox.el);
+          const loudNote = el('p', 'np-muted np-kg-note', p.loudNote);
+          loudLabel.hidden = true;
+          loudRow.hidden = true;
+          loudNote.hidden = true;
           /* ---------- 3.0.6（用户口径）：MP3 下载目录 ----------
              3.0.8 改：不再弹系统文件夹对话框（会闪黑窗、还容易弹到窗口后面）。
              就是一行输入框 + 一颗「确认」：手输路径，点确认才保存；
@@ -10826,7 +10987,7 @@ ctl.append(srcRow, btnRow, altRow, volWrap, progWrap);
           const vecNote = el('p', 'np-muted np-kg-note', p.vecNote);
           const plNote = el('p', 'np-model-status');
           chartWrap.append(chartBtn);
-          c.body.append(selLabel, selHost, descLine, mpvTitle, mpvRow, barWrap, mpvNote, dlLabel, dlRow, dlNote, listLabel, listRow, listNote, keepLabel, keepRow, keepNote, tierLabel, tierHost, tierNote, chartLabel, chartWrap, chartPanel, chartNote, vecLabel, vecRow, vecNote, plNote);
+          c.body.append(selLabel, selHost, descLine, mpvTitle, mpvRow, barWrap, mpvNote, loudLabel, loudRow, loudNote, dlLabel, dlRow, dlNote, listLabel, listRow, listNote, keepLabel, keepRow, keepNote, tierLabel, tierHost, tierNote, chartLabel, chartWrap, chartPanel, chartNote, vecLabel, vecRow, vecNote, plNote);
 
           let pData = null;
           let chartGroups = [];
@@ -10959,6 +11120,23 @@ ctl.append(srcRow, btnRow, altRow, volWrap, progWrap);
             }
           }
 
+          /* 4.0.43：响度归一开关 —— 存配置 + 立刻把 af 发进正在跑的 mpv。 */
+          async function saveLoudNorm(on) {
+            if (plBusy) return;
+            plBusy = true;
+            setNote(p.saving);
+            try {
+              pData = toPlayer(await call('playerSet', { loudNorm: on === true }));
+              paintPlayer();
+              setNote(p.saved);
+            } catch (e) {
+              setNote(e instanceof Error ? e.message : String(e), true);
+              if (pData) loudBox.setChecked(pData.loudNorm === true);
+            } finally {
+              plBusy = false;
+            }
+          }
+
           async function saveListLimit() {
             const n = Math.round(Number(listLimitInput.value));
             const list = (pData && pData.list) || {};
@@ -11067,6 +11245,17 @@ ctl.append(srcRow, btnRow, altRow, volWrap, progWrap);
             if (tierSel) tierSel.value = pData.tier || '320';
           }
 
+          /* 4.0.43（用户口径 2026-12-26）：响度均衡 —— 跟「音质」同一个门槛，只给 MPV 四档看。 */
+          function paintLoud() {
+            if (!pData) return;
+            const show = pData.backend === 'mpv-kugou' || pData.backend === 'mpv-netease' || pData.backend === 'mpv-qq' || pData.backend === 'mpv-qishui';
+            loudLabel.hidden = !show;
+            loudRow.hidden = !show;
+            loudNote.hidden = !show;
+            if (!show) return;
+            loudBox.setChecked(pData.loudNorm === true);
+          }
+
           /* 0.2.51（用户口径）：变灰的卡要**真的不能用** —— 鼠标被 .np-dim 挡住，
              键盘也不能 Tab 进去搜/选。放在 paintPlayer 最前面，避免后面任何一步抛错把它跳过。 */
           function setCardDim(ref, on, tip) {
@@ -11116,6 +11305,7 @@ ctl.append(srcRow, btnRow, altRow, volWrap, progWrap);
             if (sel && list.length) sel.value = pData.backend;
             paintTier();
             paintList();
+            paintLoud();
             /* 3.0.6：下载目录（没拿到就用默认值占位，不让输入框空着）
                3.0.8：正在手输的时候不要回填，否则刷新一次就把人打的字吃了 */
             const dlNow = pData.dl || {};
@@ -11332,6 +11522,8 @@ ctl.append(srcRow, btnRow, altRow, volWrap, progWrap);
             list: r.list || { mode: 'clear', limit: 20, modes: [], min: 1, max: 500 },
             /* 3.0.20：MPV 常驻开关；后端没给就按默认「常驻」。 */
             keepAlive: r.keepAlive !== false,
+            /* 4.0.43：响度均衡开关（默认关）。 */
+            loudNorm: r.loudNorm === true,
             /* 3.0.9：下载目录漏在这儿了 —— 后端 playerSnapshot 明明返回了 dl，
                这里没透传，前端拿到 undefined，输入框就空、说明行变成「默认 。…」 */
             dl: r.dl || {},
@@ -13988,7 +14180,6 @@ ctl.append(srcRow, btnRow, altRow, volWrap, progWrap);
     },
   },
 };
-
 </script>
 <script type="module">
 const LOCAL = /^(127\.0\.0\.1|localhost|\[::1\])$/.test(location.hostname || '');

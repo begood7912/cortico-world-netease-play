@@ -215,4 +215,4 @@ node _check_env.mjs
 ## 8. 发布元数据（已补齐）
 
 `os: ["win32"]`、`cortico.tags`（`apps` `companion` `memory` `voice` `sensitive-data` `unofficial-api`）、
-作者 `ailing` 均已写进 `package.json`；发布/安装说明见 `PUBLISH.md`。
+作者 `ailing` 均已写进 `package.json`；发布/安装说明见仓库里的 `PUBLISH.md`。

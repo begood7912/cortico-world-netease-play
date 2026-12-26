@@ -28,7 +28,7 @@ import { kugouToken, mpvExe } from './kugoupanel.js';
 import { NETEASE_TIERS, neteaseTierOf } from './neteasepanel.js';
 import { clearKugouQueue } from './kgqueue.js';
 import { dlDirOf, normDir, DL_DIR_DEFAULT } from './download.js';
-import { setKeepAlive as setMpvKeepAlive } from './mpvio.js';
+import { setKeepAlive as setMpvKeepAlive, setLoudNorm as setMpvLoudNorm, applyLoudNormNow } from './mpvio.js';
 /* 4.0.27（用户口径 2026-12-12）：歌单选择下面那个「全部向量化」的状态与触发。 */
 import { vecWarmStatus } from './vecwarm.js';
 
@@ -358,6 +358,8 @@ export function playerSnapshot(cfg) {
     },
     /* 3.0.20（用户口径）：MPV 是否常驻（不随宿主退出）。默认开。 */
     keepAlive: c.mpvKeepAlive !== false,
+    /* 4.0.43（用户口径 2026-12-26）：播放时统一音量（响度均衡）—— 只对 MPV 四档生效。默认关。 */
+    loudNorm: c.mpvLoudNorm === true,
     /* 3.0.6（用户口径）：「下载」存到哪 —— 默认 D:\陪听MP3，可改、可用系统对话框挑。 */
     dl: {
       dir: dlDirOf(c),
@@ -423,6 +425,15 @@ export function playerSet(ctx, cfg, a) {
     const on = a.keepAlive === true || a.keepAlive === 'true' || a.keepAlive === 1;
     persist(ctx, cfg, { mpvKeepAlive: on });
     setMpvKeepAlive(on);
+    return { ok: true, saved: true, ...playerSnapshot(cfg) };
+  }
+  /* 4.0.43（用户口径 2026-12-26）：响度均衡开关。存一次配置，并把新口径立刻交给 mpvio ——
+     正在放的那只 mpv 走 `af` 属性当场换滤镜，没在跑的下次起播按 `--af=` 带上。 */
+  if (a && a.loudNorm != null) {
+    const on = a.loudNorm === true || a.loudNorm === 'true' || a.loudNorm === 1;
+    persist(ctx, cfg, { mpvLoudNorm: on });
+    setMpvLoudNorm(on);
+    void applyLoudNormNow();
     return { ok: true, saved: true, ...playerSnapshot(cfg) };
   }
   /* 3.0.6（用户口径）：「下载」存到哪。只用绝对路径（D:\陪听MP3 / \\NAS\share），

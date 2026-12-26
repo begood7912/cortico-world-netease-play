@@ -44,11 +44,14 @@ import { bumpPlayCount, ensureTrack, getTrack, getTrackByName, putTrack } from '
 import { applyArtistFix, ensureArtistFix } from './artistfix.js';
 // 0.2.41：系统输出端点探测 —— 有任何声卡在出声就不算安静（输入/麦克风不参与）
 import { audioOutput } from './audioout.js';
+/* 4.0.43（用户口径 2026-12-26）：逐次播放流水账（只留最近 500 行）——
+   记忆页「播放记录」的数据源，一行一次起播。 */
+import { append as playLogAppend } from './playlog.js';
 
 const FILE = state('listening.jsonl');
 
 import {
-  SAMPLE_MS, IDLE_MS, MISS_TO_CLOSE, MIN_SEC, SEG_MAX_SEC, REWIND_SEC,
+  SAMPLE_MS, IDLE_MS, MISS_TO_CLOSE, MIN_SEC, SEG_MAX_SEC, REWIND_SEC, REWIND_GUARD_SEC,
   SAY_AFTER_SEC, LIKE_AFTER_SEC, COMMENT_AFTER_SEC, CONFIRM_MS,
   GATE_WIN_SEC, IDLE_MIN_SEC, IDLE_REPEAT_DEFAULT_SEC,
 } from './constants.js';
@@ -524,6 +527,18 @@ async function tick() {
              标题后缀和 60 秒时长都不能写进曲库（写进去以后补查/展示全跟着错）。 */
           const prevTitle = isPreviewTitle(tr.title);
           const libTitle = stripPreviewTitle(tr.title);
+          /* 4.0.43（用户报障 2026-12-26）：队列项的 name 有时是下载文件名（`当年情….m4a`），
+             照着它写流水/聚合表就成了「文件名当歌名」。曲库里这条已有正名就直接换回来。 */
+          if (/\.(?:mp3|m4a|flac|wav|ape|ogg|aac|opus|wma)$/i.test(libTitle) && (tr.id || tr.hash || tr.songmid)) {
+            const kn = getTrack(src, { id: tr.id, hash: tr.hash, songmid: tr.songmid });
+            const knT = String((kn && kn.title) || '').trim();
+            const knA = String((kn && kn.artist) || '').trim();
+            if (knT && !/\.(?:mp3|m4a|flac|wav|ape|ogg|aac|opus|wma)$/i.test(knT)) {
+              tr.title = knT;
+              if (knA) tr.artist = knA;
+              tr.titleFromMpv = false;
+            }
+          }
           if (tr.titleFromMpv && tr.artistFromMpv && tr.title && tr.artist && !tr.mpvOnly) {
             const known = getTrack(src, { id: tr.id, hash: tr.hash, songmid: tr.songmid });
             const sameTitle = known && String(known.title || '').trim() === String(libTitle).trim();
@@ -676,8 +691,14 @@ async function tick() {
     }
 
     const keyChanged = !seg || seg.key !== key;
+    /* 4.0.43（用户报障 2026-12-26）：新起播的头 3 秒（REWIND_GUARD_SEC）不看「回跳」。
+       换源切歌那一瞬，ctlState 给的是「新歌身份 + 上一首的 time-pos」（队列下标已跳到新的一首、
+       MPV 还在放旧文件），建段时就把旧进度当成新歌起点；下一跳真起播进度≈1 秒，
+       被 REWIND_SEC 判成「拖回开头＝又放一遍」→ 一次起播写两行流水（实测两行差 1.07 秒）。
+       用 bornAt（真建段时刻），不用 startAt：5 分钟切段会把 startAt 重置，不该顺带封掉回跳判定。 */
+    const segYoung = !!seg && (t - Number(seg.bornAt || seg.startAt || 0)) < REWIND_GUARD_SEC * 1000;
     // 同一首、进度往回跳 → 又放了一遍（单曲循环重播、或他拖回开头）。这一遍必须重新算。
-    const rewound = !!(seg && !keyChanged && pt != null && seg.lastT != null && pt < seg.lastT - REWIND_SEC);
+    const rewound = !!(seg && !keyChanged && !segYoung && pt != null && seg.lastT != null && pt < seg.lastT - REWIND_SEC);
     /* 0.1.39（测试1）：这一段上一跳还在放。切歌/停下的那一跳的 gap 先记给**旧段**，
        以前 seg 先被换掉再 emit，最后这 10 秒会算到新歌头上，旧歌永远少一截。 */
     const priorPlaying = !!(seg && seg.playing === true);
@@ -718,6 +739,8 @@ async function tick() {
       const segId = isLocal ? '' : ((tr && tr.id) || pid || (src === 'netease' ? cachedId(title, artist) : ''));
       seg = {
         title, artist, key, startAt: t, sec: 0, t0: pt, lastT: pt, d: pd,
+        // 4.0.43：真正的建段时刻（5 分钟切段不重置）—— 回跳判定的保护窗口按它算。
+        bornAt: t,
         // 4.0.10：这一段有没有读到过进度。读到过 → 5 分钟只切时长、不算新的一遍。
         ptSeen: pt != null,
         id: segId,
@@ -750,6 +773,22 @@ async function tick() {
           const ms = Number(known && known.durationMs) || 0;
           if (ms > 0) seg.d = Math.round(ms / 1000);
         } catch { /* 曲库读不到不影响记时 */ }
+      }
+      /* 4.0.43（用户口径 2026-12-26）：起播那一刻就往「播放流水账」写一行 ——
+         记忆页「播放记录」读的就是这份（一行一次起播，只留最近 500 行）。
+         不在 flushPending 里写：那里攒够 120 秒才落盘，时间会偏差，短段还可能整段不留痕。
+         5 分钟切段会把 plogged 一起带过去，同一遍只写一行。 */
+      if (!seg.plogged) {
+        seg.plogged = true;
+        try {
+          playLogAppend({
+            at: new Date(seg.startAt).toISOString(),
+            t: seg.title, a: seg.artist, client: seg.client,
+            id: seg.id || '', sid: seg.sid || '',
+            dur: Number(seg.d) || 0,
+            qmid: seg.songmid || '', qmmid: seg.mediaMid || '',
+          });
+        } catch { /* 写不成不影响记时 */ }
       }
       // 只有网易云的歌才值得去查网易云 id；酷狗/MPV 的歌查了也是错号
       if (!seg.id && src === 'netease') {

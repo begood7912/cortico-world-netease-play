@@ -45,6 +45,15 @@ export const GATE_WIN_SEC = 25;
 /** 进度往回跳超过这么多秒，判成「又放了一遍」。 */
 export const REWIND_SEC = 5;
 
+/**
+ * 4.0.43（用户报障 2026-12-26）：新起播的头几秒不看「回跳」。
+ * 换源切歌那一瞬 ctlState 给的是「新歌身份 + 上一首的 time-pos」（队列下标已跳到新的一首，
+ * MPV 还在放旧文件），采集器建段时把旧进度当成新歌起点；下一跳真起播进度≈1 秒，
+ * 被 REWIND_SEC 判成「拖回开头＝又放一遍」，于是一次起播写了两行流水（实测两行差 1.07 秒）。
+ * 这个窗口必须大于 2 个采样周期（SAMPLE_MS = 1 秒，下一跳在 1.0~1.1 秒才到），取 3 秒。
+ */
+export const REWIND_GUARD_SEC = 3;
+
 /** 安静判定：连续没放歌多久算安静；提过一次后隔多久再提。 */
 export const IDLE_MIN_SEC = 60;
 export const IDLE_REPEAT_DEFAULT_SEC = 3600;

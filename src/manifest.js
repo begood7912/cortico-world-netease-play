@@ -83,6 +83,7 @@ export const MANIFEST = [
   { id: 'lyricwin', layer: 'L3', status: 'current', kind: 'mixed', endpoints: ['proc'], entry: ['lyricfeed.js', 'lyricstore.js', 'lyricwin.js'], affects: ['panel'], note: '桌面歌词窗：按当前曲目/进度投递歌词（feed）、按歌名+歌手落盘缓存（store）、窗的起停与文字/主题（win，PowerShell 进程）' },
   { id: 'store', layer: 'L3', status: 'current', kind: 'internal', entry: ['store.js', 'vecstore.js', 'vecwarm.js'], affects: ['panel', 'chain', 'cards', 'reco'], note: 'data 路径唯一出处：state / cache / log 三类，文件名不变，只收口路径；vecstore.js 是 3.0.15 的向量持久库与控制台（songvec.jsonl + 榜单快照/历史 + 只算差额的预热），也走 cachePath；vecwarm.js（4.0.27）是「全部向量化」——扫三源全部榜快照分块补齐、进度写 vecwarm.json，并在每轮拉榜后按开关自动补差额' },
   { id: 'prune', layer: 'L3', status: 'current', kind: 'internal', entry: ['prune.js'], affects: ['panel', 'account'], note: '垃圾流水清理：某条听歌记录解析不到 id 累计 20 次 → 从 listening.jsonl 删掉那条，派生缓存一并清掉，不拉黑（记录没了自然不再查）' },
+  { id: 'playlog', layer: 'L3', status: 'current', kind: 'internal', entry: ['playlog.js'], affects: ['panel'], note: '4.0.43（用户口径 2026-12-26）逐次播放流水账 data\\play-log.jsonl：一行一次起播，只留最近 500 行、写满压成最新 500 行（轮流写）；记忆页「播放记录」的数据源，「这首歌历史上几次」仍取聚合表 listen-stats.json 的 listens' },
 
   // L4 基础层
   { id: 'constants', layer: 'L4', status: 'current', kind: 'internal', entry: ['constants.js'], affects: AFFECTS.slice(), note: '全部数值常量；采样 10 秒与切歌 10 秒并排放' },

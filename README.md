@@ -11,7 +11,7 @@ Coopanion 的一个 World 插件（`kind: world`，`api: 6`）：让大肥鱼帮
 
 **四个音源**：网易云 / 酷狗 / QQ 音乐 / 汽水音乐。榜单、跨平台涨跌、搜歌（每次凑满 12 条）、卡④ 评论与卡② 留言数都按“哪个源听的就查哪个源”。
 
-当前版本号只在 `package.json` 里维护，本文件和其它文档都不写死版本。安装步骤见下，发布流程见 `PUBLISH.md`。
+当前版本号只在 `package.json` 里维护，本文件和其它文档都不写死版本。安装步骤见下，发布流程见仓库里的 `PUBLISH.md`。
 
 ## 安装（一句话版）
 
@@ -30,7 +30,7 @@ Coopanion 的一个 World 插件（`kind: world`，`api: 6`）：让大肥鱼帮
 2. 点「重启进程」→「我的 World」里「陪听」点电源**激活**
 3. 面板设置页填歌单名/ID，确认 `cdpPort=9229`
 
-详细步骤、可选组件、逐条排错见 **`PUBLISH.md`（发布/安装说明）** 与 **`INSTALL.md`（给 AI 照做的完整装法）**。
+详细步骤、可选组件、逐条排错见仓库里的 **`PUBLISH.md`（发布/安装说明）** 与 **`INSTALL.md`（给 AI 照做的完整装法）**。
 
 ## 它做什么
 
@@ -148,7 +148,7 @@ webui/            客户端面板（panel.js + panel.css）
 
 ## 安装（详细）
 
-公开版本直接从 npm 装：`cortico-world-netease-play`（步骤如下，含一句话让 AI 代装的说法，见 `PUBLISH.md`）。
+公开版本直接从 npm 装：`cortico-world-netease-play`（步骤如下，含一句话让 AI 代装的说法，见仓库里的 `PUBLISH.md`）。
 开发/离线场景才用本地目录：`data\extensions\` 里 `pnpm add <包目录绝对路径>`（或设置页「手动安装」填路径）→
 `config.json` 的 `worlds.netease-play.enabled = true` → 重启 Coopanion。
 `world-owners.json` 由宿主加载成功后自己维护，一般不用手写。需要改本机路径常量时看 `INSTALL.md` §5。
@@ -173,7 +173,7 @@ node local\_scratch\_t_pool5.mjs          # 评论池 5 条、每遍 5 选 1、�
 （清单见 `local\_scratch\README.md`）。跑之前会自动把会被写到的数据文件备份到 `_scratch\_guard\`，
 跑完还原，不会把本机曲库和听歌流水写脏。
 
-发布流程（含这些命令的完整顺序）见 `PUBLISH.md`。
+发布流程（含这些命令的完整顺序）见仓库里的 `PUBLISH.md`。
 
 
 

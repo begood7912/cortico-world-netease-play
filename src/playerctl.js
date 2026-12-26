@@ -885,7 +885,9 @@ async function curVolumeOf(needs) {
         }
         let r = null;
         for (const nm of names) {
-          r = await playOnBackend(cfg, { ...q, name: nm }, q.by || 'user', 'kugou-client');
+          /* 4.0.42（用户口径 2026-12-25）：队列自动切下一首不算「点歌」——
+             账本只该记用户开口点的那一下，不然点击次数会远超播放次数。 */
+          r = await playOnBackend(cfg, { ...q, name: nm }, 'auto', 'kugou-client');
           if (r && r.ok) break;
         }
         kgCache = { at: 0, data: null };
@@ -1048,7 +1050,10 @@ export async function refillCurrent(cfg, meta = {}) {
     /* 4.0.37：查回来的「权威名」必须跟 MPV 这次报的歌名是同一首才收 ——
        id/hash 在切歌那一瞬可能还指着上一首，直接采用就会把上一首的名字贴到新曲上
        （用户 2026-12-21 说的「有时动了歌名歌手没变」就是这一条）。 */
-    const refTitleNow = mpvio.cleanMpvTitle(md && md.title) || str(ident.title);
+    /* 4.0.43（2026-12-26 用户口径「不再相信 MPV」）：拿哪一份当比对基准也按同一条来 ——
+       本机记录（队列名）优先，然后是身份结论；MPV 的 metadata 只兜底。 */
+    const refTitleNow = mpvio.cleanMpvTitle(str(cur && cur.title)) || str(ident.title)
+      || mpvio.cleanMpvTitle(md && md.title);
     if (ident.id || ident.hash) {
       const rec = getTrack(ident.source, { id: ident.id, hash: ident.hash });
       const okName = (v) => mpvio.cleanMpvTitle(v);

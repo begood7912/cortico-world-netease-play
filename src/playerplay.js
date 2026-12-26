@@ -267,7 +267,8 @@ export async function playOnce(cfg, s, by, backendId, opts = {}) {
         logPlay({ ev: 'local.file', backend: backendId, title, artist, file: hit.file });
         /* 2026-12-08：本地文件这条路以前直接 return，账本和「安静」状态都跳过了 ——
            用本机文件放歌时点歌次数永远是 0。记账口径与远端那条完全一致。 */
-        if (by === 'user' || by === undefined) {
+        /* 4.0.42（用户口径 2026-12-25）：与远端那条同一口径 —— 只记用户开口点的。 */
+        if (by === 'user') {
           try {
             recordPick({
               songId: id || hash || mixSongId || str(carried.songmid),
@@ -449,7 +450,10 @@ export async function playOnce(cfg, s, by, backendId, opts = {}) {
       /* 4.0.0：账本记干净歌名 —— 试听片段会带「（试听 60 秒）」后缀，那是给人看的，
          记进账本就是一条永远对不上的名字。 */
       const bookTitle = stripPreviewTitle(out.title) || out.title;
-      if (by === 'user' || by === undefined) {
+      /* 4.0.42（用户口径 2026-12-25）：只有「用户开口点的那一下」才记点歌次数 ——
+         程序自己续播（队列切下一首）、重试、暂停继续都不算（以前把 `by === undefined`
+         也算成用户点，内部调用就能把同一首刷成几十次）。 */
+      if (by === 'user') {
         // #30/#37/#40：记账带音源 + 各家专用 id（酷狗 MixSongID，网易云 songId）
         try { recordPick({ songId: pickedId, name: bookTitle, artist: out.artist, client: backendId }); } catch { /* 记账失败不影响播放 */ }
       }

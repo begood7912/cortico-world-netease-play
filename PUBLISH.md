@@ -131,6 +131,17 @@ D:\Dev\node\node.exe local\_scratch\_t_qqfind.mjs       # 直接跑单个
 
 `_t_all.mjs` 只看退出码，不用逐个人眼判；默认组跑前会把会被写到的数据文件备份到 `_scratch\_guard\`、跑完还原。
 
+**自检里的两个假失败（2026-12-25 发 4.0.41 踩过，别当产品 bug 查）**
+
+1. **报「酷狗登录已失效（会员到 X 仍有效）」先怀疑脚本没传真实配置。** 账号态不在 `data\` 里，而在宿主
+   `D:\Programs\Coopanion\data\home\companion\config.json` 的 `worlds['netease-play']` 子树
+   （`kugouUserid` / `kugouToken` / `qqUin` 全在那）。拿 `{}` 去调 `kugouUrl(cfg, …)` 必然判「没登录」，
+   于是 8 首里 7 首假失败。`_t_link_time.mjs` 已改成读这份真实子树，并给汽水/网易云/酷狗都加了 6000ms 超时。
+2. **探针打完要 `process.exit(0)`。** 改成传真实配置后取链全都会成功，汽水/酷狗会留下常驻句柄
+   （解密代理、连接池），node 进程打完不退出，`_t_all` 就按 120s 上限判成
+   `TIMEOUT(killed SIGTERM @120000ms)` —— 这不是慢，是没退。看到 TIMEOUT 先查脚本有没有 exit，
+   再去看耗时。
+
 ### 2. 升版本号
 
 **版本号只在 `package.json` 里维护**——README / PUBLISH / INSTALL 一律不写死版本（写死了就会像 0.1.15 那次一样对不上真实版本）。
@@ -140,6 +151,12 @@ D:\Dev\node\node.exe local\_scratch\_t_qqfind.mjs       # 直接跑单个
 ```
 
 ### 3. 出包 + 发布（默认直发）
+
+> **本文件不进发布包（4.0.42 起，用户口径「发版工作不公布出去」）**
+> `PUBLISH.md` 已从 `package.json` 的 `files` 白名单和 `tools\make-package.mjs` 的 `DOCS` 里去掉，
+> npm 包里只留 README / INSTALL / CHANGELOG / ENV_PROMPT / `docs/日志规则.md`。README、INSTALL 里
+> 提到它的地方改成「仓库里的 `PUBLISH.md`」。别再从 npm 包内容里检查本文件是否存在（`make-package`
+> 的 155→156 文件数变化就是这个原因）。
 
 **先出包，别再直接从仓库 publish**——日志不再剥离（发布包与开发包同一套：全部日志集中进 `data/log/app.log`，只留 4 天，规则见 `docs/日志规则.md`）。出包仍走脚本：
 
@@ -167,8 +184,22 @@ D:\Dev\node\npm.cmd publish dist\cortico-world-netease-play-<版本>.tgz --userc
 | 4.0.25 | `npm publish` 直发 | 2026-12-10 08:57Z / 16:57 | 12.x |
 
 两次都是「一条命令、没要验证码、没走网页」。注意服务端返回的是 `PUT … 202 Accepted`，
-CLI 会打「being processed and may take a few minutes」——**这不是失败**，实测约 1–3 分钟后
-`dist-tags.latest` 才变，别急着重发（重发会撞版本，报版本已存在）。
+CLI 会打「being processed and may take a few minutes」——**这不是失败**。
+
+**202 之后：等，别轮询、别重发（2026-12-25 发 4.0.41 实测）**
+
+- 入库延迟按**5–10 分钟**估（直发正常就是这个量级；2026-12-25 那天的 4.0.41 偏慢，约 15 分钟才生效）。
+  所以正确做法是：**看到 `+ 包名@版本` 就当已提交，先去做源码提交/tag/Release，回头只看一次
+  `dist-tags.latest`**；别隔几十秒轮询，更别在前几分钟就判「没发上去」。
+- **中间不要重发。** 版本已在处理或被暂存时重发必然报
+  `E409 Conflict - Cannot publish over previously staged version "x.y.z"`；这不是失败信号，
+  也别据此去 stage 流程或改版本号，继续等它自己入库。
+- 核对用 registry 直查（绕过 npm 本地缓存）：
+  ```powershell
+  curl.exe -s -o NUL -w "%{http_code}" "https://registry.npmjs.org/cortico-world-netease-play/<版本>"
+  curl.exe -s "https://registry.npmjs.org/cortico-world-netease-play" | % { (ConvertFrom-Json $_).'dist-tags' } | ConvertTo-Json -Compress
+  ```
+  `npm view` 也会走缓存，服务端已入库但 `npm view` 还报旧版本时以 registry 直查为准。
 
 - 直发报 `E403 E_STAGE_REQUIRED` 才退到暂存：`npm stage publish --userconfig=… --registry …`，
   成功打印 `has been staged with id <uuid>`、`status: validating`，再去网页 Approve。

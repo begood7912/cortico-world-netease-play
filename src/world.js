@@ -12,7 +12,7 @@ import { syncEnvPromptCopy } from './envprompt.js';
 // 4.0.0：本机 HTTP 接口（给 doubao.link 上的「陪听记忆」网页版用）
 import { startWebApi, noteCfg } from './webapi.js';
 // 0.2.53：启动时把 MPV 的播放模式补一遍（默认随机）—— MPV 常驻，光等 ensureRunning 等不到
-import { ensureMode as ensureMpvMode, startIdleWatch, stopIdleWatch, current as mpvCurrent, quitMpv, setKeepAlive as setMpvKeepAlive, setUrlProvider as setMpvUrlProvider, startWheel as startMpvWheel, stopWheel as stopMpvWheel, insertMeta as mpvInsertMeta } from './mpvio.js';
+import { ensureMode as ensureMpvMode, startIdleWatch, stopIdleWatch, current as mpvCurrent, quitMpv, setKeepAlive as setMpvKeepAlive, setLoudNorm as setMpvLoudNorm, applyLoudNormNow, setUrlProvider as setMpvUrlProvider, startWheel as startMpvWheel, stopWheel as stopMpvWheel, insertMeta as mpvInsertMeta } from './mpvio.js';
 import { resolveQueueUrl } from './playerplay.js';
 import { startSampler, stopSampler, setAnnouncer, setWarmer, setLikeSayer, setCommentSayer, setIdleSayer, setIdleSec, setIdleRepeat, setIdleAnchor, setChainGate, idleSecs, lastPlayedAt, lastTrack, readListens } from './listening.js';
 import { refresh as refreshOllama, refreshCloud, setCloudHint, cloudCfgOnDisk, cloudModelNames, EMBED_KIND, CHAT_KIND, MODEL_SOURCE_KIND, VRAM_MODE_KIND, hasModel } from './ollama.js';
@@ -759,6 +759,10 @@ export class NeteasePlayWorld {
     /* 3.0.20（用户口径）：MPV 随不随宿主动作，由设置页那个开关决定（默认常驻）。
        常驻时宿主退出不带走它，空闲自杀也一起关掉。 */
     setMpvKeepAlive(c.mpvKeepAlive !== false);
+    /* 4.0.43（用户口径 2026-12-26）：响度归一也照设置灌一次 —— 常驻 MPV 还活着时当场换滤镜，
+       没在跑就只记口径，下次起播按 `--af=` 带上。 */
+    setMpvLoudNorm(c.mpvLoudNorm === true);
+    applyLoudNormNow().catch(() => {});
     // 0.2.55（用户口径）：空闲 10 分钟把 MPV 收掉，下次点歌再起（活着就复用，不新开）
     startIdleWatch();
     /* 3.0.20（用户口径）：MPV 的播放列表由我们控 —— 事件驱动地维护

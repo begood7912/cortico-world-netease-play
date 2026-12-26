@@ -104,6 +104,10 @@ export const SETTING_SCHEMA = Object.fromEntries([
      去掉 = 回到 3.0.17 的口径，宿主一停就把 MPV 一起收掉。
      MPV 早就跟宿主目录脱钩（detach.js 给独立 cwd + 干净 env），常驻也不会锁 resources。 */
   def('mpvKeepAlive', 'bool', true, { group: 'chain', affects: ['chain', 'panel'] }),
+  /* 4.0.43（用户口径 2026-12-26）：播放时统一音量（响度均衡）。
+     只对 MPV 四档生效（loudnorm 滤镜挂进 mpv 的音频链），客户端那两档插不进去。
+     A/B 实测：原声换歌差 4.8~11.2 dB，开了以后 0.03~0.9 dB。默认关（多花一点 CPU）。 */
+  def('mpvLoudNorm', 'bool', false, { group: 'chain', affects: ['chain', 'panel'] }),
 
   // 听歌（music）
   def('playlist', 'str', '', { group: 'music', affects: ['account', 'chain'] }),

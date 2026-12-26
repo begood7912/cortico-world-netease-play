@@ -77,6 +77,21 @@ let idleTimer = null;
 let keepAlive = true;
 export function setKeepAlive(on) { keepAlive = on !== false; }
 export function keepAliveOn() { return keepAlive; }
+
+/* 4.0.43（用户口径 2026-12-26）：响度归一（EBU R128）—— 只挂在 MPV 这一侧。
+   设置页「播放器」卡的「播放时统一音量（响度均衡）」开关（`mpvLoudNorm`），
+   只管 MPV 网易云 / 酷狗 / QQ / 汽水 四档；网易云、酷狗客户端那两档插不进去。
+   A/B 实测（音量 60、同一段 12 秒）：原声两首差 4.8~11.2 dB；loudnorm 后 0.03~0.9 dB；
+   dynaudnorm 默认最大增益只有 10 dB，轻的那首补不满（差 7.6 dB），所以选 loudnorm。
+   注意：loudnorm 内部升到 192 kHz 处理（输出也跟着变 192 kHz），比不加滤镜多花一点 CPU。 */
+const LOUDNORM_AF = 'loudnorm=I=-16:TP=-1.5:LRA=11';
+let loudNorm = false;
+export function setLoudNorm(on) { loudNorm = on === true || on === 'true' || on === 1; return loudNorm; }
+export function loudNormOn() { return loudNorm; }
+/* 已知「那只 mpv 上现在是哪个 af」—— 起进程时写、改开关时写、复用旧进程前拿它比对。
+   null = 不知道（刚启动宿主 / 进程刚被换掉），这时复用前先无条件推一次。
+   为什么不读 mpv 的 `af` 属性：实测 idle 或没音轨时 get_property af 返回空，比不出来。 */
+let afOnProc = null;
 /** 任何「有意图的操作」都算活动：起播、入队、暂停、切歌、调音量、切模式。 */
 function touch() { lastActiveAt = Date.now(); }
 export function idleKillMs() { return IDLE_KILL_MS; }
@@ -270,7 +285,12 @@ export function cleanMpvTitle(v) {
      以前漏过去了，面板就显示成长长一串「乱码」。带 vkey/guid 查询串的一律当文件名挡掉，
      让 status() 用队列里的真歌名兜底。 */
   if (/[?&](?:vkey|guid)=/i.test(t)) return '';
-  if (/\.(?:mp3|m4a|flac|ogg|ape|aac)(?:\?|$)/i.test(t) && t.length > 28) return '';
+  /* 4.0.43（用户报障 2026-12-26）：汽水的本地代理 URL 把歌名放在路径末段（见 qishui.js），
+     歌名里带「 / 」时（《当年情 - Live in Hong Kong / 1989-1990》），mpv 会把 URL 解码后
+     按 / 切，只把最后一段「1989-1990.m4a」当 media-title 报上来。以前这条只拦 t.length > 28
+     的长名字，15 个字符的「1989-1990.m4a」漏过去，压掉了队列里的正名，流水/聚合表就记成文件名。
+     现在只要以音频扩展名结尾一律当「MPV 没给歌名」，让队列（本机记录）的真名兜底。 */
+  if (/\.(?:mp3|m4a|flac|ogg|ape|aac)(?:\?|$)/i.test(t)) return '';
   if (/%2f/i.test(t) && /\.mp3(?:$|\?)/i.test(t)) return '';
   /* 2026-12-06（用户实际碰到的）：酷狗/QQ 那些「资源库」出来的 mp3/m4a，
      文件自带的是发行方的内部名，不是歌名 —— 形如 `2918406.china.female`
@@ -603,6 +623,18 @@ export async function ipc(commands, timeoutMs = 3000) {
   }
 }
 
+/** 4.0.43：正在跑的那只 mpv 当场换音频滤镜（`af` 是选项属性，改完立刻重建音频链）。
+    没在跑就什么都不做 —— 下次起播会按 `--af=` 带上。返回是否真的发出去且没报错。 */
+export async function applyLoudNormNow() {
+  const s = await statusRetry();
+  if (!s) return false;
+  try {
+    const r = await ipc(['set_property', 'af', loudNorm ? LOUDNORM_AF : ''], 2500);
+    if (!(r && r.error)) afOnProc = loudNorm ? LOUDNORM_AF : '';
+    return !(r && r.error);
+  } catch { return false; }
+}
+
 /** 读一组属性（数组），返回 {pause, mediaTitle, timePos, duration, volume, idle} */
 export async function status() {
   const get = async (prop) => {
@@ -677,7 +709,14 @@ export async function status() {
     ok: true,
     pause: pause === true,
     playing: pause !== true && idle !== true,
-    title: cleanMpvTitle(title) || curTitle,
+    /* 4.0.43（用户口径 2026-12-25 定稿，2026-12-26 重申「不再相信 MPV」）：
+       歌名只认本机记录 —— 队列里那一份（它是各源搜索/取回后灌进去的正名）。
+       MPV 自己报的 media-title 一律只当兜底（队列空 / 队列项还没对上时），
+       并且只用于「位置对位」（上面按 mpv 名找唯一同名片挪下标）。
+       以前是 mpv 优先：汽水代理 URL 末段被 mpv 解码按 / 切，报上「1989-1990.m4a」，
+       就把队列里的《当年情…》盖掉了 —— 卡片先对后错、流水记成文件名，都是一个原因。
+       这条对四个 MPV 档（网易云/酷狗/QQ/汽水）一视同仁，不按源分叉。 */
+    title: curTitle || cleanMpvTitle(title),
     timePos: Number(timePos) || 0,
     duration: Number(duration) || 0,
     volume: Number(volume) || 0,
@@ -748,6 +787,7 @@ async function killRecordedMpv() {
   try {
     process.kill(pid);
     clearPid(pid);
+    afOnProc = null;
     return { ok: true, killed: [pid] };
   } catch (e) {
     return { ok: false, killed: [], error: String((e && e.message) || e) };
@@ -762,6 +802,15 @@ async function alignExisting(s, { alignQueue = false } = {}) {
       await ipc(['set_property', 'volume', state.volume], 2000);
     }
   } catch { /* 设不上就按它自己的，不影响出声 */ }
+  /* 4.0.43：复用旧那只 mpv 时，把响度归一也拉回当前设置 ——
+     它可能是开关关着的时候起的，或者上一轮开关状态不同（宿主刚启动时 afOnProc 还是 null，先推一次）。 */
+  try {
+    const wantAf = loudNorm ? LOUDNORM_AF : '';
+    if (afOnProc !== wantAf) {
+      const r = await ipc(['set_property', 'af', wantAf], 2000);
+      if (!(r && r.error)) afOnProc = wantAf;
+    }
+  } catch { /* 设不上不影响出声 */ }
   try {
     const wantMode = readMode();
     if (String(s.mode || '') !== wantMode) await setMode(wantMode);
@@ -810,6 +859,9 @@ async function ensureRunning(volume, restore = true, alignQueue = false) {
     '--audio-display=no',
     '--terminal=no',
     '--no-border',
+    /* 4.0.43（用户口径 2026-12-26）：响度归一开着就把 loudnorm 挂进音频链。
+       起进程时带上，播放中改开关走 `af` 属性（applyLoudNormNow）。 */
+    ...(loudNorm ? [`--af=${LOUDNORM_AF}`] : []),
     // 起播音量给个下限：传 0 会让 mpv 静音启动，看起来像"没声"的 bug（真静音走 mute）
     `--volume=${Math.max(5, Math.min(100, Number(volume) || state.volume))}`,
     '--ytdl=no',
@@ -827,6 +879,8 @@ async function ensureRunning(volume, restore = true, alignQueue = false) {
        不继承宿主 Electron 的 `resources\app`（否则进程一直锁着 resources，
        Coopanion 升级改名必失败）；环境也剥掉 ELECTRON_* 那套。 */
     const child = spawn(mpvExe(), args, detachOpts(mpvHome()));
+    /* 4.0.43：新起的这只身上是什么 af，记下来给下次复用比对用。 */
+    afOnProc = loudNorm ? LOUDNORM_AF : '';
     // 0.2.56：自己记 pid —— 以后要杀就是 process.kill 一下，不用再去问系统「哪只是我们的」。
     if (child && child.pid) writePid(child.pid);
     /* 4.0.40（用户口径）：不再让 mpv 把 verbose 流水写进 `mpv.log`
@@ -1369,6 +1423,7 @@ export async function quitMpv(reason = 'idle') {
     clearPid(pid);
   }
   state.startedAt = 0;
+  afOnProc = null;
   return { ok: true, reason, killed };
 }
 

@@ -9,6 +9,9 @@ import { join } from 'node:path';
 import { runProc, payloadOf, parseLastJson, logParseFail, nodeExe, PY_DIR, PYTHON, WORK_DIR } from './proc.js';
 
 const RECORD_SCRIPT = join(PY_DIR, 'record_pick.py');
+/* 4.0.42：点歌记账去重窗口 —— 同一首在这段时间内重复起播只算一次点歌。 */
+const PICK_GAP_MS = 60 * 1000;
+const PICK_GAP = new Map();
 
 export async function fastPlay({
   // 0.1.21（用户口径「有 id 只走快路径」）：4.5 秒一刀切 → 分段预算之后，
@@ -82,6 +85,15 @@ function runRecord(payload) {
 }
 
 export function recordPick({ songId, name, artist, client } = {}) {
+  /* 4.0.42（用户口径 2026-12-25）：同一首（同 client + 同 id）短时间内反复起播
+     （队列续播、循环、暂停继续、失败重试、程序批量跑测试）只记一次点歌。
+     不这么挡的话，「点击次数」会被同一个 id 刷爆 —— 本机库里有 82 次挤在同一分钟的。 */
+  const key = `${String(client || '')}|${String(songId || '') || `${String(name || '')}|${String(artist || '')}`}`;
+  const now = Date.now();
+  const prev = PICK_GAP.get(key) || 0;
+  if (now - prev < PICK_GAP_MS) return;
+  PICK_GAP.set(key, now);
+  if (PICK_GAP.size > 5000) PICK_GAP.clear();
   runRecord({ songId: songId || '', name, artist: artist || '', client: client || '' });
 }
 

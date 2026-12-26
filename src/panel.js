@@ -48,6 +48,8 @@ import { pickSongs, parseWant } from './pick.js';
 /* 4.0.23（用户口径）：音乐搜索页照「陪听记忆」那套布局重做、主作用是看榜 ——
    需要三家的榜目录，以及「按 id 现取任意一个榜」 */
 import { chartIdsOf, chartSourceOf } from './chart.js';
+/* 4.0.43（用户口径 2026-12-26）：记忆页「播放记录」= 逐次播放流水账（只留最近 500 行）。 */
+import { recent as playLogRecent, ver as playLogVer } from './playlog.js';
 import { chartCatalogLive } from './chartcat.js';
 import { catCoverDataUrl, coverDataUrls } from './chartcovers.js';
 import { compareSnap, ensureSnap, snapStatus, snapshotAllCharts } from './chartsnap.js';
@@ -698,6 +700,28 @@ async function rankSnapshot(limits = { rankTracks: 100, rankArtists: 30 }, cfg =
     totalRequests: songs.reduce((sum, s) => sum + s.count, 0),
     totalListens: listens.totalListens,
     totalListenSec: listens.totalSec,
+    /* 4.0.43（用户口径 2026-12-26）：记忆页「播放记录」= 逐次播放流水账 ——
+       一行一次起播（同一首播两次就是两行），最近的在前，只留 500 行。
+       每行带出这首歌历史上的总次数（聚合表 listens，含 12-06 停写流水之前那段），
+       所以「次数」会大于这首歌在列表里出现的行数，这是正常口径。 */
+    plays: (() => {
+      try {
+        const byKey = new Map(songs.map((s) => [`${s.title}|${s.artist}`.toLowerCase(), s]));
+        return playLogRecent(500).map((p) => {
+          const hit = byKey.get(`${String(p.t || '').trim()}|${String(p.a || '').trim()}`.toLowerCase());
+          return {
+            at: String(p.at || ''),
+            title: String(p.t || ''),
+            artist: String(p.a || ''),
+            client: String(p.client || ''),
+            id: String(p.id || ''),
+            sid: String(p.sid || ''),
+            dur: Number(p.dur) || 0,
+            listens: hit ? (Number(hit.listens) || 0) : 0,
+          };
+        });
+      } catch { return []; }
+    })(),
     listened: listens.exists === true,
     /* 4.0.18：首次升级正在重放老流水，前端要显示「正在整理历史记录」而不是空白榜单。 */
     migrating: listens.migrating === true,
@@ -2145,6 +2169,9 @@ export async function panelInvoke(cfg, panel, method, args, ctx, worldIn) {
         if (st && Array.isArray(st.queue)) {
           for (const x of st.queue) if (x && !x.cover) x.cover = cachedCover(x.title, x.artist);
         }
+        /* 4.0.43c（用户口径 2026-12-26）：把流水的版本号搭在 3 秒一跳的 ctlState 上 ——
+           前端只要看到它变了就说明「流水又多了一条」，直接重取快照，不再靠切歌去猜动作。 */
+        if (st) st.playVer = playLogVer();
       } catch { /* 补不上就用首字 */ }
       return st;
     }
