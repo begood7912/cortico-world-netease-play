@@ -1,5 +1,22 @@
 # Changelog
 
+## 4.0.43 — 2026-12-26 · 接力点歌：只放一首才让它接，放多首（歌单/榜单/歌手全部）一律关掉这一轮
+
+**用户口径原话**：那个歌单之类的东西，因为一下加了几百首，这个接力点歌肯定要关掉；如果说播放一首，播放一首的话接力点歌就不关，就是说只要大于一首接力点歌都关掉。
+
+### 用户报障：叫放「民谣」这类曲风歌单以后，接力点歌自己开了
+
+- **现象**：点了曲风歌单（几百首排队），过一会儿面板显示接力在跑、还往队列里塞推荐歌。
+- **现场（`data\log\app.log` + `data\chain.json`）**：06:04:07 接力投了一首《有我呢》（那一刻 base 是《我的电动车》）；06:04:25 才识别到「放点民谣听一下」→ 曲风歌单起播《往后余生》，此后 `chain.json` 的 base 变成《往后余生》、`origin` 仍是 `her-offer`，接力继续往下递。
+- **根因**：放整张歌单（`startPlaylistPick`：曲风/热歌/歌手歌单，含面板「歌单页播放全部」「榜单播放全部」「歌手全部」）只负责起播，**既没 `beginUserTakeover()` 也没标「他自己点的」**，跟点单曲那条路不一致。于是上一轮 `her-offer` 的接力以为「他切走了」，而 MPV 档有「断了就接回来」的 recover 分支（`world.js` 的 `recoverable` 含 `not-hers`，条件正好是「origin 还是 `her-offer`」）→ 自动接回来，base 换成歌单里正在放的那首，接着从推荐里往歌单中间插歌。
+- **改法（按用户口径「>1 首一律关掉」）**
+  1) `src\tools.js` 的 `startPlaylistPickOnce`：起播前 `stopSpeaking()` + `beginUserTakeover()`；起播成功后 `markOrigin('user-ask', 第一首)`。
+  2) `src\tools.js` 的批量点歌（`netease_do` 一次给多首）：新增 `manySongs`（歌名非空的条数 > 1），`manySongs` 时同样掐接力并标 `user-ask`，来源判定写 `((randomTakeover || acceptOffer) && !manySongs) ? 'her-offer' : 'user-ask'`。
+  3) `src\tools.js` 的随机「随便来几首」：只有 `songs.length <= 1` 才按 `aiRandomChain` 接管（原来「来几首」也会把接力打开）。
+  4) `src\panel.js` 新增 `closeChainForBatch(first)`（`beginUserTakeover` + `markOrigin('user-ask')`），接在歌单页「播放全部」、榜单「播放全部」、歌手「全部播放」三处，`> 1` 首才调；单首点播一个字节不动。
+- **只放一首时照旧**：她递的那首（`her-offer`）继续往下接、他自己点的那首（`user-ask`）照旧收场 —— 这条没改。
+- **设置一个字都不动**（用户追加口径：「只关这一轮，设置还是默认的」）：删掉随机「来一首」那条里偷偷 `c.chainPick = true` + `persist({ chainPick: true })` 的写法 —— 以前 AI 随机放一首就把设置页的「接力点歌」拨开了。现在随机单首只在开关本来就开着时才按 `her-offer` 接着接，开关关着就跟着关；回执文案也从「并自动开启接力点歌」改成「接力点歌接着往下接（设置没动）」。
+
 ## 4.0.42 — 2026-12-25 · 记忆页点歌恢复旧规则（整行=当前源，音源格/时间格=点的那一家）
 
 > 说明：4.0.41 当天已发布，本版两件事：① 记忆页点歌语义回退到旧规则；② `PUBLISH.md`（内部发版手册）不再进 npm 包，`README.md` / `INSTALL.md` 里的指向改成「见仓库里的 `PUBLISH.md`」。

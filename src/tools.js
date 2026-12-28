@@ -123,6 +123,13 @@ async function startPlaylistPickOnce(c, got, opts = {}) {
     });
   }
   const backend = `mpv-${got.src}`;
+  /* 4.0.43（用户报障 2026-12-26）：「叫他播放什么民谣之类的以后，接力点歌自动打开了」。
+     放整张歌单（曲风 / 热歌 / 歌手歌单）是他自己的动作，得跟点单曲一样先把接力掐掉 ——
+     否则上一轮 `her-offer` 的接力会以为「他切走了」→ MPV 档的 recover 又把它接回来、
+     base 换成歌单里的这首，接着就往下递推荐歌，看着就是接力自己开了。
+     掐完再照旧在起播成功后标 `user-ask`（这一轮有 base，闸判「不是她的歌」→ 收场）。 */
+  try { stopSpeaking(); } catch { /* 没在播就无所谓 */ }
+  try { beginUserTakeover(); } catch { /* 标记失败就靠下面那次 markOrigin */ }
   let first = null;
   let firstTitle = '';
   let usedIdx = 0;
@@ -177,6 +184,12 @@ async function startPlaylistPickOnce(c, got, opts = {}) {
     }
     return { ok: false, message: `前 ${tried} 首都没放出来（${why}），换一句话再喊我一次。` };
   }
+  /* 起播成功：把这一轮标成「他自己点的」（user-ask）—— 接力闸见到的就是「不是她的歌」，正常收场，
+     不会再从推荐里往歌单中间塞歌。 */
+  try {
+    const f0 = got.songs[usedIdx] || {};
+    markOrigin('user-ask', { name: firstTitle || String(f0.name || f0.title || ''), artist: String(f0.artist || '') });
+  } catch { /* 标记失败不影响播放 */ }
   const picked = got.songs.slice();
   const rest = got.rest.slice();
   HOT_BATCH = {
@@ -1106,16 +1119,18 @@ export function makeTools(world) {
           songs = picks;
           randomPick = true;
           // aiRandomChain 关着 = 「别顺手接管接力」；歌照样放，只是不把接力打开
-          if (c.aiRandomChain !== false) {
-            randomTakeover = true;
-            if (c.chainPick === false) {
-              c.chainPick = true;
-              const p = world && world.ctx && typeof world.ctx.persist === 'function' ? world.ctx.persist : null;
-              if (p) { try { p({ chainPick: true }); } catch { /* 存不下也照旧接 */ } }
-            }
+          /* 4.0.43（用户口径 2026-12-26）：①「播放一首，接力点歌就不关；只要大于一首，接力点歌都关掉」——
+             随机「来几首」按批量处理 → 不接管接力（歌照放，接力这一轮收场）。
+             ②「只关这一轮的接力，设置不动」—— 要接管时**不再把设置里的 `chainPick` 写成 true**
+             （以前会偷偷把开关拨开）；开关本身关着就照开关走（闸那边直接判 off）。 */
+          if (c.aiRandomChain !== false && songs.length <= 1) {
+            randomTakeover = c.chainPick !== false;
           }
         }
         if (!songs.length) return '没给歌名。';
+        /* 4.0.43（用户口径 2026-12-26）：**大于一首就关掉接力点歌**（几百首排着队，接力没意义），
+           只放一首时才让它按原来的规矩（她递的那首 / 他点的）走。 */
+        const manySongs = songs.filter((s) => s && (s.name || s.title)).length > 1;
         // 0.1.38：当前播放器 —— 后面所有「要不要拉网易云」的判断都看它
         /* 0.2.66（用户实测）：AI 为了「这首用网易云放」去调了 netease_source，
            结果把**默认音源**也改了（现场：playerBackend 从 mpv-kugou 变成 mpv-netease）。
@@ -1274,7 +1289,7 @@ export function makeTools(world) {
         // 0.17.18（方案 A）：他开口的这一刻先把接力掐掉 —— 后面 `playSongs` 要跑 1.4~10 秒，
         // 等它回来再标 user-ask 就晚了：上一轮「已播报」的承诺会抢在这几秒里把歌换掉。
         // 0.17.60：接受她的提议时**不许掐**（那正是要接着跑的这一轮）。
-        if (!randomTakeover && !acceptOffer) {
+        if (manySongs || (!randomTakeover && !acceptOffer)) {
           // 顺带把已经出口/正在合成的那句「即将播放《X》」撤掉 ——
           // 不然会出现「接力已停止，却又念了一句，歌没换」。
           try { stopSpeaking(); } catch { /* 没在播就无所谓 */ }
@@ -1291,7 +1306,7 @@ export function makeTools(world) {
         // 0.1.38（用户口径）：AI 发来的歌名也按**当前选的客户端**确定 ——
         // 非网易云客户端不再碰 CDP / 100% 走 playOnBackend；网易云客户端那条一行不改。
         if (backend !== 'netease-client') {
-          if (!randomTakeover && !acceptOffer) {
+          if (manySongs || (!randomTakeover && !acceptOffer)) {
             try { stopSpeaking(); } catch { /* 没在播就无所谓 */ }
             try { beginUserTakeover(); } catch { /* 同上 */ }
           }
@@ -1470,7 +1485,7 @@ export function makeTools(world) {
           const queued = (onlyFirst && okd.length) ? setKugouQueue(songs.slice(1), by) : 0;
           try {
             const first = songs.find((x) => x && (x.name || x.title)) || songs[0] || null;
-            if (okd.length) markOrigin((randomTakeover || acceptOffer) ? 'her-offer' : 'user-ask', first
+            if (okd.length) markOrigin(((randomTakeover || acceptOffer) && !manySongs) ? 'her-offer' : 'user-ask', first
               ? { name: first.name || first.title || '', artist: first.artist || '' }
               : null);
           } catch { /* 标记失败不影响这次点歌 */ }
@@ -1505,7 +1520,7 @@ export function makeTools(world) {
               const brest = bad.length > 5 ? `；其余 ${bad.length - 5} 首没放成` : '';
               lines.push(`没放成：${bshown}${brest}`);
             }
-            if (randomTakeover) lines.push('（随机接管：接力点歌已开启。）');
+            if (randomTakeover && c.chainPick !== false) lines.push('（随机接管：接力点歌已开启。）');
             if (acceptOffer) lines.push('（这是他接受了她刚才的提议。）');
             if (backendOverride) lines.push('（这次只是这批指定了音源，默认音源没改。）');
             /* 0.2.67：批量里也有换源的，逐首点出来，别让 AI 只报「都在放」。 */
@@ -1535,7 +1550,7 @@ export function makeTools(world) {
               + '不能只说「现在为你播放」。默认音源没有变。');
           }
           if (backendOverride) lines.push('（这次只是这首指定了音源，默认音源没改。）');
-          if (randomTakeover) lines.push('（随机接管：接力点歌已开启。）');
+          if (randomTakeover && c.chainPick !== false) lines.push('（随机接管：接力点歌已开启。）');
           if (acceptOffer) lines.push('（这是他接受了她刚才的提议。）');
           if (queued) lines.push(`其余 ${queued} 首已排队；按控制条「下一首」会依次放（不自动抢下一首）。`);
           if (bad.length) lines.push(`没放成：${bad.map((b) => `${b.name}（${b.why}）`).join('；')}${fmtCandidates(bad)}`);
@@ -1556,7 +1571,7 @@ export function makeTools(world) {
         try {
           const first = songs.find((x) => x && (x.name || x.title)) || songs[0] || null;
           // 随机接管 / 接受她的提议 → 这首算「她递的」，接力才会顺着往下接；他自己点的一律 user-ask
-          if (r && r.ok !== false) markOrigin((randomTakeover || acceptOffer) ? 'her-offer' : 'user-ask', first
+          if (r && r.ok !== false) markOrigin(((randomTakeover || acceptOffer) && !manySongs) ? 'her-offer' : 'user-ask', first
             ? { name: first.name || first.title || '', artist: first.artist || '' }
             : null);
         } catch { /* 标记失败不影响这次点歌 */ }
@@ -1565,7 +1580,7 @@ export function makeTools(world) {
         if (randomTakeover) {
           const f = songs[0] || {};
           if (r && r.ok !== false) {
-            return `正在为你播放${f.artist ? `${f.artist}的` : ''}《${f.name || ''}》，并自动开启接力点歌。`;
+            return `正在为你播放${f.artist ? `${f.artist}的` : ''}《${f.name || ''}》，接力点歌接着往下接（设置没动）。`;
           }
           return fmtPlay(r);
         }

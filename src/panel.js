@@ -94,7 +94,7 @@ export { weatherNow };
 import { isIdleAsking, peekIdle } from './idle.js';
 // #29：换播放器时采集器要「先关段再开段」，不能把旧后端的段接着算
 import { startSampler, stopSampler } from './listening.js';
-import { peekChain, syncOffer, displayOffer, markOrigin, markClosed, saveChain, pickWaitLeft, chainStateOf } from './chain.js';
+import { peekChain, syncOffer, displayOffer, markOrigin, beginUserTakeover, markClosed, saveChain, pickWaitLeft, chainStateOf } from './chain.js';
 import { lastAlive, clientProcessRunning } from './client.js';
 import { peekQuiet, setQuietForever } from './quiet.js';
 import { clearQuiet } from './quiet.js';
@@ -232,6 +232,18 @@ function sourceOfTrack(s) {
  *   · 酷狗客户端：第一首交给酷狗，其余放进插件内存队列，下一首时接上；
  *   · 网易云客户端：走 playSongs 批量加歌单并从第一首连播。
  */
+/* 4.0.43（用户口径 2026-12-26）：**大于一首就关掉接力点歌** —— 歌单 / 榜单 / 歌手全部
+   一次排进来几百首，接力没意义，而且旧一轮 `her-offer` 会被 MPV 档的 recover 接回来、
+   让「接力」看着自己开了。只放一首时不走这里，保持原来的规矩（她递的那首仍往下接）。 */
+function closeChainForBatch(first) {
+  try { beginUserTakeover(); } catch { /* 标记失败不影响播放 */ }
+  try {
+    markOrigin('user-ask', first
+      ? { name: String(first.name || first.title || ''), artist: String(first.artist || '') }
+      : null);
+  } catch { /* 同上 */ }
+}
+
 async function rankArtistPlayAll(cfg, artistName) {
   const r = await rankArtistTracks(artistName);
   if (!r.ok) return r;
@@ -249,6 +261,7 @@ async function rankArtistPlayAll(cfg, artistName) {
     mixSongId: t.mixSongId || '',
     source: sourceOfTrack(t),
   }));
+  if (songs.length > 1) closeChainForBatch(songs[0]);
 
   if (needs.backend === 'mpv') {
     clearKugouQueue();
@@ -347,6 +360,7 @@ async function rankBoardPlayAll(cfg, a) {
     .filter((s) => s.name)
     .slice(0, 300);
   if (!songs.length) return { ok: false, error: '这个榜还没取到歌', count: 0 };
+  if (songs.length > 1) closeChainForBatch(songs[0]);
 
   /* 客户端后端（网易云客户端）没有 enqueue 这条路：走 playSongs 一次加进歌单更稳 */
   if (needs.id === 'netease-client') {
@@ -1875,9 +1889,9 @@ export async function panelInvoke(cfg, panel, method, args, ctx, worldIn) {
       });
       /* 4.0.38（用户口径 2026-12-21）：加歌单时先看一眼播放模式 ——
          随机模式把这批歌先洗成随机顺序再排进队列；顺序 / 循环 / 单曲按原顺序一口气排。 */
+      if (items.length > 1) closeChainForBatch(items[0]);
       const shuffled = mpvCurrentMode() === 'shuffle';
-      const filled = mpvResetQueue(items, { shuffleOrder: shuffled });
-      const total = (filled && filled.count) || items.length;
+      const filled = mpvResetQueue(items, { shuffleOrder: shuffled });      const total = (filled && filled.count) || items.length;
       /* 随机模式下队列已经被打乱 —— 起播的第 1 首要从实际队列里取，不能用原歌单第 1 首。 */
       const firstTitle = (filled && filled.first) || (items[0] && items[0].title) || '';
       const first = await mpvPlayAt(0);
