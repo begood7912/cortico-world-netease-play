@@ -229,7 +229,9 @@ async function canonicalFor(cfg, source, cur, hint = {}) {
  *  - 只有歌名：先按 MPV 歌名显示；用队列 hash/ID 查曲库（没有才查官方）补歌手；
  *    再核歌手、时长（按秒取整，允许 ±1 秒），最后回判歌名 —— 三项都对才用官方歌名反盖，
  *    有任何一项不对就保留 MPV 当前歌名，并单独记一条 play.identity。
- *  - 只有歌手：歌手信 MPV；歌名按队列 ID 查曲库/官方更正。
+ *  - 只有歌手：不信 MPV（4.0.44 用户口径 2026-12-28「用 ID 去核查具体的歌名歌手，不要相信 MPV」）：
+ *    按队列 ID 查曲库/官方核对，库那条歌手跟 MPV 对得上才用它整对显示；对不上（切歌瞬间
+ *    队列还是上一首）歌名留空，绝不把上一首的歌名挂过来。歌手沿用 MPV 报的那位。
  *  - 标签全缺：整条用队列，ID 也来自同一条。
  *  - 返回 titleFromMpv / artistFromMpv，采集器据此决定哪些字段能落库、哪些不能反盖。
  */
@@ -247,7 +249,12 @@ export async function mpvIdentity(md, cur, fallbackSource, cfg, mpvDurSec = 0, m
   const shownMpvTitle = mdTitle || mpvio.cleanMpvTitle(str(mpvHint.title));
   /* 队列这一行是不是当前这首 —— 切歌那一瞬队列还指着上一首时，它的名字、ID、库记录
      一个都不能用（4.0.37 用户报过「歌名换了歌手没换」就是这里漏的）。 */
-  const queueSameAll = !qTitle || !shownMpvTitle || songLike(shownMpvTitle, qTitle);
+  /* 4.0.44（用户口径 2026-12-28）：MPV 只报了歌手、没报歌名时，不许走下面「库里的正名优先」
+     这条捷径 —— 那等于拿队列那一行（切歌瞬间还是上一首）的 ID 查库、把上一首的歌名歌手
+     整对端出来（`偏好/张芸京`），正是用户说的「歌名还挂上一首」。这种情形必须落到分支三：
+     按队列 ID 查库/官方核对，库那条的歌手跟 MPV 报的歌手对不上就不填歌名。 */
+  const mpvArtistOnly = !!mdArtist && !mdTitle;
+  const queueSameAll = !mpvArtistOnly && (!qTitle || !shownMpvTitle || songLike(shownMpvTitle, qTitle));
 
   /* 4.0.41（本轮统一点）：库里的正名优先 —— 它就是上次「判源 → 查库 → 没有就上网取」
      拿回来的结果。命中就直接用它显示，MPV 那份标签不参与。 */

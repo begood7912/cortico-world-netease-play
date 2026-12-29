@@ -1746,8 +1746,12 @@ export async function panelInvoke(cfg, panel, method, args, ctx, worldIn) {
     };
     /* 2026-12-16：批量第二首起要真的 append 进队列。原来 enqueue 没往下传，
        每次 pickSearchPlay 都走 replace，几首连点会一路顶掉当前播放。 */
+    /* 4.0.44（用户口径 2026-12-28「随机的时候插歌要插到随机后面，这几首播完才继续随机」）：
+       批量入队要把「第几首」透给 mpvio 的 insertOffset，才会插在当前这首之后、
+       按 1、2、3… 的顺序接着放；不透就落到队尾，随机模式里等于彻底听不到。 */
+    const ins = Number(a && a.insertOffset) > 0 ? Math.round(Number(a.insertOffset)) : 0;
     const r = (a && a.enqueue === true)
-      ? await playOnBackend(c, one, 'search', backend, { enqueue: true })
+      ? await playOnBackend(c, one, 'search', backend, { enqueue: true, ...(ins ? { insertOffset: ins } : {}) })
       : await playTrack(c, one, 'search');
     if (worldIn) worldIn._aiPick = null;
     return r;
