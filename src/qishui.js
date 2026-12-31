@@ -14,7 +14,7 @@
  * 这里只回整曲，拿不到就让调用方提示「去汽水客户端重新登录」。
  */
 import { spawn } from 'node:child_process';
-import { createHash, createDecipheriv } from 'node:crypto';
+import { createHash, createDecipheriv, randomBytes } from 'node:crypto';
 import { createServer } from 'node:http';
 import { existsSync, readFileSync, readdirSync, writeFileSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
@@ -728,12 +728,14 @@ function findDeep(d, t, s, e) {
  */
 const proxies = new Map();   // key -> { remote, auth, total, head, samples, mdatStart, cache, at }
 const PORTS = [58301, 58302, 58303];
+/** 4.0.46：每次启动随机 secret 混进 key，URL 不再能被算出；不是持久化令牌。 */
+const PROXY_SECRET = randomBytes(16).toString('hex');
 
 let proxyServer = null;
 let proxyPort = 0;
 
 function proxyKey(trackId, streamUrl) {
-  return createHash('md5').update(`${trackId}|${streamUrl}`).digest('hex').slice(0, 16);
+  return createHash('md5').update(`${trackId}|${streamUrl}|${PROXY_SECRET}`).digest('hex').slice(0, 16);
 }
 
 function startProxy() {
@@ -755,6 +757,14 @@ function startProxy() {
 
 async function handleProxy(req, res) {
   try {
+    /* 4.0.46：只给本机 MPV/ffmpeg 用。Host 必须是本机；浏览器来的跨站/跨端口请求一律 403。 */
+    const host = String(req.headers.host || '');
+    if (!/^(127\.0\.0\.1|localhost|\[::1\]):\d+$/.test(host)) { res.writeHead(403); res.end(); return; }
+    const site = String(req.headers['sec-fetch-site'] || '').toLowerCase();
+    if (site === 'cross-site' || site === 'same-site') { res.writeHead(403); res.end(); return; }
+    const origin = String(req.headers.origin || '');
+    if (origin && !/^https?:\/\/(127\.0\.0\.1|localhost|\[::1\]):\d+$/i.test(origin)) { res.writeHead(403); res.end(); return; }
+    if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405); res.end(); return; }
     const url = new URL(req.url, 'http://127.0.0.1');
     const key = (url.pathname.split('/')[2] || '').trim();
     const st = proxies.get(key);

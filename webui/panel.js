@@ -43,7 +43,10 @@ const PREFS_KEY = 'netease-play.rank';
     let lastSig = '';
     const load = () => {
       if (document.hidden) return;
-      fetch('/api/theme', { cache: 'no-store' })
+      /* 4.0.45：本机接口要令牌了（webapi 回页面时注入 window.__NPR_TOKEN__）；
+         宿主面板里没有这个变量，自然不带，走兜底色。 */
+      const tok = String(globalThis.__NPR_TOKEN__ || '');
+      fetch('/api/theme', { cache: 'no-store', headers: tok ? { 'x-cortico-token': tok } : {} })
         .then((r) => r.json())
         .then((t) => {
           const sig = JSON.stringify(t || {});

@@ -45,3 +45,7 @@ local/
 _tmp_rise/
 
 dist/
+
+# 安全复核与跨会话交接文档：仅本地，含未修细节，不进公开仓库
+SECURITY-REVIEW*.md
+HANDOFF-*.md

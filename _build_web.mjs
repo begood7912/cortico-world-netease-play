@@ -58,13 +58,46 @@ html, body { margin: 0; height: 100%; background: #f7f8fa;
 const BOOT = () => `
 const LOCAL = /^(127\\.0\\.0\\.1|localhost|\\[::1\\])$/.test(location.hostname || '');
 const API = location.protocol === 'http:' && LOCAL ? '' : 'http://127.0.0.1:${PORT}';
+/* 4.0.45：本机接口要令牌 —— 由 src/webapi.js 回页面时注入，外部页面拿不到。
+   注意这一份是从 disk 打开（file://）时令牌为空，接口会拒；正式入口只用 http://127.0.0.1:58123/。 */
+const TOK = String(globalThis.__NPR_TOKEN__ || '');
+const AUTH = TOK ? { 'x-cortico-token': TOK } : {};
 /* 截图/排版验收用：加 ?still=1 就不开定时刷新，渲染一帧就停 */
 const STILL = /[?&]still=1/.test(location.search);
 const tipEl = document.getElementById('nprTip');
 const showTip = (html, bad) => {
-  tipEl.hidden = !html;
+  const s = String(html || '');
+  tipEl.hidden = !s;
   tipEl.classList.toggle('bad', !!bad);
-  tipEl.innerHTML = html || '';
+  tipEl.textContent = '';
+  if (!s) return;
+  /* 4.0.46：整段走 DOM 构建，数据一律进 textContent（不解析 HTML，XSS 面不收）；
+     结构只认两处固定写法：开头的 <b>粗体</b>、以及 <button id="nprRetry">重试</button>。
+     这样「连不上本机陪听」的重试按钮还是真按钮，不会被当成源码文本显示。 */
+  let rest = s;
+  const mb = /^<b>([\\s\\S]*?)<\\/b>/.exec(rest);
+  if (mb) {
+    const b = document.createElement('b');
+    b.textContent = mb[1];
+    tipEl.append(b);
+    rest = rest.slice(mb[0].length);
+  }
+  let btnText = '';
+  const mBtn = /<button id="nprRetry"[^>]*>([\\s\\S]*?)<\\/button>/.exec(rest);
+  if (mBtn) {
+    btnText = mBtn[1].replace(/<[^>]*>/g, '').trim();
+    rest = rest.slice(0, mBtn.index) + rest.slice(mBtn.index + mBtn[0].length);
+  }
+  rest = rest.replace(/<div[^>]*>/g, '\\n').replace(/<\\/div>/g, '').replace(/<[^>]*>/g, '');
+  if (rest) tipEl.append(document.createTextNode(rest));
+  if (btnText) {
+    const btn = document.createElement('button');
+    btn.id = 'nprRetry';
+    btn.type = 'button';
+    btn.textContent = btnText;
+    tipEl.append(document.createTextNode(' '));
+    tipEl.append(btn);
+  }
 };
 
 /* 三颗标签：顺序就是用户要的 此刻 / 记忆 / 榜单；panel 名对应 panelInvoke 里的页 */
@@ -83,7 +116,7 @@ async function invoke(panel, method, args) {
   const body = { panel, method, args: Array.isArray(args) ? args : (args == null ? [{}] : [args]) };
   const r = await fetch(API + '/api/invoke', {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
+    headers: { 'content-type': 'application/json', ...AUTH },
     body: JSON.stringify(body),
   });
   if (!r.ok) throw new Error('HTTP ' + r.status);
@@ -139,7 +172,7 @@ async function mountPane(tab) {
 async function boot() {
   showTip('正在连本机的陪听…');
   try {
-    const p = await (await fetch(API + '/api/ping', { cache: 'no-store' })).json();
+    const p = await (await fetch(API + '/api/ping', { cache: 'no-store', headers: AUTH })).json();
     if (!p || !p.ok) throw new Error('ping');
     showTip('');
     const hashTab = (location.hash || '').replace(/^#/, '');

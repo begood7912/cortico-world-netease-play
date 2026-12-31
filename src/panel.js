@@ -783,6 +783,17 @@ const durCells = new Map();
 let durCellsVer = 0;
 
 /** 此刻：在放什么 + 她怎么听这首 + 她喜不喜欢 + 想听清单。 */
+/* 4.0.46：宿主面板和本地网页会同时每 3 秒轮询 now snapshot；两次都读 ctlState 很占 CPU。
+   快照请求（fresh=false）复用 1.5 秒内的同一份结果，refresh 仍强制新鲜。 */
+let nowSnapCache = { at: 0, data: null };
+async function nowSnapshotCached(cfg, ctx) {
+  const t = Date.now();
+  if (nowSnapCache.data && t - nowSnapCache.at < 1500) return nowSnapCache.data;
+  const data = await nowSnapshot(cfg, ctx, false);
+  nowSnapCache = { at: Date.now(), data };
+  return data;
+}
+
 async function nowSnapshot(cfg, ctx, fresh = true) {
   const c = cfg || {};
   const pid = String(c.playlist || '').trim();
@@ -1151,10 +1162,16 @@ async function nowSnapshot(cfg, ctx, fresh = true) {
      MPV / 酷狗 各读自己那份；网易云客户端复用上面已拿到的 now，不重复起进程。
      失败不影响整页：给一个 ok:false 的壳，前端照旧画标题、控制条变灰。 */
   let playerCtl = null;
-  try {
-    playerCtl = await ctlState(c, { playing, title, artist });
-  } catch (e) {
-    playerCtl = { ok: false, error: String((e && e.message) || e), playing: false, caps: {} };
+  if (!clientBackend) {
+    /* 4.0.46：MPV / 酷狗 的 ctlState 上面已经取过一次（ctlNow），这里直接复用 ——
+       网页「此刻」首屏不再串行再走一遍（实测能省 0.6~2 秒）。 */
+    playerCtl = ctlNow || { ok: false, error: 'ctl-state-unavailable', playing: false, caps: {} };
+  } else {
+    try {
+      playerCtl = await ctlState(c, { playing, title, artist });
+    } catch (e) {
+      playerCtl = { ok: false, error: String((e && e.message) || e), playing: false, caps: {} };
+    }
   }
   /* 0.1.37（用户口径）：头部那行「现在放的是哪首」必须跟**当前播放器**一致 ——
      选了 MPV / 酷狗之后，网易云那边「上次放的是什么」不能拿来当门面。
@@ -1615,7 +1632,17 @@ const playTrack = async (c, a, fromPanel, opts = {}) => {  /* 4.0.0：点歌时�
   }
   /* 播放已经发出去，这里再取图（用户主动点歌时才会等这一步，最多 ~1.5 秒） */
   if (coverSync && !coverOut && a && (a.cover || a.title || a.name)) {
-    try { coverOut = await coverLater(); } catch { /* 拿不到就首字 */ }
+    /* 4.0.46：封面只是回执里的附图，不能拖住“点歌已返回/已播放”的感觉；
+       等最多 1.2 秒，慢的图继续在后台补，下一轮快照会读到。 */
+    try {
+      coverOut = await Promise.race([
+        coverLater(),
+        new Promise((resolve) => {
+          const t = setTimeout(() => resolve(''), 1200);
+          if (t.unref) t.unref();
+        }),
+      ]);
+    } catch { /* 拿不到就首字 */ }
   }
   /* 4.0.0（用户口径）：放歌出错 / 只能试听 / 登录态失效时，**文字 + 语音**一起给。
      三家的口径统一在这里判：
@@ -2391,7 +2418,7 @@ export async function panelInvoke(cfg, panel, method, args, ctx, worldIn) {
   if (panel === 'now') {
     /* 0.2.58：snapshot = 3 秒轮询（吃缓存），refresh = 面板「刷新」/用户动作后（强制探一次）。
        两个方法名早就分开了，只是 nowSnapshot 以前不认这个参数 —— 这次接上。 */
-    if (method === 'snapshot') return nowSnapshot(cfg, ctx, false);
+    if (method === 'snapshot') return nowSnapshotCached(cfg, ctx);
     if (method === 'refresh') return nowSnapshot(cfg, ctx, true);
     /* 3.0.5（用户口径）：「下载」按钮放在此刻页播放进度条后面 —— 存本机 MP3/FLAC。
        3.0.14：dlStart / dlStatus / dlOpen 已提到所有分支之前统一处理（搜索页也要用）。 */

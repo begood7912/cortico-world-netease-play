@@ -759,7 +759,14 @@ export async function playOnce(cfg, s, by, backendId, opts = {}) {
           }
         } catch { /* 搜不到就留着空，交给下面按 songmid 兜底 */ }
       }
-      const got = await qqVkey(c, mid, { mediaMid: mediaMid || mid, tier: qqTierOf(c) });
+      let got = await qqVkey(c, mid, { mediaMid: mediaMid || mid, tier: qqTierOf(c) });
+      /* 4.0.46：偶发「第一下点不上」多半是 QQ 取链那一下的网络抖动 —— 只对取链失败重试一次，
+         已经起播 / 登录失效 / 试听档不重试，避免重复播放。 */
+      if ((!got || got.ok !== true) && !(got && (got.needLogin || got.preview))) {
+        await new Promise((r) => setTimeout(r, 300));
+        const retry = await qqVkey(c, mid, { mediaMid: mediaMid || mid, tier: qqTierOf(c) }).catch(() => null);
+        if (retry && retry.ok === true) got = retry;
+      }
       /* 4.0.0（用户口径）：QQ 票据失效 / 只给试听时，不要只丢一句错误就算完 ——
          把 needLogin 带上去，让面板出文字提示 + 语音提醒（不再主动弹浏览器）。 */
       const qqNeedLogin = Boolean(got && got.needLogin);

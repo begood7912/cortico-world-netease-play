@@ -19,7 +19,55 @@ const refOf = (host) => (/126\.net$/i.test(host) ? 'https://music.163.com/'
   : /kugou\.com$/i.test(host) ? 'https://www.kugou.com/'
     : 'https://y.qq.com/');
 
-const safe = (s) => String(s || '').replace(/[^\w.-]/g, '_');
+/* 4.0.45：`.` 也一起挡掉。原来保留点号，`..` 能整段活下来 ——
+   /catimg?s=.. 就会往上跳一级到 data 目录读 `<id>.img`。
+   榜单源和 id 全是字母数字，去掉点不影响任何正常文件名。 */
+const safe = (s) => String(s || '').replace(/[^\w-]/g, '_');
+/* 4.0.46：封面抓取不再自动跟跳转；每一跳都校验协议 + 公网主机（挡 localhost/内网 SSRF），
+   并且只接受位图（同一个 /img 的口径）。 */
+const COVER_RASTER = /^image\/(jpeg|jpg|png|gif|webp|avif|bmp)$/i;
+function privateHost(h) {
+  const x = String(h || '').toLowerCase();
+  return x === 'localhost' || x === '::1' || x === '[::1]'
+    || /^127\./.test(x) || /^10\./.test(x) || /^192\.168\./.test(x)
+    || /^169\.254\./.test(x) || /^172\.(1[6-9]|2\d|3[01])\./.test(x) || /^0\./.test(x);
+}
+function coverUrlOk(raw, base) {
+  let u = null;
+  try { u = base ? new URL(String(raw || ''), base) : new URL(String(raw || '')); } catch { return null; }
+  if (!/^https?:$/.test(u.protocol) || privateHost(u.hostname)) return null;
+  return u;
+}
+async function fetchCoverUrl(u, { timeoutMs = 15000 } = {}) {
+  let cur = coverUrlOk(u);
+  if (!cur) return null;
+  for (let hop = 0; hop <= 2; hop += 1) {
+    let r = null;
+    try {
+      r = await fetch(cur.href, {
+        headers: { 'User-Agent': UA, Referer: refOf(cur.hostname), Accept: 'image/avif,image/webp,image/*,*/*;q=0.8' },
+        redirect: 'manual',
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+    } catch { return null; }
+    if (r.status >= 300 && r.status < 400) {
+      const loc = r.headers.get('location');
+      try { await r.body?.cancel(); } catch { /* 放掉 3xx body */ }
+      if (!loc) return null;
+      cur = coverUrlOk(loc, cur.href);
+      if (!cur) return null;
+      continue;
+    }
+    return r;
+  }
+  return null;
+}
+function ctOk(r) {
+  if (!r || !r.ok) return false;
+  const ct = String(r.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+  return COVER_RASTER.test(ct);
+}
+
 
 export function catCoverPath(source, id) {
   return join(CAT_COVER_DIR, safe(source), `${safe(id)}.img`);
@@ -55,19 +103,15 @@ export async function ensureCatCover(source, id, url) {
   const hit = readCatCover(source, id);
   if (hit) return hit;
   let u = String(url || '');
-  if (!/^http/i.test(u)) return null;
-  if (/music\.126\.net$/i.test(new URL(u).hostname)) {
+  if (!/^https?:/i.test(u)) return null;
+  const u0 = coverUrlOk(u);
+  if (!u0) return null;
+  if (/music\.126\.net$/i.test(u0.hostname)) {
     u += `${u.includes('?') ? '&' : '?'}param=120y120`;
   }
   try {
-    const host = new URL(u).hostname;
-    const r = await fetch(u, {
-      headers: { 'User-Agent': UA, Referer: refOf(host), Accept: 'image/avif,image/webp,image/*,*/*;q=0.8' },
-      redirect: 'follow',
-      signal: AbortSignal.timeout(15000),
-    });
-    const ct = String(r.headers.get('content-type') || '');
-    if (!r.ok || !ct.startsWith('image/')) return null;
+    const r = await fetchCoverUrl(u);
+    if (!ctOk(r)) return null;
     const buf = Buffer.from(await r.arrayBuffer());
     if (!buf.length || buf.length > 8 * 1024 * 1024) return null;
     const p = catCoverPath(source, id);
@@ -83,20 +127,18 @@ export async function ensureCatCover(source, id, url) {
  *  失败返回空串；返回体超过 1 MB 的不要（列表里用不上那么大的）。 */
 export async function coverDataUrlOf(url) {
   const u = String(url || '');
-  if (!/^http/i.test(u)) return '';
+  if (!/^https?:/i.test(u)) return '';
   try {
-    const host = new URL(u).hostname;
+    const u0 = coverUrlOk(u);
+    if (!u0) return '';
+    const host = u0.hostname;
     /* 网易云原图动辄几百 KB（转成 dataURL 更大），列表里只要小图 */
     const fetchUrl = (host.includes('music.126.net') && !/[?&]param=/.test(u))
       ? `${u}${u.includes('?') ? '&' : '?'}param=90y90`
       : u;
-    const r = await fetch(fetchUrl, {
-      headers: { 'User-Agent': UA, Referer: refOf(host), Accept: 'image/avif,image/webp,image/*,*/*;q=0.8' },
-      redirect: 'follow',
-      signal: AbortSignal.timeout(12000),
-    });
-    const ct = String(r.headers.get('content-type') || '');
-    if (!r.ok || !ct.startsWith('image/')) return '';
+    const r = await fetchCoverUrl(fetchUrl, { timeoutMs: 12000 });
+    if (!ctOk(r)) return '';
+    const ct = String(r.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
     const buf = Buffer.from(await r.arrayBuffer());
     if (!buf.length || buf.length > 1024 * 1024) return '';
     return `data:${ct};base64,${buf.toString('base64')}`;

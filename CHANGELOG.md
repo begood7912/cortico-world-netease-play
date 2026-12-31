@@ -1,5 +1,87 @@
 # Changelog
 
+## 4.0.46 — 2027-01-01 · 安全审计补丁：修 /search-old 未捕获异常（可被任意网页打崩）+ 图片代理加固
+
+- **修一个真正能打崩进程的洞**：`src/webapi.js` 的 `/search-old` 引用了未定义的 `PAGE_SEARCH`。该路由不需要令牌，任何网页 `<img src="http://127.0.0.1:58123/search-old">` 就能触发 `ReferenceError`，而 `createServer((req,res)=>{ void handle(req,res); })` 没有 catch → unhandledRejection（Node 22 默认直接退出）。核查后确认 `/search-old` 已无任何页面/代码引用（只剩这条路由与文档），于是把它改成 302 到 `/search`、移除单独的 `PAGE_SEARCH` 读取（老书签仍可用）；并给 server 入口加 `.catch()` 统一回 500 + `webapi.error` 日志，任何路由的异常都不再带走进程。
+- **令牌**：只认 `x-cortico-token` 请求头，不再接受 `?token=`（URL 会进浏览器历史 / 日志 / Referer）。自测：query 令牌 403、header 令牌 200。
+- **图片代理 /img**：主机白名单收窄（去掉宽泛的 `126.net`，只留 `music.126.net` 等具体域）；只允许默认/80/443 端口；只接受位图（jpeg/png/gif/webp/avif/bmp），拒绝 `image/svg+xml`；所有响应加 `X-Content-Type-Options: nosniff`；`/catimg` 参数长度上限 64。
+- **qishui 本地音频代理门禁**：`handleProxy` 现在校验 Host（本机精确端口）、`Sec-Fetch-Site`（cross-site/same-site 拒绝）、Origin（非本机拒绝）、方法只允许 GET/HEAD；`proxyKey` 混入每次启动的随机 secret（不再能从 trackId|streamUrl 直接算出）。实测：MPV 式请求（无 Origin/Sec-Fetch-Site）Range 206 返回 65536 字节、Content-Range 正确；cross-site 403、Origin evil 403、Host evil 403。
+- **chartcovers 封面抓取**：`ensureCatCover` / `coverDataUrlOf` 改为手动跟跳转（最多 2 跳、每跳校验协议 + 阻断 localhost/内网地址）、只接受位图；实测 `/catimg?s=kugou&id=100530` 200 `image/webp` 8586B + nosniff、`/catimg?s=..&id=..` 404、`coverDataUrlOf` 仍能取回 `data:image/jpg`。
+- **showTip XSS 面**：`_build_web.mjs` 的 `showTip` 不再把整段字符串塞 `innerHTML`；`<b>` 前缀用 DOM 生成，动态 detail 用 `textContent`。已重新生成 `webui/web.html` / `web-search.html`。
+  重建时模板字符串把正则里的 `\/` 吃掉导致过一版空白页；已修正 `_build_web.mjs` 的转义并重建，两个内联 module 脚本 `node --check` 都通过（0/0）。
+  **复核补一刀**：全改 `textContent` 后，`<button id="nprRetry">重试</button>` 会变成源码文本显示、断线时点不到重试按钮 —— 所以 `showTip` 再识别两处固定结构（开头 `<b>`、`id="nprRetry"` 的按钮），文本仍一律走 `textContent`，按钮恢复可点、注入面不变。
+- **CSP 放行酷狗 http 图床**：收紧后的 `img-src` 只有 `https:`，而 `data/covers.json` 里 249 条 `http://imge.kugou.com`、16 条 `http://singerimg.kugou.com` 是 http 直链，这批封面被 CSP 拦掉（控制台 `img-src` 违规、图空白）。改为单点放行这两个域，不写成通配 `http:`。
+- **验证**（重启宿主后实测）：`_scratch/_t_webapi_gate.mjs` 7/7 PASS；`/search-old` → 302 `Location: /search`；`/` 200 且注入令牌；`/api/ping` 无令牌 403、带令牌 200、跨站 Origin 403；`/img` 正常封面 200、白名单外 400；`/catimg?s=kugou&id=100530` 200 8586B；进程存活。浏览器实开 `#search`：30 个榜入口 + 300 行歌曲封面全部加载，控制台 0 报错。
+
+- **「此刻」首屏慢**：`nowSnapshot` 在 MPV / 酷狗 后端里串行调用两次 `ctlState`（每次都读身份，实测叠加 0.6~2 秒）；已复用前面已取得的 `ctlNow` 作为 `playerCtl`，不再重复。本地计时：now snapshot 从 ~4–9 秒降到 **814ms / 648ms**（热缓存）。
+
+- **宿主/网页双端轮询 CPU**：`nowSnapshot` 的 1.5 秒快照缓存（`nowSnapshotCached`），宿主面板和本地网页在 1.5 秒内共用同一份快照；`refresh` 仍强制新鲜。配合去重 `ctlState`，降低两边同时轮询对 QQ 点歌等操作的争抢。
+
+- **QQ 偶发点不上**：`playerplay.js` 的 mpv-qq 分支在 `qqVkey` 取链失败（且非登录失效/试听）时，等 300ms 自动重试一次；已起播的状态不重试，避免双播。
+
+- **点歌回执等封面**：`playTrack` 的 `coverSync` 增加 1.2 秒上限，封面慢不再拖住“点歌已返回/已播放”的体感；慢图继续后台补。
+
+## 4.0.45 — 2027-01-01 · 本机网页接口补三道门禁（令牌 + Origin + Host），堵 CSRF 与 DNS 重绑定
+
+**来源**：Cortico 扩展市场维护者通报 `begood7912/cortico-world-netease-play#3`（对应 `Pal-AI-Lab/cortico-extensions#1568`；12-30 那轮巡逻把本包「临时拉黑」，写明本机网页接口有严重安全漏洞，修好发版即解封）。
+
+### 问题（4.0.44 及以前）
+
+- `src\webapi.js` 只有 `corsOf()` 收窄跨域响应头 —— **那只管「浏览器让不让读响应」，不管「服务端执不执行」**。
+- 任何网页都能让 58123 的 `/api/invoke` 跑到 `panelInvoke()`：`no-cors` 简单 POST 会先发出去，或一个 `<img src="/api/invoke?panel=now&method=play&args=…">` 直接触发。
+- `LOCAL_ORIGIN` 还放行 `localhost` 的**任意端口**；没有 Host 校验，DNS 重绑定可以直接绕同源策略读响应。
+- 没有访问日志，被试探过也查不到。
+
+### 改法
+
+- **令牌**：`randomBytes(24).toString('base64url')`，进程启动生成一次，只放内存（不落盘、不进配置、不写日志）。
+- **注入**：回 `web.html` / `web-search.html` 时把 `window.__NPR_TOKEN__` 插在 `</head>` 前；同源页面自己带着走，外部页面读不到。
+- **前端带令牌**：`_build_web.mjs` 的 `invoke()` / `ping`、`webui\panel.js` 的 `/api/theme` 都带 `x-cortico-token`。
+- **三道门**（在 `handle()` 开头、任何路由之前）：
+  1. `allowHost()`：Host 必须是 `127.0.0.1:<port>` / `localhost:<port>` / `[::1]:<port>` —— 挡 DNS 重绑定；
+  2. `allowOrigin()`：有 Origin 就必须是本机同端口；`Origin: null` 一律拒（`data:`、sandbox iframe、`file:`）；
+  3. `/api/*` 再查令牌（`timingSafeEqual` 比较）。
+- `/img`、`/catimg` 不查令牌：`<img>` 带不了自定义头，且这两条只回公开封面图。
+- 403 响应不带任何 CORS 头，回 `{ok:false,error:"forbidden: <why>"}`。
+- 拦截记 `webapi.deny`（`scope=webapi`，只记 why/method/path/origin/host，不记内容），已登记 `docs/日志规则.md`。
+- **封面代理收紧（同一轮）**：`/img` 不再让 fetch 自动跟跳转，改成自己跟 —— 最多 2 跳、**每一跳都验域名**，跳到白名单外立即 502。原先 `redirect: 'follow'` 会把 Location 指到哪就请求到哪（内网也能被借道，属 SSRF 面）。实测这批 CDN 全是 200 直出，正常图不多花一次请求。白名单补 `singerimg.kugou.com` 与 `douyinpic.com`（本地 299 条汽水封面就是这个域，以前走 `/img` 会被 400 拒、表现为没封面）。
+- **榜单封面断掉上跳**：`chartcovers.js` 的 `safe()` 把 `.` 一并挡掉，`/catimg?s=..` 不再能上跳一级到 data 目录读 `<id>.img`。
+- **响应头加固**：所有回给浏览器的 HTML 加 `Content-Security-Policy`（`default-src 'self'`；`script-src 'self' 'unsafe-inline'`；`connect-src 'self'`；`img-src 'self' data:`；`frame-ancestors 'none'`；`base-uri 'none'`；`form-action 'none'`），另加 `X-Frame-Options: DENY` 与 `Referrer-Policy: no-referrer`。这样即使页面里将来混进第三方脚本或被塞进 iframe，也发不出跨站请求、拿不到令牌。
+
+### 验收（`_scratch\_t_webapi_gate.mjs`，另起 58149 端口自测，不碰宿主）
+
+| 用例 | 结果 |
+|---|---|
+| 无令牌 `/api/ping` | 403 |
+| 带令牌 `/api/ping` | 200 |
+| 跨站 Origin + 带令牌 `/api/invoke` | 403 |
+| 伪造 Host（重绑定）+ 令牌 | 403 |
+| `Origin: null` + 令牌 | 403 |
+| 正常 Host + 令牌 | 200 |
+| 正常 Host + 无令牌 | 403 |
+
+页面侧：令牌注入成功（32 字符）；`data\log\app.log` 里能看到 `webapi.deny` 记录（why=host / origin / token 各一条）。
+
+封面回归（`_scratch\_t_img_proxy.mjs`，对重启后的真实 58123）：
+
+| 用例 | 结果 |
+|---|---|
+| 正常封面 `/img`（p2.music.126.net） | 200 `image/jpg` 92 KB |
+| 抖音图床 `/img`（p3-luna.douyinpic.com） | 200 `image/jpeg` 12 KB |
+| 白名单外 `/img`（example.com） | 400 |
+| `/catimg?s=..&id=..` | 404 |
+| `/catimg?s=kugou&id=../100530` | 404 |
+| 正常榜单封面 `/catimg?s=kugou&id=100530` | 200 `image/webp` 8.5 KB |
+
+页面渲染回归（加 CSP 后用内置浏览器真开 `http://127.0.0.1:58123/`）：
+
+| 检查 | 结果 |
+|---|---|
+| 响应头 | 200 + `content-security-policy` / `x-frame-options: DENY` / `referrer-policy: no-referrer` 三条齐全 |
+| 「此刻」页 | 数据全出（最近 1828 首、今日推荐 200 首候选、评论 25 条），控制台无 CSP 拦截 |
+| 「榜单」页 | 30 个榜入口封面 + QQ 热歌榜 300 行歌曲封面全部加载，无 CSP 拦截 |
+| 样式/脚本 | 内联样式与脚本正常执行，页面无破版 |
+
 ## 4.0.44 — 2026-12-28 · MPV 只报歌手时按 ID 核查歌名歌手，不再把上一首的歌名挂过来；批量入队插到「当前」之后
 
 **用户口径原话**：「MPV 报了歌手，没报歌名的时候应该用 ID 去核查具体的歌名歌手，不要相信 MPV。」
